@@ -312,7 +312,7 @@ public:
     {
         const int w = (getWidth() - 20) / 3;
         for (int i = 0; i < 3; ++i) { knobs[i]->setBounds (10 + i * w + w / 2 - 58, 116, 116, 116); combos[i]->setBounds (10 + i * w + 8, 270, w - 16, 30); }
-        tap.setBounds (24, 360, 130, 40); sync.setBounds (getWidth() - 86, 367, 64, 26);
+        tap.setBounds (24, 360, 130, 40); sync.setBounds (getWidth() - 72, 367, 56, 26);
     }
     double bpm() const { return sync.getToggleState() ? proc.hostBpm.load() : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue()); }
     void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 350, 140, 60); } }

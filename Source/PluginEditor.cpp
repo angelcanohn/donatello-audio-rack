@@ -146,7 +146,8 @@ void DonatelloRackEditor::rebuild() { const int x = view.getViewPositionX(); con
 
 void DonatelloRackEditor::openPicker (int pos)
 {
-    picker = std::make_unique<ModulePicker> (proc, pos, [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<DonatelloRackEditor> (this)] { if (sp) { sp->picker.reset(); sp->repaint(); } }); });
+    juce::Component::SafePointer<DonatelloRackEditor> safe (this);
+    picker = std::make_unique<ModulePicker> (proc, pos, [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->picker.reset(); safe->repaint(); } }); });
     addAndMakeVisible (*picker); picker->setBounds (getLocalBounds()); picker->grabKeyboardFocus();
 }
 
