@@ -77,13 +77,17 @@ public:
         int target = to; if (target > from) target -= 1; target = juce::jmax (0, target);
         marker = -1; repaint(); if (target != from) proc.moveModule (from, target);
     }
+    // fondo del rack: la mano también desplaza
+    void mouseMove (const juce::MouseEvent&) override { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    void mouseDown (const juce::MouseEvent& e) override { if (auto* v = findParentComponentOfClass<juce::Viewport>()) { panView = v->getViewPositionX(); panX = e.getScreenX(); } }
+    void mouseDrag (const juce::MouseEvent& e) override { if (auto* v = findParentComponentOfClass<juce::Viewport>()) { const float sc = juce::Component::getApproximateScaleFactorForComponent (this); v->setViewPosition (panView - juce::roundToInt ((float) (e.getScreenX() - panX) / juce::jmax (0.1f, sc)), 0); } }
     void paintOverChildren (juce::Graphics& g) override
     {
         if (marker < 0) return; const auto& c = cards[(size_t) marker]; const float x = (float) c->getRight() + 13;
         g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, 10, 4, (float) cardH - 20, 2);
     }
 private:
-    DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1;
+    DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1, panView = 0, panX = 0;
 };
 
 // ------------------------------------------------------------ menú visual de módulos

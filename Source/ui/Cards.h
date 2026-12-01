@@ -83,9 +83,19 @@ public:
         const double v = std::abs (outF.getValue()) < 0.005 ? 0.0 : outF.getValue(); g.drawText ((v > 0 ? "+" : "") + juce::String (v, 2) + "dB", a.withTrimmedLeft (a.getWidth() - 58), juce::Justification::centredRight);
     }
     virtual void layout() {}
-    void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; if (onSelect) onSelect (*this); }
-    void mouseDrag (const juce::MouseEvent& e) override { if (dragStartOk && I.type != Type::Input && e.getDistanceFromDragStart() > 6 && onDragStart) { dragStartOk = false; onDragStart (*this, e); } }
-    void mouseEnter (const juce::MouseEvent&) override { setMouseCursor (I.type == Type::Input ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor); }
+    // arriba (nombre): arrastrar para reordenar · resto de la tarjeta sin controles: la mano desplaza el rack
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        dragStartOk = e.y < 90 && I.type != Type::Input; panning = ! dragStartOk; if (onSelect) onSelect (*this);
+        if (panning) { if (auto* v = findParentComponentOfClass<juce::Viewport>()) { panView = v->getViewPositionX(); panX = e.getScreenX(); } }
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (dragStartOk && e.getDistanceFromDragStart() > 6 && onDragStart) { dragStartOk = false; onDragStart (*this, e); return; }
+        if (panning) if (auto* v = findParentComponentOfClass<juce::Viewport>()) { const float sc = juce::Component::getApproximateScaleFactorForComponent (this); v->setViewPosition (panView - juce::roundToInt ((float) (e.getScreenX() - panX) / juce::jmax (0.1f, sc)), 0); }
+    }
+    void mouseUp (const juce::MouseEvent&) override { panning = false; }
+    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (e.y < 90 && I.type != Type::Input ? juce::MouseCursor::UpDownLeftRightResizeCursor : juce::MouseCursor::DraggingHandCursor); }
     bool dragHot = false, selected = false; int instCount = 1; std::function<void (ModuleCard&)> onSelect;
 
 protected:
@@ -117,7 +127,7 @@ protected:
     void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = false) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
 
     DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
-    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false; juce::Slider outF; std::unique_ptr<SA> outAtt;
+    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false, panning = false; int panView = 0, panX = 0; juce::Slider outF; std::unique_ptr<SA> outAtt;
     juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts;
 };
 
@@ -182,13 +192,26 @@ class SweetCard : public ModuleCard
 {
 public:
     SweetCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knobs[0]->onValueChange = [this] { repaint(); }; }
+    std::array<double, 2> inputCut() const
+    {
+        auto val = [&] (const char* id) { auto* q = proc.param (Type::Input, 0, id); return q->convertFrom0to1 (q->getValue()); };
+        return { val ("lcOn") > 0.5f ? (double) val ("lc") : 0.0, val ("hcOn") > 0.5f ? (double) val ("hc") : 0.0 };
+    }
+    void tick() override { const auto c = inputCut(); if (c != lastCut) { lastCut = c; repaint(); } }
+    std::array<double, 2> lastCut { -1, -1 };
     void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
         // curva de respuesta real (Pultec trick) con brillo
         const auto r = juce::Rectangle<float> (14, (float) getHeight() - 200, (float) getWidth() - 28, 130); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
-        juce::Path p; for (int i = 0; i <= 120; ++i) { const double f = 20 * std::pow (1000.0, i / 120.0), db = dn::SweetTrick::responseDb (a, f); const float x = r.getX() + r.getWidth() * (float) i / 120, y = r.getCentreY() - (float) db / 12 * r.getHeight() * 0.5f; i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
+        // curva total: truco Pultec + LOW CUT / HIGH CUT del módulo INPUT (si están activos)
+        const double fsd = 48000; const auto lc = inputCut();
+        std::array<dn::BiquadCoefs, 4> cuts; int nc = 0;
+        if (lc[0] > 0) { cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::HighPass, lc[0], fsd, 0.5412, 0); cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::HighPass, lc[0], fsd, 1.3066, 0); }
+        if (lc[1] > 0) { cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::LowPass, std::min (lc[1], fsd * 0.45), fsd, 0.5412, 0); cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::LowPass, std::min (lc[1], fsd * 0.45), fsd, 1.3066, 0); }
+        juce::Path p; for (int i = 0; i <= 160; ++i) { const double f = 20 * std::pow (1000.0, i / 160.0); double db = dn::SweetTrick::responseDb (a, f); for (int k = 0; k < nc; ++k) db += dn::biquadMagDb (cuts[(size_t) k], f, fsd);
+            const float x = r.getX() + r.getWidth() * (float) i / 160, y = juce::jlimit (r.getY(), r.getBottom(), r.getCentreY() - (float) db / 12 * r.getHeight() * 0.5f); i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
         glowStroke (g, p, col, 2.2f, 14);
     }
 };
@@ -266,7 +289,7 @@ public:
         else ModuleCard::mouseDown (e);
     }
     void mouseDrag (const juce::MouseEvent& e) override { if (listening) setFreq (e.position.x); else ModuleCard::mouseDrag (e); }
-    void mouseUp (const juce::MouseEvent&) override { if (listening) { listening = false; listenP->setValueNotifyingHost (0); freqP->endChangeGesture(); repaint(); } }
+    void mouseUp (const juce::MouseEvent& e) override { if (listening) { listening = false; listenP->setValueNotifyingHost (0); freqP->endChangeGesture(); repaint(); } else ModuleCard::mouseUp (e); }
     void setFreq (float x) { freqP->setValueNotifyingHost (freqP->convertTo0to1 (juce::jlimit (2000.f, 12000.f, x2f (x)))); repaint(); }
 private:
     void timerCallback() override {}
