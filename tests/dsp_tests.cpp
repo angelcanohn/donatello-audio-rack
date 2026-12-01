@@ -82,11 +82,13 @@ int main()
         const double f = goertzel (A, 24000, 48000, 100), h2 = 20 * std::log10 (goertzel (A, 24000, 48000, 200) / f), h3 = 20 * std::log10 (goertzel (A, 24000, 48000, 300) / f);
         CHECK (h2 > -60 && h2 < -25 && h3 > -60 && h3 < -25, "Preamp +20 dB: armónicos H2 %.1f / H3 %.1f dB (color analógico, sin distorsión dura)", h2, h3);
     }
-    // ---------- HARMONIC EXCITER
+    // ---------- HARMONICS (saturador)
     {
-        Exciter x; x.prepare (FS); x.set (true, 0, true, true, true); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "Exciter 0%% intacto (dif %g)", d);
-        Exciter y; y.prepare (FS); y.set (true, 60, false, false, true); std::vector<float> s (48000), t; for (size_t i = 0; i < s.size(); ++i) s[i] = 0.2f * (float) std::sin (2 * kPi * 5000 * i / FS); t = s; runBlocks (y, s, t);
-        const double h = 20 * std::log10 (goertzel (s, 24000, 48000, 15000) / goertzel (s, 24000, 48000, 5000)); CHECK (h > -45 && h < -15, "Exciter AIR genera armónicos agudos (%.1f dB)", h);
+        Exciter x; x.prepare (FS); x.set (true, 0, 12, true, true, true); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "Harmonics MIX 0%% intacto (dif %g)", d);
+        auto thd = [&] (float drv, bool tube) { Exciter e; e.prepare (FS); e.set (true, 100, drv, tube, false, false); std::vector<float> s (48000), t; for (size_t i = 0; i < s.size(); ++i) s[i] = 0.3f * (float) std::sin (2 * kPi * 200 * i / FS); t = s; runBlocks (e, s, t);
+            const double f = goertzel (s, 24000, 48000, 200); double h = 0; for (int k = 2; k <= 9; ++k) h += std::pow (goertzel (s, 24000, 48000, 200 * k), 2); return 100 * std::sqrt (h) / f; };
+        const double a = thd (0, true), b = thd (8, true), c = thd (16, true), e = thd (24, true);
+        CHECK (a < b && b < c && c < e && e > 20, "Harmonics: THD sube con el DRIVE (0 dB %.1f%% · 8 dB %.1f%% · 16 dB %.1f%% · 24 dB %.1f%%)", a, b, c, e);
     }
     // ---------- NOISE REDUCTION
     {
@@ -94,7 +96,7 @@ int main()
         for (size_t i = 0; i < T; ++i) { const bool tone = (i / 24000) % 2 == 1; L[i] = Gs (rng) * 0.01f + (tone ? 0.2f * (float) std::sin (2 * kPi * 440 * i / FS) : 0.f); } R = L; auto L0 = L; runBlocks (nr, L, R);
         double nIn = 0, nOut = 0; for (size_t i = 48000 * 4; i < T; ++i) { const size_t j = i - 1024; if ((j / 24000) % 2 == 0 && (j % 24000) > 4000) { nIn += (double) L0[j] * L0[j]; nOut += (double) L[i] * L[i]; } }
         const size_t s0 = 24000 * 11 + 2000; const double tg = 20 * std::log10 (goertzel (L, s0 + 1024, s0 + 1024 + 18000, 440) / goertzel (L0, s0, s0 + 18000, 440));
-        CHECK (10 * std::log10 (nOut / nIn) < -12 && std::fabs (tg) < 0.5, "NoiseReduction: ruido %.1f dB, señal %+.2f dB", 10 * std::log10 (nOut / nIn), tg);
+        CHECK (10 * std::log10 (nOut / nIn) < -20 && std::fabs (tg) < 0.5, "NoiseReduction: ruido %.1f dB, señal %+.2f dB", 10 * std::log10 (nOut / nIn), tg);
         NoiseReduction z; z.prepare (FS); z.set (true, 0, 50); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "NoiseReduction 0%% = retardo exacto (dif %g)", d);
     }
     // ---------- PITCH FIX

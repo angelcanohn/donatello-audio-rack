@@ -415,7 +415,7 @@ public:
         // nota detectada → nota corregida
         static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         auto noteName = [] (float m) { const int k = (int) std::lround (m); return juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1); };
-        juce::String t = shownIn < 0 || ! isOn() ? juce::String ("—") : noteName (shownOut) + "  " + juce::String (juce::roundToInt ((shownIn - shownOut) * 100)) + " ct";
+        juce::String t = shownIn < 0 || ! isOn() ? juce::String::fromUTF8 ("—") : noteName (shownOut) + "  " + juce::String (juce::roundToInt ((shownIn - shownOut) * 100)) + " ct";
         g.setColour (col.withAlpha (0.95f)); g.setFont (font (14, true)); g.drawText (t, getLocalBounds().withY (18).withHeight (20), juce::Justification::centred);
     }
 private:
@@ -428,7 +428,8 @@ class ExciterCard : public ModuleCard
 public:
     ExciterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
-        knob (knobs, atts, "amt", col, pctFmt); knobs[0]->onValueChange = [this] { repaint(); };
+        knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "drive", col, [] (double v) { return "+" + juce::String (v, 1) + " dB"; }, false);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
         const char* ids[3] = { "tube", "bass", "air" }; const char* nm[3] = { "TUBE", "BASS", "AIR" };
         for (int i = 0; i < 3; ++i)
         {
@@ -437,23 +438,27 @@ public:
             b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f)); bAtt.add (new BA (proc.apvts, pid (s.type, s.inst, ids[i]), *b)); b->onStateChange = [this] { repaint(); };
         }
     }
-    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); const int w = (getWidth() - 36) / 3; for (int i = 0; i < 3; ++i) btns[i]->setBounds (14 + i * (w + 4), 322, w, 30); }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 74, 98, 148, 148); knobs[1]->setBounds (18, 300, 64, 64);
+        const int w = (getWidth() - 36) / 3; for (int i = 0; i < 3; ++i) btns[i]->setBounds (14 + i * (w + 4), 266, w, 26);
+    }
+    void tick() override { const float d = isOn() ? proc.hxDrive[slot.inst].load() : 0.f; lvl += (d - lvl) * 0.35f; repaint (curveArea().expanded (8).toNearestInt()); }
+    juce::Rectangle<float> curveArea() const { return { 94, 298, (float) getWidth() - 110, 96 }; }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
-        // armónicos: barras decorativas que crecen con AMOUNT y las bandas activas
-        const auto r = juce::Rectangle<float> (14, 366, (float) getWidth() - 28, (float) getHeight() - 426); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
-        juce::Random rnd (7); const int nb = 48;
-        for (int i = 0; i < nb; ++i)
-        {
-            const float t = (float) i / nb; float w = 0.25f;
-            if (btns[1]->getToggleState() && t < 0.25f) w += 0.55f; if (btns[0]->getToggleState() && t > 0.2f && t < 0.7f) w += 0.45f; if (btns[2]->getToggleState() && t > 0.65f) w += 0.5f;
-            const float h = r.getHeight() * juce::jlimit (0.05f, 1.f, (0.25f + 0.75f * a) * w * (0.6f + 0.4f * rnd.nextFloat()) * (1 - 0.5f * t));
-            g.setColour (col.withAlpha (0.25f + 0.6f * a)); g.fillRoundedRectangle (r.getX() + t * r.getWidth(), r.getBottom() - h, r.getWidth() / nb - 1.5f, h, 1);
-        }
+        ModuleCard::paint (g); label (g, "MIX", { 0, 244, getWidth(), 20 }, 15); label (g, "DRIVE", { 10, 366, 80, 16 }, 11.5f);
+        // curva de transferencia real y punto que sigue el nivel que entra a la saturación
+        const auto r = curveArea(); g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle (r, 6);
+        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawHorizontalLine ((int) r.getCentreY(), r.getX(), r.getRight()); g.drawVerticalLine ((int) r.getCentreX(), r.getY(), r.getBottom());
+        const float asym = btns[0]->getToggleState() ? 1.f : 0.f, range = 3.f;
+        juce::Path p; for (int k = 0; k <= 60; ++k) { const float x = -range + 2 * range * (float) k / 60, y = dn::Exciter::curve (x, asym); const float px = r.getX() + r.getWidth() * (float) k / 60, py = r.getCentreY() - y / 1.2f * r.getHeight() * 0.45f; k ? p.lineTo (px, py) : p.startNewSubPath (px, py); }
+        ui::glowStroke (g, p, col, 1.8f, 6);
+        const float x = juce::jlimit (0.f, range, lvl), px = r.getCentreX() + x / range * r.getWidth() * 0.5f, py = r.getCentreY() - dn::Exciter::curve (x, asym) / 1.2f * r.getHeight() * 0.45f;
+        g.setColour (juce::Colours::white); g.fillEllipse (px - 4, py - 4, 8, 8);
     }
 private:
-    juce::OwnedArray<juce::TextButton> btns; juce::OwnedArray<BA> bAtt;
+    juce::OwnedArray<juce::TextButton> btns; juce::OwnedArray<BA> bAtt; float lvl = 0;
 };
 
 // ---------------------------------------------------------------- NOISE REDUCTION
@@ -461,14 +466,22 @@ class NoiseCard : public ModuleCard
 {
 public:
     NoiseCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt); }
-    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); knobs[1]->setBounds (getWidth() / 2 - 38, 316, 76, 76); }
-    void tick() override { const float r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f; red = r > red ? r : std::max (r, red - 0.4f); repaint (0, 410, getWidth(), 60); }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 80, 100, 160, 160); knobs[1]->setBounds (getWidth() / 2 - 34, 296, 68, 68); }
+    void tick() override { const float r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f; red = r > red ? red + (r - red) * 0.5f : std::max (r, red - 0.8f); repaint (0, 380, getWidth(), 76); }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17); label (g, "SENSITIVITY", { 0, 394, getWidth(), 18 }, 12.5f);
-        const auto bar = juce::Rectangle<float> (24, 430, (float) getWidth() - 48, 8); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (bar, 4);
-        g.setColour (col); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, red / 30)), 4);
-        label (g, juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 442, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), false);
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 264, getWidth(), 22 }, 16); label (g, "SENSITIVITY", { 0, 364, getWidth(), 16 }, 11.5f);
+        // medidor de reducción tipo NS1: los segmentos se encienden en rojo según cuánto se atenúa (0 … −40 dB)
+        const auto m = juce::Rectangle<float> (18, 392, (float) getWidth() - 36, 14); const int seg = 20; const float sw = m.getWidth() / seg;
+        for (int k = 0; k < seg; ++k)
+        {
+            const bool lit = red > (float) k * 2 + 0.5f; const auto c = juce::Colour (0xffff3b30);
+            g.setColour (lit ? c : juce::Colour (0xff2a1514)); g.fillRoundedRectangle (m.getX() + (float) k * sw + 1, m.getY(), sw - 2, m.getHeight(), 2);
+            if (lit) { g.setColour (c.withAlpha (0.25f)); g.fillRoundedRectangle (m.getX() + (float) k * sw - 1, m.getY() - 2, sw + 2, m.getHeight() + 4, 3); }
+        }
+        g.setFont (font (10)); g.setColour (ui::dim()); for (int d : { 0, 10, 20, 30, 40 }) g.drawText (juce::String (d ? -d : 0), (int) (m.getX() + m.getWidth() * (float) d / 40) - 14, (int) m.getBottom() + 2, 28, 12, juce::Justification::centred);
+        const bool mute = red > 24;
+        label (g, mute ? juce::String ("MUTE") : juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 424, getWidth(), 20 }, mute ? 15.f : 12.f, mute ? juce::Colour (0xffff453a) : ui::text().withAlpha (0.85f), mute);
     }
 private:
     float red = 0;

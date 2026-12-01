@@ -64,7 +64,7 @@ public:
     bool abIsB = false;
 
     // ---- medidores para la interfaz
-    std::atomic<float> nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
+    std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
     std::atomic<double> hostBpm { 120 };
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
     struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
