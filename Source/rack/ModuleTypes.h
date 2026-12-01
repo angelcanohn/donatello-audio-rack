@@ -45,7 +45,7 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
         { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "en", "Energy", 0, 100, 0.1f, 0 }, { "wa", "Warmth", 0, 100, 0.1f, 0 }, { "bo", "Body", 0, 100, 0.1f, 0 }, { "pu", "Punch", 0, 100, 0.1f, 0 },
-            { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+            { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "drive", "Drive", 0, 30, 0.1f, 12 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }

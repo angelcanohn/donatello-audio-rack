@@ -192,7 +192,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             echo[i].process (L, R, n); break;
         }
         case Type::Quad:
-            quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].process (L, R, n);
+            quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].setDrive (v (s.type, i, 6)); quad[i].process (L, R, n);
             for (int e = 0; e < 4; ++e) { const float g = quad[i].getGR (e); if (g > grQuad[i][e].load()) grQuad[i][e] = g; }   // pico desde la última lectura de la interfaz
             break;
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }

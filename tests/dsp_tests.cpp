@@ -142,6 +142,12 @@ int main()
                 CHECK (std::fabs (20 * std::log10 (ab / (a + b))) < 0.15, "QuadBlend PUNCH+LIMPIA en fase a %g Hz (%+.2f dB del máximo coherente)", f, 20 * std::log10 (ab / (a + b)));
             }
         }
+        {   // DRIVE +12 dB: una voz 12 dB más baja que la referencia comprime ≈1 dB y sale a su mismo nivel
+            for (int e = 0; e < 4; ++e) { QuadBlend q; q.prepare (FS); float lv[5] {}; lv[e] = 100; q.setLevels (lv[0], lv[1], lv[2], lv[3], 0); q.setDrive (12); q.reset();
+                auto x = sine (FS, 1000, ref / 3.98107f, 2.0), L = x, R = x; double gs = 0; int c = 0; for (size_t o = 0; o < L.size(); o += 64) { q.process (L.data() + o, R.data() + o, 64); if (o > 72000) { gs += q.getGR (e); ++c; } }
+                const double out = rmsDb (L, 72000, L.size()) - rmsDb (x, 72000, x.size());
+                CHECK (std::fabs (gs / c - 1) < 0.25 && std::fabs (out) < 0.3, "QuadBlend %s DRIVE +12 dB a -30 dBFS RMS: GR %.2f dB, salida %+.2f dB", nm[e], gs / c, out); }
+        }
         {   // personalidades: con +12 dB sobre la referencia cada motor comprime distinto
             double g12[4]; for (int e = 0; e < 4; ++e) { QuadBlend q; q.prepare (FS); float lv[5] {}; lv[e] = 100; q.setLevels (lv[0], lv[1], lv[2], lv[3], 0); q.reset(); auto x = sine (FS, 1000, ref * 4, 2.0), L = x, R = x; double s = 0; int c = 0; for (size_t o = 0; o < L.size(); o += 64) { q.process (L.data() + o, R.data() + o, 64); if (o > 72000) { s += q.getGR (e); ++c; } } g12[e] = s / c; }
             CHECK (g12[0] > 12 && g12[3] > 12 && g12[1] < 10 && g12[2] < 10, "QuadBlend +12 dB: ENERGY %.1f · WARMTH %.1f · BODY %.1f · PUNCH %.1f dB de reducción", g12[0], g12[1], g12[2], g12[3]);

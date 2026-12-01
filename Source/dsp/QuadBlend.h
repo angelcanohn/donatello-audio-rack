@@ -85,12 +85,15 @@ public:
         for (auto& d : dcs) d = 0;
         for (auto* a : { ePres, wLow, wHigh, bMid, bLp, pPres }) { a[0].reset(); a[1].reset(); }
         for (int e = 0; e < kEngines; ++e) wCur[e] = wTgt[e];
-        cCur = cTgt;
+        cCur = cTgt; dCur = dTgt;
     }
     void setOn (bool o) { on = o; }
     // niveles de retorno 0–100 %
     void setLevels (float energy, float warmth, float body, float punch, float clean)
     { wTgt[0] = clampf (energy / 100.f, 0, 1); wTgt[1] = clampf (warmth / 100.f, 0, 1); wTgt[2] = clampf (body / 100.f, 0, 1); wTgt[3] = clampf (punch / 100.f, 0, 1); cTgt = clampf (clean / 100.f, 0, 1); }
+    // DRIVE: cuánto se empuja la voz hacia los cuatro motores (dB). La salida de los motores se compensa igual,
+    // así que solo cambia cuánto comprimen, no el volumen.
+    void setDrive (float db) { dTgt = std::pow (10.f, clampf (db, -12, 36) / 20); }
     float getGR (int e) const { return grM[e]; }   // dB de reducción real de cada motor (máximo del bloque)
 
     void process (float* L, float* R, int n)
@@ -104,9 +107,9 @@ public:
             dly[(size_t) dp] = xl; dly[(size_t) (dp + DL)] = xr; const int rp = (dp - D + DL) % DL; const float dl = dly[(size_t) rp], dr = dly[(size_t) (rp + DL)]; dp = (dp + 1) % DL;
             if (! on) { L[i] = dl; if (R) R[i] = dr; continue; }
             for (int e = 0; e < kEngines; ++e) wCur[e] += (wTgt[e] - wCur[e]) * wSm;
-            cCur += (cTgt - cCur) * wSm;
+            cCur += (cTgt - cCur) * wSm; dCur += (dTgt - dCur) * wSm;
 
-            float ul[2], ur[2]; os[0].up (xl, ul[0], ul[1]); os[1].up (xr, ur[0], ur[1]);
+            float ul[2], ur[2]; os[0].up (xl * dCur, ul[0], ul[1]); os[1].up (xr * dCur, ur[0], ur[1]);
             float sl[2], sr[2];
             for (int h = 0; h < 2; ++h)
             {
@@ -117,7 +120,7 @@ public:
                 punch  (a, b, ol, orr); yl += ol * wCur[3]; yr += orr * wCur[3];
                 sl[h] = yl; sr[h] = yr;
             }
-            const float cl = os[0].down (sl[0], sl[1]), cr = os[1].down (sr[0], sr[1]);
+            const float inv = 1 / dCur, cl = os[0].down (sl[0], sl[1]) * inv, cr = os[1].down (sr[0], sr[1]) * inv;
             L[i] = cl + dl * cCur; if (R) R[i] = cr + dr * cCur;
             grM[0] = std::max (grM[0], eGr); grM[1] = std::max (grM[1], wGr); grM[2] = std::max (grM[2], bGr()); grM[3] = std::max (grM[3], pGr);
         }
@@ -199,7 +202,7 @@ private:
     float pAtk = 0, pRel = 0, pEnv = 0, pGr = 0;
     Biquad ePres[2], wLow[2], wHigh[2], bMid[2], bLp[2], pPres[2];
     float dcs[8] {}, dcK = 0, wSm = 0.001f;
-    float wTgt[kEngines] {}, wCur[kEngines] {}, cTgt = 1, cCur = 1, grM[kEngines] {};
+    float wTgt[kEngines] {}, wCur[kEngines] {}, cTgt = 1, cCur = 1, dTgt = 1, dCur = 1, grM[kEngines] {};
 };
 
 } // namespace dn

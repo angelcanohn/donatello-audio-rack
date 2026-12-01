@@ -683,7 +683,8 @@ public:
             g.setFont (font (ri * 0.62f, true)); g.setColour (juce::Colours::white); g.drawText (pct(), RF (c.x - ri, c.y - ri * 0.4f, ri * 2, ri * 0.8f), juce::Justification::centred);
         }
     }
-    juce::String pct() const { return juce::String (juce::roundToInt (getValue())) + "%"; }
+    juce::String pct() const { return dbUnit ? "+" + juce::String (getValue(), 1) + " dB" : juce::String (juce::roundToInt (getValue())) + "%"; }
+    bool dbUnit = false;
     int style; juce::Colour arc;
 };
 
@@ -700,13 +701,20 @@ public:
             atts.add (new SA (proc.apvts, pid (s.type, s.inst, ids[i]), *k));
             k->setDoubleClickReturnValue (true, i == 4 ? 100.0 : 0.0); k->onValueChange = [k] { k->repaint(); };
         }
+        // DRIVE: cuánto se empuja la voz hacia los cuatro motores (el volumen se compensa solo)
+        auto* d = new QuadKnob (0, juce::Colour (0xffe2b765)); d->dbUnit = true; knobs.add (d); addAndMakeVisible (d);
+        atts.add (new SA (proc.apvts, pid (s.type, s.inst, "drive"), *d)); d->setDoubleClickReturnValue (true, 12.0);
+        d->textFromValueFunction = [] (double v) { return "+" + juce::String (v, 1) + " dB"; };
+        d->onValueChange = [this, d] { d->repaint(); repaint (driveText()); };
     }
     juce::Rectangle<float> panel (int e) const { const float pw = ((float) getWidth() - 38) / 2, ph = 124; return { 14 + (float) (e % 2) * (pw + 10), 102 + (float) (e / 2) * (ph + 8), pw, ph }; }
     void layout() override
     {
         for (int e = 0; e < 4; ++e) { const auto r = panel (e); const int d = e == 3 ? 120 : 106; knobs[e]->setBounds (juce::Rectangle<int> (d, d).withCentre ({ (int) (r.getRight() - (e == 3 ? 74 : 68)), (int) r.getCentreY() + (e == 3 ? 2 : 0) })); }
         knobs[4]->setBounds (juce::Rectangle<int> (94, 94).withCentre ({ getWidth() / 2 + 34, 406 }));
+        knobs[5]->setBounds (juce::Rectangle<int> (84, 84).withCentre ({ getWidth() - 64, 406 }));
     }
+    juce::Rectangle<int> driveText() const { return { getWidth() - 210, 384, 100, 46 }; }
     void tick() override
     {
         bool ch = false; for (int e = 0; e < 4; ++e) { const float rd = proc.grQuad[slot.inst][e].exchange (-1.f); if (rd >= 0) tgt[e] = rd; const float t = isOn() ? tgt[e] : 0.f; const float nv = needle[e] + (t - needle[e]) * (t > needle[e] ? 0.6f : 0.2f); if (std::abs (nv - needle[e]) > 0.01f) ch = true; needle[e] = nv; }
@@ -752,7 +760,9 @@ public:
           g.setColour (juce::Colours::white.withAlpha (0.25f)); g.drawHorizontalLine ((int) y + 55, k.getX() - 112, k.getX() - 20);
           spacedText (g, "DRY SIGNAL", RF (k.getX() - 150, y + 60, 130, 14), 10.f, 2.4f, ui::dim()); 
           auto wave = [&] (float x0, float x1, int seed) { juce::Random rnd (seed); const float cy = 406; for (float x = x0; x < x1; x += 5) { const float e = std::sin ((x - x0) / (x1 - x0) * juce::MathConstants<float>::pi), h = (6 + rnd.nextFloat() * 30) * e; g.setColour (juce::Colours::white.withAlpha (0.12f + 0.22f * e)); g.fillRoundedRectangle (x, cy - h / 2, 1.6f, h, 0.8f); } };
-          wave (24, k.getX() - 160, 3); wave (k.getRight() + 26, (float) getWidth() - 24, 9); }
+          wave (24, k.getX() - 160, 3);
+          const auto dt = driveText().toFloat(); g.setColour (text()); g.setFont (font (17, true)); g.drawText ("DRIVE", dt.withHeight (22), juce::Justification::centredRight);
+          g.setColour (C (0xffe2b765)); g.setFont (font (13, true)); g.drawText ("+" + juce::String (knobs[5]->getValue(), 1) + " dB", dt.withTrimmedTop (24), juce::Justification::centredRight); }
     }
 private:
     float needle[4] {}, tgt[4] {};
