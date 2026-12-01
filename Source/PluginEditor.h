@@ -50,7 +50,7 @@ public:
         addAndMakeVisible (root);
         root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); setSize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
         setResizable (true, true); setResizeLimits (480, 300, 4000, 1600);
-        const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 1.0); scale = s;
+        const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72); scale = s;
         setSize (juce::roundToInt (1500 * s), juce::roundToInt (kBaseH * s));
     }
     void handleCommandMessage (int c) override { root.handleCommandMessage (c); }

@@ -167,7 +167,7 @@ void RackRoot::presetMenu()
 {
     juce::PopupMenu m; m.addItem (1, "Guardar preset"); m.addItem (2, juce::String::fromUTF8 ("Guardar como…")); m.addItem (3, "Eliminar este preset", proc.currentPreset != "Default");
     m.addSeparator(); m.addItem (4, "Restablecer rack (solo INPUT)"); m.addItem (5, "Abrir carpeta de presets");
-    juce::PopupMenu sz; for (int k : { 60, 75, 90, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
+    juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [this] (int r)
     {
         auto askName = [this] (const juce::String& def)

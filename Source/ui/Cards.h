@@ -80,7 +80,7 @@ public:
         if (! outAtt) return; const auto a = outArea();
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawHorizontalLine (a.getY() - 6, (float) a.getX() + 8, (float) a.getRight() - 8);
         g.setColour (ui::text().withAlpha (0.85f)); g.setFont (font (11.5f)); g.drawText ("OUT GAIN", a.withWidth (68), juce::Justification::centredLeft);
-        const double v = outF.getValue(); g.drawText ((v > 0.004 ? "+" : "") + juce::String (v, 2) + "dB", a.withTrimmedLeft (a.getWidth() - 58), juce::Justification::centredRight);
+        const double v = std::abs (outF.getValue()) < 0.005 ? 0.0 : outF.getValue(); g.drawText ((v > 0 ? "+" : "") + juce::String (v, 2) + "dB", a.withTrimmedLeft (a.getWidth() - 58), juce::Justification::centredRight);
     }
     virtual void layout() {}
     void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; if (onSelect) onSelect (*this); }
@@ -472,15 +472,17 @@ public:
     {
         ModuleCard::paint (g); label (g, "AMOUNT", { 0, 264, getWidth(), 22 }, 16); label (g, "SENSITIVITY", { 0, 364, getWidth(), 16 }, 11.5f);
         // medidor de reducción tipo NS1: los segmentos se encienden en rojo según cuánto se atenúa (0 … −40 dB)
+        // la barra va de 0 a la reducción máxima que permite AMOUNT: en silencio total se llena entera
+        const float a = (float) knobs[0]->getValue() / 100.f, maxRed = 4 + 26 * a + 12 * a, frac = juce::jlimit (0.f, 1.f, red / maxRed);
         const auto m = juce::Rectangle<float> (18, 392, (float) getWidth() - 36, 14); const int seg = 20; const float sw = m.getWidth() / seg;
         for (int k = 0; k < seg; ++k)
         {
-            const bool lit = red > (float) k * 2 + 0.5f; const auto c = juce::Colour (0xffff3b30);
+            const bool lit = frac > ((float) k + 0.5f) / seg; const auto c = juce::Colour (0xffff3b30);
             g.setColour (lit ? c : juce::Colour (0xff2a1514)); g.fillRoundedRectangle (m.getX() + (float) k * sw + 1, m.getY(), sw - 2, m.getHeight(), 2);
             if (lit) { g.setColour (c.withAlpha (0.25f)); g.fillRoundedRectangle (m.getX() + (float) k * sw - 1, m.getY() - 2, sw + 2, m.getHeight() + 4, 3); }
         }
-        g.setFont (font (10)); g.setColour (ui::dim()); for (int d : { 0, 10, 20, 30, 40 }) g.drawText (juce::String (d ? -d : 0), (int) (m.getX() + m.getWidth() * (float) d / 40) - 14, (int) m.getBottom() + 2, 28, 12, juce::Justification::centred);
-        const bool mute = red > 24;
+        g.setFont (font (10)); g.setColour (ui::dim()); for (int k = 0; k <= 4; ++k) { const float d = maxRed * (float) k / 4; g.drawText (k ? juce::String (-juce::roundToInt (d)) : juce::String ("0"), (int) (m.getX() + m.getWidth() * (float) k / 4) - 14, (int) m.getBottom() + 2, 28, 12, juce::Justification::centred); }
+        const bool mute = frac > 0.97f;
         label (g, mute ? juce::String ("MUTE") : juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 424, getWidth(), 20 }, mute ? 15.f : 12.f, mute ? juce::Colour (0xffff453a) : ui::text().withAlpha (0.85f), mute);
     }
 private:
