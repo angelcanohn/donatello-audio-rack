@@ -29,7 +29,7 @@ public:
 };
 
 // ------------------------------------------------------------ contenido del rack (desplazable)
-class RackContent : public juce::Component, public juce::DragAndDropTarget
+class RackContent : public juce::Component, public juce::DragAndDropTarget, private juce::Timer
 {
 public:
     RackContent (DonatelloRackProcessor& p, RackRoot& e) : proc (p), ed (e) {}
@@ -68,14 +68,23 @@ public:
     {
         int idx = 0; for (size_t i = 1; i < cards.size(); ++i) if (x > cards[i]->getBounds().getCentreX()) idx = (int) i; return idx;   // posición en la cadena tras la que se inserta
     }
-    void itemDragMove (const SourceDetails& d) override { marker = dropIndex (d.localPosition.x); repaint(); }
-    void itemDragExit (const SourceDetails&) override { marker = -1; repaint(); }
+    void itemDragMove (const SourceDetails& d) override { dragging = true; lastDrag = d.localPosition.toInt(); marker = dropIndex (d.localPosition.x); repaint(); if (! isTimerRunning()) startTimerHz (60); }
+    void itemDragExit (const SourceDetails&) override { dragging = false; stopTimer(); marker = -1; repaint(); }
+    // al arrastrar cerca de un borde, el rack se desplaza solo (así se llega al principio o al final aunque no se vean)
+    void timerCallback() override
+    {
+        auto* v = findParentComponentOfClass<juce::Viewport>(); if (! dragging || v == nullptr || ! ed.isDragAndDropActive()) { dragging = false; stopTimer(); return; }
+        const int vx = lastDrag.x - v->getViewPositionX(), vw = v->getViewWidth(), edge = 140;
+        int dx = 0; if (vx < edge) dx = -juce::jmax (4, (edge - vx) / 4); else if (vx > vw - edge) dx = juce::jmax (4, (vx - (vw - edge)) / 4);
+        if (dx == 0) return; const int before = v->getViewPositionX(); v->setViewPosition (before + dx, 0); const int moved = v->getViewPositionX() - before;
+        if (moved != 0) { lastDrag.x += moved; marker = dropIndex ((float) lastDrag.x); repaint(); }
+    }
     void itemDropped (const SourceDetails& d) override
     {
         const int from = d.description.toString().fromFirstOccurrenceOf (":", false, false).getIntValue(); int to = dropIndex (d.localPosition.x);
         if (to > from) to -= 0; else to = to;   // dropIndex devuelve el número de módulos antes del punto de inserción
         int target = to; if (target > from) target -= 1; target = juce::jmax (0, target);
-        marker = -1; repaint(); if (target != from) proc.moveModule (from, target);
+        dragging = false; stopTimer(); marker = -1; repaint(); if (target != from) proc.moveModule (from, target);
     }
     // fondo del rack: la mano también desplaza
     void mouseMove (const juce::MouseEvent&) override { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
@@ -87,7 +96,7 @@ public:
         g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, 10, 4, (float) cardH - 20, 2);
     }
 private:
-    DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1, panView = 0, panX = 0;
+    DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1, panView = 0, panX = 0; bool dragging = false; juce::Point<int> lastDrag;
 };
 
 // ------------------------------------------------------------ menú visual de módulos

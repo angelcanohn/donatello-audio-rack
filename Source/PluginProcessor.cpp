@@ -172,7 +172,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
             if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
-            silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].process (L, R, n); grSilk[i] = silk[i].getGR(); break;
+            silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].setMode (v (s.type, i, 4) > 0.5f ? 1 : 0); silk[i].setMix (v (s.type, i, 5)); silk[i].process (L, R, n); grSilk[i] = silk[i].getGR(); break;
         case Type::Triple:
         {
             auto& t = triple[i]; t.want = v (s.type, i, 4); if (std::abs (t.want.load() - t.loaded.load()) > 0.005f) notify();

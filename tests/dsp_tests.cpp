@@ -53,6 +53,14 @@ int main()
         const double sib = 10 * std::log10 (eo / es), vow = 10 * std::log10 (vo / vs);
         CHECK (sib < -3 && vow > -0.3, "Silk 50%%: sibilantes %+.1f dB, vocales %+.2f dB", sib, vow);
         Silk z; z.prepare (FS); z.setAmount (0); auto Z = x, Z2 = x; runBlocks (z, Z, Z2); double d = 0; for (size_t i = 0; i < T; ++i) d = std::max (d, (double) std::fabs (Z[i] - x[i])); CHECK (d == 0, "Silk 0%% intacto (dif %g)", d);
+        for (float mx : { 0.f, 50.f })
+        {
+            Silk q; q.prepare (FS); q.setMode (1); q.setAmount (50); q.setMix (mx); q.setFreq (6500); auto A = x, B = x; runBlocks (q, A, B);
+            double s0 = 0, s1 = 0, v0 = 0, v1 = 0; for (size_t i = 0; i < T; ++i) { if (lab[i] == 2) { s0 += (double) x[i] * x[i]; s1 += (double) A[i] * A[i]; } else { v0 += (double) x[i] * x[i]; v1 += (double) A[i] * A[i]; } }
+            const double sd = 10 * std::log10 (s1 / s0), vd = 10 * std::log10 (v1 / v0);
+            if (mx == 0) CHECK (sd < -18 && vd > -0.5, "Silk MUTE mix 0%%: S %+.1f dB, vocales %+.2f dB", sd, vd);
+            else CHECK (sd < -4.5 && sd > -7.5 && vd > -0.5, "Silk MUTE mix 50%%: S %+.1f dB, vocales %+.2f dB", sd, vd);
+        }
     }
     // ---------- ECHOLOGY
     {

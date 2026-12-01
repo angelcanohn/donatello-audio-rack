@@ -1,4 +1,6 @@
-// SILK — de-esser por ecualización dinámica: y = x − (1−g)·BP(x). Sin latencia, solo actúa cuando hay sibilancia.
+// SILK — de-esser.
+//  · Modo DINÁMICO: ecualización dinámica  y = x − (1−g)·BP(x). Sin latencia, solo actúa cuando hay sibilancia.
+//  · Modo MUTE: detecta cada «S» (energía alta ≫ energía baja) y la silencia por completo; MIX devuelve la cantidad de S que se quiera.
 #pragma once
 #include "Common.h"
 
@@ -11,9 +13,13 @@ public:
     {
         fs = sampleRate; auto k = [&] (double t) { return onePoleCoef (t, fs); };
         eA = k (0.0004); eR = k (0.012); gA = k (0.0006); gR = k (0.028); sm = k (0.02); hpA = (float) std::exp (-2 * kPi * 150 / fs);
+        mA = k (0.0002); mR = k (0.006); gOpen = k (0.0008); gClose = k (0.02); holdN = (int) (0.012 * fs);
         reset();
     }
-    void reset() { for (auto& b : ap) b.reset(); det.reset(); bE = fE = hx = hy = 0; gr = 0; am = 0; li = 0; fCur = -1; }
+    void reset() { for (auto& b : ap) b.reset(); det.reset(); for (auto& b : mh) b.reset(); for (auto& b : ml) b.reset(); bE = fE = hx = hy = 0; gr = 0; am = 0; li = 0; fCur = -1; hE = lE = 0; gate = 0; hold = 0; mf = -1; mode = mTarget; }
+    void setMode (int m) { mTarget = m ? 1 : 0; }       // 0 dinámico · 1 mute
+    void setMix (float pct) { mix = clampf (pct / 100.f, 0, 1); }
+    float getGate() const { return gateM; }
     void setAmount (float pct) { target = clampf (pct / 100.f, 0, 1); }
     void setFreq (float hz) { fTarget = clampf (hz, 2000, 12000); }
     void setListen (bool l) { listen = l; }           // audición exclusiva de la banda
@@ -23,6 +29,9 @@ public:
 
     void process (float* L, float* R, int n)
     {
+        if (mTarget != mode) { mode = mTarget; gr = 0; gate = 0; am = 0; }
+        if (mode == 1) { processMute (L, R, n); return; }
+        gateM = 0;
         const float tA = on ? target : 0.f, tL = (on && listen) ? 1.f : 0.f; grM = 0;
         if (tA <= 0 && am < 1e-4f && tL <= 0 && li < 1e-4f && gr < 1e-3f) { am = li = 0; return; }   // 0 %: intacta
         const float fN = fCur < 0 ? fTarget : std::exp (std::log (fCur) + (std::log (fTarget) - std::log (fCur)) * 0.25f);
@@ -46,7 +55,39 @@ public:
         }
     }
 
+    // ---- modo MUTE: compuerta de sibilancia de banda completa (sin latencia)
+    void processMute (float* L, float* R, int n)
+    {
+        const float tA = on ? target : 0.f, tL = (on && listen) ? 1.f : 0.f; grM = 0; gateM = 0;
+        if (! on && gate < 1e-4f && li < 1e-4f) { gate = li = 0; return; }
+        if (std::fabs (fTarget - mf) > 1)
+        {
+            mf = fTarget; const double hp = std::max (1800.0, fTarget * 0.55);   // «S»: lo que hay por encima de ~0.55·FREQ
+            mh[0].c = mh[1].c = makeBiquad (BqType::HighPass, hp, fs, 0.707, 0); ml[0].c = ml[1].c = makeBiquad (BqType::LowPass, 1200, fs, 0.707, 0);
+        }
+        // SENSIBILIDAD (AMOUNT): umbral de la relación alta/baja, de +12 dB (solo S muy claras) a −6 dB (todo lo sibilante)
+        const float thr = 12 - 18 * tA, depth = tA > 0 ? 1.f : 0.f;
+        for (int i = 0; i < n; ++i)
+        {
+            li += (tL - li) * sm;
+            const float xl = L[i], xr = R ? R[i] : xl, m = 0.5f * (xl + xr);
+            const float h = std::fabs (mh[1].process (mh[0].process (m))), l = std::fabs (ml[1].process (ml[0].process (m)));
+            hE += (h - hE) * (h > hE ? mA : mR); lE += (l - lE) * (l > lE ? mA : mR);
+            bool s = false; if (hE > 1e-3f) s = 20 * std::log10 ((hE + 1e-9f) / (lE + 1e-6f)) > thr;
+            if (s) hold = holdN; else if (hold > 0) --hold;
+            const float tg = (hold > 0 ? 1.f : 0.f) * depth;
+            gate += (tg - gate) * (tg > gate ? gOpen : gClose); gateM = std::max (gateM, gate);
+            const float g = 1 - gate * (1 - mix);                         // en la S: queda solo MIX
+            grM = std::max (grM, std::min (40.f, -20 * std::log10 (std::max (g, 1e-2f))));
+            const float yl = xl * g, yr = xr * g;
+            L[i] = li > 1e-4f ? yl + (xl * gate - yl) * li : yl;          // LISTEN: solo las S que se quitan
+            if (R) R[i] = li > 1e-4f ? yr + (xr * gate - yr) * li : yr;
+        }
+    }
+
 private:
+    int mode = 0, mTarget = 0, hold = 0, holdN = 576; float mix = 0, hE = 0, lE = 0, gate = 0, gateM = 0, mf = -1, mA = 0, mR = 0, gOpen = 0, gClose = 0;
+    std::array<Biquad, 2> mh, ml;
     double fs = 48000; float target = 0.5f, fTarget = 6500, fCur = -1; bool on = true, listen = false;
     float eA, eR, gA, gR, sm, hpA, bE, fE, hx, hy, gr, am, li, grM = 0;
     std::array<Biquad, 2> ap; Biquad det;

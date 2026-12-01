@@ -244,9 +244,32 @@ class SilkCard : public ModuleCard, private juce::Timer
 {
 public:
     SilkCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos), fft (11), win (2048, juce::dsp::WindowingFunction<float>::hann)
-    { knob (knobs, atts, "amt", col, pctFmt); freqP = proc.param (s.type, s.inst, "freq"); listenP = proc.param (s.type, s.inst, "listen"); spec.fill (-120); }
+    {
+        knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "mix", col, pctFmt);
+        freqP = proc.param (s.type, s.inst, "freq"); listenP = proc.param (s.type, s.inst, "listen"); modeP = proc.param (s.type, s.inst, "mode"); spec.fill (-120);
+        const char* nm[2] = { "DINÁMICO", "MUTE S" };
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* b = modeB.add (new juce::TextButton (juce::String::fromUTF8 (nm[i]))); addAndMakeVisible (b); b->setClickingTogglesState (false);
+            b->getProperties().set ("col", (juce::int64) col.getARGB()); b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214));
+            b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
+            b->onClick = [this, i] { modeP->beginChangeGesture(); modeP->setValueNotifyingHost ((float) i); modeP->endChangeGesture(); syncMode(); };
+        }
+        syncMode();
+    }
     ~SilkCard() override { if (proc.silkWatch.load() == slot.inst) proc.silkWatch = -1; }
-    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
+    bool mute() const { return modeP->getValue() > 0.5f; }
+    void syncMode()
+    {
+        const bool m = mute(); modeB[0]->setToggleState (! m, juce::dontSendNotification); modeB[1]->setToggleState (m, juce::dontSendNotification);
+        knobs[1]->setVisible (m); shownMute = m; layout(); repaint();
+    }
+    void layout() override
+    {
+        const int w = (getWidth() - 32) / 2; for (int i = 0; i < 2; ++i) modeB[i]->setBounds (14 + i * (w + 4), 106, w, 24);
+        if (! mute()) knobs[0]->setBounds (getWidth() / 2 - 70, 138, 140, 140);
+        else { knobs[0]->setBounds (getWidth() / 4 - 48, 150, 96, 96); knobs[1]->setBounds (getWidth() * 3 / 4 - 48, 150, 96, 96); }
+    }
     juce::Rectangle<float> specArea() const { return { 14, 326, (float) getWidth() - 28, (float) getHeight() - 386 }; }
     float f2x (float f) const { const auto r = specArea(); return r.getX() + r.getWidth() * std::log (f / 1000.f) / std::log (16.f); }
     float x2f (float x) const { const auto r = specArea(); return 1000.f * std::pow (16.f, juce::jlimit (0.f, 1.f, (x - r.getX()) / r.getWidth())); }
@@ -260,12 +283,16 @@ public:
             win.multiplyWithWindowingTable (d.data(), 2048); fft.performFrequencyOnlyForwardTransform (d.data());
             for (int i = 0; i < 1024; ++i) { const float db = juce::Decibels::gainToDecibels (d[(size_t) i] / 512.f, -120.f); spec[(size_t) i] = std::max (db, spec[(size_t) i] - 1.8f); }
         }
+        if (mute() != shownMute) syncMode();
         const float g = proc.grSilk[slot.inst].load(); gr = g > gr ? g : std::max (g, gr - 0.5f);
         repaint (specArea().expanded (4, 30).toNearestInt());
     }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        ModuleCard::paint (g);
+        if (! mute()) label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        else { label (g, "SENSIBILIDAD", { 0, 254, getWidth() / 2, 20 }, 12.5f); label (g, "MIX S", { getWidth() / 2, 254, getWidth() / 2, 20 }, 12.5f);
+               g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (getWidth() / 2, 274, getWidth() / 2, 16), juce::Justification::centred); }
         const auto r = specArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
         g.setColour (juce::Colours::white.withAlpha (0.06f)); for (float f : { 2000.f, 3000.f, 6500.f, 10000.f }) g.drawVerticalLine ((int) f2x (f), r.getY(), r.getBottom() - 16);
         g.setFont (font (11, true)); g.setColour (ui::text().withAlpha (0.8f));
@@ -293,7 +320,7 @@ public:
     void setFreq (float x) { freqP->setValueNotifyingHost (freqP->convertTo0to1 (juce::jlimit (2000.f, 12000.f, x2f (x)))); repaint(); }
 private:
     void timerCallback() override {}
-    juce::RangedAudioParameter *freqP, *listenP; juce::dsp::FFT fft; juce::dsp::WindowingFunction<float> win;
+    juce::RangedAudioParameter *freqP, *listenP, *modeP; juce::OwnedArray<juce::TextButton> modeB; bool shownMute = false; juce::dsp::FFT fft; juce::dsp::WindowingFunction<float> win;
     std::array<float, 2048> ring {}; int rp = 0; std::array<float, 1024> spec {}; float gr = 0; bool listening = false;
 };
 
