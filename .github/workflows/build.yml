@@ -1,0 +1,44 @@
+name: Build Donatello Audio Rack
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pruebas del motor de audio
+        run: g++ -std=c++17 -O2 -o dsp_tests tests/dsp_tests.cpp && ./dsp_tests
+
+  build:
+    needs: tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            name: mac
+          - os: windows-latest
+            name: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar (Mac, universal Intel + Apple Silicon)
+        if: matrix.name == 'mac'
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+      - name: Configurar (Windows)
+        if: matrix.name == 'windows'
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+      - name: Compilar
+        run: cmake --build build --config Release --target DonatelloAudioRack_All --parallel 4
+      - name: Reunir plugins
+        shell: bash
+        run: |
+          mkdir -p out
+          find build -path "*Release*" \( -name "*.vst3" -o -name "*.component" -o -name "*.app" -o -name "Donatello Audio Rack.exe" \) -maxdepth 6 -prune -exec cp -R {} out/ \;
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DonatelloAudioRack-${{ matrix.name }}
+          path: out

@@ -1,0 +1,72 @@
+// Pruebas del motor (se compilan sin JUCE): mismas mediciones que en Donatello
+#include "../Source/dsp/SweetTrick.h"
+#include "../Source/dsp/DualComp.h"
+#include "../Source/dsp/Silk.h"
+#include "../Source/dsp/Echology.h"
+#include "../Source/dsp/TripleSpace.h"
+#include <cstdio>
+#include <random>
+using namespace dn;
+static int fails = 0;
+#define CHECK(c, msg, ...) do { bool ok_ = (c); std::printf ("%s " msg "\n", ok_ ? "OK  " : "FAIL", __VA_ARGS__); if (!ok_) ++fails; } while (0)
+static const double FS = 48000;
+template <class P> static void runBlocks (P& p, std::vector<float>& L, std::vector<float>& R, int bs = 128) { for (size_t o = 0; o < L.size(); o += (size_t) bs) { int n = (int) std::min ((size_t) bs, L.size() - o); p.process (L.data() + o, R.data() + o, n); } }
+static double rmsDb (const std::vector<float>& x, size_t a, size_t b) { double s = 0; for (size_t i = a; i < b; ++i) s += (double) x[i] * x[i]; return 10 * std::log10 (s / (double) (b - a) + 1e-30); }
+
+int main()
+{
+    std::mt19937 rng (1); std::uniform_real_distribution<float> U (-1, 1);
+    auto noise = [&] (size_t n, float g) { std::vector<float> v (n); for (auto& x : v) x = U (rng) * g; return v; };
+
+    // ---------- SWEET TRICK
+    {
+        const double r50 = SweetTrick::responseDb (1, 50, FS), r300 = SweetTrick::responseDb (1, 300, FS), r9k = SweetTrick::responseDb (1, 9000, FS), r20k = SweetTrick::responseDb (1, 20000, FS);
+        CHECK (std::fabs (r50 - 8.1) < 0.5 && std::fabs (r300 + 2.6) < 0.5 && std::fabs (r9k - 5.7) < 0.6 && r20k < -2.5, "SweetTrick curvas 100%%: 50Hz %+.1f 300Hz %+.1f 9k %+.1f 20k %+.1f dB", r50, r300, r9k, r20k);
+        CHECK (std::fabs (SweetTrick::responseDb (0, 1000, FS)) < 1e-9, "SweetTrick 0%% plano (%g dB)", SweetTrick::responseDb (0, 1000, FS));
+        SweetTrick s; s.prepare (FS); s.setAmount (0); auto L = noise (48000, .5f), R = L, L0 = L; runBlocks (s, L, R);
+        double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "SweetTrick 0%% intacto (dif %g)", d);
+    }
+    // ---------- DUAL COMP
+    {
+        const size_t T = (size_t) FS * 10; std::vector<float> x (T); std::mt19937 r2 (3); std::uniform_real_distribution<float> u (-1, 1); float lp = 0;
+        for (size_t i = 0; i < T; ++i) { const double t = i / FS, syl = std::pow (std::max (0.0, std::sin (2 * kPi * 3.3 * t)), 2) * (0.4 + 0.6 * std::fabs (std::sin (2 * kPi * .37 * t))); lp += (u (r2) - lp) * .15f; x[i] = (float) ((lp * 1.6 * syl + 0.25 * std::sin (2 * kPi * 180 * t) * syl) * 0.5); }
+        for (float a : { 25.f, 50.f, 100.f }) { DualComp c; c.prepare (FS); c.setAmount (a); auto L = x, R = x; runBlocks (c, L, R); const double diff = rmsDb (L, (size_t) FS * 3, T) - rmsDb (x, (size_t) FS * 3, T);
+            CHECK (std::fabs (diff) < 1.0, "DualComp %.0f%%: sonoridad igualada (%+.2f dB)", a, diff); }
+        DualComp c; c.prepare (FS); c.setAmount (0); auto L = x, R = x; runBlocks (c, L, R); double d = 0; for (size_t i = 0; i < T; ++i) d = std::max (d, (double) std::fabs (L[i] - x[i])); CHECK (d == 0, "DualComp 0%% intacto (dif %g)", d);
+        // techo
+        std::vector<float> h (48000 * 2); for (size_t i = 0; i < h.size(); ++i) h[i] = (std::sin (2 * kPi * 100 * i / FS) > 0 ? 1.f : -1.f) * 1.5f; DualComp c2; c2.prepare (FS); c2.setAmount (100); auto H = h, H2 = h; runBlocks (c2, H, H2);
+        float mx = 0; for (size_t i = 4800; i < H.size(); ++i) mx = std::max (mx, std::fabs (H[i])); CHECK (mx <= 1.0f, "DualComp sin clipping con +3,5 dBFS (pico %.3f)", mx);
+    }
+    // ---------- SILK
+    {
+        const size_t T = (size_t) FS * 6; std::vector<float> x (T); std::vector<int> lab (T); std::mt19937 r3 (5); std::uniform_real_distribution<float> u (-1, 1);
+        Biquad sb; sb.c = makeBiquad (BqType::BandPass, 7000, FS, 2.5, 0); Biquad f1, f2; f1.c = makeBiquad (BqType::BandPass, 750, FS, 5, 0); f2.c = makeBiquad (BqType::BandPass, 2900, FS, 8, 0); double ph = 0;
+        for (size_t i = 0; i < T; ++i) { const double t = i / FS; const int seg = (int) (t / .25); const double inS = std::fmod (t, .25) / .25, env = std::pow (std::sin (kPi * inS), .6); const bool isS = seg % 3 == 2;
+            ph += 215 / FS; ph -= std::floor (ph); const float src = (float) (2 * ph - 1) * .6f; float v = isS ? sb.process (u (r3)) * 1.2f : (f1.process (src) + f2.process (src) * .3f); x[i] = (float) (v * env * .5); lab[i] = isS ? 2 : 1; }
+        Silk s; s.prepare (FS); s.setAmount (50); s.setFreq (7200); auto L = x, R = x; Biquad m1, m2; m1.c = m2.c = makeBiquad (BqType::BandPass, 7200, FS, 1.2, 0);
+        runBlocks (s, L, R); double es = 0, eo = 0, vs = 0, vo = 0; for (size_t i = 0; i < T; ++i) { const double a = m1.process (x[i]), b = m2.process (L[i]); if (lab[i] == 2) { es += a * a; eo += b * b; } else { vs += a * a; vo += b * b; } }
+        const double sib = 10 * std::log10 (eo / es), vow = 10 * std::log10 (vo / vs);
+        CHECK (sib < -3 && vow > -0.3, "Silk 50%%: sibilantes %+.1f dB, vocales %+.2f dB", sib, vow);
+        Silk z; z.prepare (FS); z.setAmount (0); auto Z = x, Z2 = x; runBlocks (z, Z, Z2); double d = 0; for (size_t i = 0; i < T; ++i) d = std::max (d, (double) std::fabs (Z[i] - x[i])); CHECK (d == 0, "Silk 0%% intacto (dif %g)", d);
+    }
+    // ---------- ECHOLOGY
+    {
+        auto impulse = [&] (int engine, float pct, std::vector<float>& L, std::vector<float>& R) { Echology e; e.prepare (FS); for (int k = 0; k < 3; ++k) e.setAmount (k, k == engine ? pct : 0); L.assign ((size_t) FS * 3, 0); R = L; const size_t t0 = (size_t) FS / 2; L[t0] = R[t0] = 1; runBlocks (e, L, R); return t0; };
+        auto peakNear = [&] (const std::vector<float>& a, size_t t0, double ms) { size_t c = t0 + (size_t) (ms / 1000 * FS); float m = 0; for (size_t i = c - 50; i < c + 600; ++i) m = std::max (m, std::fabs (a[i])); return m; };
+        std::vector<float> L, R; size_t t0 = impulse (0, 100, L, R); CHECK (peakNear (L, t0, 100) > 0.05 && peakNear (L, t0, 50) < 1e-3, "Echology slapback a 100 ms (%.3f)", peakNear (L, t0, 100));
+        t0 = impulse (1, 100, L, R); CHECK (peakNear (L, t0, 250) > 0.05 && peakNear (R, t0, 500) > 0.01 && peakNear (R, t0, 250) < 1e-3, "Echology stereo ping-pong L250/R500 (%.3f / %.3f)", peakNear (L, t0, 250), peakNear (R, t0, 500));
+        t0 = impulse (2, 100, L, R); const double r1 = peakNear (L, t0, 500), r2 = peakNear (L, t0, 1000); CHECK (r2 < r1 && r2 > 0.02, "Echology long 500/1000 ms con feedback (%.3f → %.3f)", r1, r2);
+        Echology e; e.prepare (FS); for (int k = 0; k < 3; ++k) e.setAmount (k, 0); auto x = noise (48000, .5f), X = x, X2 = x; runBlocks (e, X, X2); double d = 0; for (size_t i = 0; i < x.size(); ++i) d = std::max (d, (double) std::fabs (X[i] - x[i])); CHECK (d == 0, "Echology 0%% intacto (dif %g)", d);
+        Echology s; s.prepare (FS); for (int k = 0; k < 3; ++k) s.setAmount (k, 100); auto n = noise ((size_t) FS * 8, 1.f), N2 = n; runBlocks (s, n, N2); float wm = 0; for (size_t i = 0; i < n.size(); ++i) wm = std::max (wm, std::fabs (n[i])); CHECK (wm < 2.0f, "Echology estable al 100%% x3 (pico %.2f)", wm);
+    }
+    // ---------- TRIPLE SPACE (IR)
+    {
+        auto rt60 = [&] (const std::vector<float>& x) { std::vector<double> E (x.size()); double s = 0; for (size_t i = x.size(); i-- > 0;) { s += (double) x[i] * x[i]; E[i] = s; } size_t i5 = 0, i35 = 0; for (size_t i = 0; i < x.size(); ++i) { const double d = 10 * std::log10 (E[i] / E[0]); if (!i5 && d <= -5) i5 = i; if (d <= -35) { i35 = i; break; } } return (double) (i35 - i5) / FS * 2; };
+        const char* nm[3] = { "Room", "Plate", "Hall" }; const double tgt[3] = { .4, 1.5, 3 };
+        for (int s = 0; s < 3; ++s) { std::vector<float> L, R; tsComponent (FS, tsSpaces()[(size_t) s], 1, 7, L, R); const double r = rt60 (L); CHECK (std::fabs (r - tgt[s]) / tgt[s] < 0.12, "TripleSpace %s RT60 %.2f s (objetivo %.1f)", nm[s], r, tgt[s]); }
+        std::vector<float> L, R; tsImpulse (FS, 1, L, R); double c = 0, a = 0, b = 0; for (size_t i = 0; i < L.size(); ++i) { c += (double) L[i] * R[i]; a += (double) L[i] * L[i]; b += (double) R[i] * R[i]; }
+        CHECK (c / std::sqrt (a * b) < 0.3 && c / std::sqrt (a * b) > -0.1, "TripleSpace estéreo decorrelado (corr %.2f)", c / std::sqrt (a * b));
+    }
+    std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
+    return fails ? 1 : 0;
+}

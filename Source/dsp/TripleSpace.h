@@ -1,0 +1,91 @@
+// TRIPLE SPACE — Room (0,4 s) + Plate (1,5 s) + Hall (3 s) en paralelo.
+// Las tres respuestas al impulso se generan aquí (deterministas, sin resonancias metálicas) y se suman en una sola convolución.
+#pragma once
+#include "Common.h"
+
+namespace dn {
+
+struct TSSpace { double rt, att, f0, f1, w, erW, lowRt; std::vector<std::array<double, 3>> er; };
+
+inline const std::array<TSSpace, 3>& tsSpaces()
+{
+    static const std::array<TSSpace, 3> S {{
+        { 0.4, 0.002, 9500, 2600, 0.50, 0.7, 1.0, { {.0031,.62,-.6},{.0047,.55,.7},{.0068,.5,-.2},{.0089,.46,.45},{.0112,.42,-.75},{.0136,.38,.15},{.0158,.35,.8},{.0181,.31,-.4},{.0207,.29,.3},{.0233,.26,-.85},{.0262,.23,.6},{.0291,.2,-.1},{.0324,.18,.9},{.0359,.16,-.55},{.0397,.14,.25},{.0438,.12,-.3} } },
+        { 1.5, 0.0015, 15000, 5200, 0.42, 0.0, 0.85, {} },
+        { 3.0, 0.045, 8200, 1700, 0.62, 0.5, 1.1, { {.0118,.42,-.7},{.0163,.38,.65},{.0221,.33,-.25},{.0287,.3,.8},{.0352,.27,-.55},{.0431,.23,.35},{.0517,.2,-.85},{.0602,.17,.5},{.0694,.15,-.15},{.0788,.13,.7},{.0893,.11,-.45} } } }};
+    return S;
+}
+
+// Genera un espacio (L/R) normalizado en energía
+inline void tsComponent (double fs, const TSSpace& P, double k, uint32_t seed, std::vector<float>& L, std::vector<float>& R)
+{
+    const double rt = P.rt * k * 1.07; const size_t len = (size_t) std::ceil ((rt * 1.12 + 0.06) * fs);
+    L.assign (len, 0.f); R.assign (len, 0.f); Xorshift rnd (seed); auto g = [&] { return (rnd.next01() + rnd.next01() + rnd.next01() - 1.5) * 1.4142; };
+    const double dec = std::exp (-6.9078 / (rt * fs)), lowDec = std::exp (-6.9078 / (rt * P.lowRt * fs)), qd = std::exp (-1.0 / (P.att * fs)), lb = 1 - std::exp (-2 * kPi * 250 / fs), tau = rt * 0.45;
+    double env = 1, envL = 1, yL = 0, yR = 0, zL = 0, zR = 0, bL = 0, bR = 0, q = 1, a = 0;
+    for (size_t i = 0; i < len; ++i)
+    {
+        if ((i & 63) == 0) { const double fc = P.f1 + (P.f0 - P.f1) * std::exp (-(double) i / fs / tau); a = 1 - std::exp (-2 * kPi * fc / fs); }
+        const double bu = 1 - q; q *= qd;
+        const double c = g() * 0.32, nl = g() * 0.95 + c, nr = g() * 0.95 + c;
+        yL += a * (nl - yL); yR += a * (nr - yR); zL += a * (yL - zL); zR += a * (yR - zR);
+        bL += lb * (zL - bL); bR += lb * (zR - bR);
+        L[i] = (float) (((zL - bL) * env + bL * envL) * bu); R[i] = (float) (((zR - bR) * env + bR * envL) * bu); env *= dec; envL *= lowDec;
+    }
+    for (auto& e : P.er)
+    {
+        const size_t i0 = (size_t) std::lround (e[0] * std::pow (k, 0.35) * fs); if (i0 + 12 >= len) continue;
+        const double gl = e[1] * std::sqrt ((1 - e[2]) / 2) * 1.41, gr = e[1] * std::sqrt ((1 + e[2]) / 2) * 1.41;
+        for (int j = 0; j < 8; ++j) { const double w = std::exp (-j * 0.55) * (j ? (rnd.next01() - 0.5) * 1.6 : 1); L[i0 + (size_t) j] += (float) (gl * w * P.erW * 0.6); R[i0 + (size_t) std::lround (j * 1.3)] += (float) (gr * w * P.erW * 0.6); }
+    }
+    double e2 = 0, pL = 0, pR = 0, hL = 0, hR = 0; const double hp = std::exp (-2 * kPi * 35 / fs);
+    for (size_t i = 0; i < len; ++i) { const double xl = L[i], xr = R[i]; hL = hp * (hL + xl - pL); pL = xl; hR = hp * (hR + xr - pR); pR = xr; L[i] = (float) hL; R[i] = (float) hR; e2 += hL * hL + hR * hR; }
+    const double nm = std::sqrt (2 / e2); for (size_t i = 0; i < len; ++i) { L[i] *= (float) nm; R[i] *= (float) nm; }
+}
+
+// IR combinada (Room + Plate + Hall) para un DECAY k (0,25–2,5)
+inline void tsImpulse (double fs, double k, std::vector<float>& L, std::vector<float>& R)
+{
+    const auto& S = tsSpaces(); std::vector<float> a[3], b[3]; size_t len = 0;
+    const uint32_t seeds[3] = { 101, 202, 303 };
+    for (int s = 0; s < 3; ++s) { tsComponent (fs, S[(size_t) s], k, seeds[s], a[s], b[s]); len = std::max (len, a[s].size()); }
+    L.assign (len, 0.f); R.assign (len, 0.f);
+    for (int s = 0; s < 3; ++s) { const float w = (float) std::sqrt (S[(size_t) s].w); for (size_t i = 0; i < a[s].size(); ++i) { L[i] += a[s][i] * w; R[i] += b[s][i] * w; } }
+    double e = 0; for (size_t i = 0; i < len; ++i) e += (double) L[i] * L[i] + (double) R[i] * R[i];
+    const float nm = (float) std::sqrt (2 / e); for (size_t i = 0; i < len; ++i) { L[i] *= nm; R[i] *= nm; }
+}
+
+// Cadena de la señal húmeda (pre-delay + EQ interna + TONE). La convolución la hace el host (JUCE) con la IR de tsImpulse.
+class TripleSpaceWetEQ
+{
+public:
+    void prepare (double sampleRate, int maxDelaySamples)
+    {
+        fs = sampleRate; dl.assign ((size_t) maxDelaySamples + 4, 0.f); w = 0; sm.setTime (0.06, fs); gs.setTime (0.015, fs);
+        hp1.c = makeBiquad (BqType::HighPass, 170, fs, 0.55, 0); hp2.c = makeBiquad (BqType::HighPass, 110, fs, 0.7, 0);
+        mud.c = makeBiquad (BqType::Peaking, 380, fs, 0.8, -2.5); harsh.c = makeBiquad (BqType::Peaking, 3200, fs, 1.1, -1.5); setTone (0); sm.v = 0.1f * (float) fs;
+    }
+    void setPreDelayMs (float ms) { preT = clampf (ms, 0, 250) / 1000.f * (float) fs; }
+    void setTone (float t)                       // −100 (cálido) … +100 (brillante)
+    {
+        t = clampf (t / 100.f, -1, 1); if (t == lastTone) return; lastTone = t;
+        ls.c = makeBiquad (BqType::LowShelf, 300, fs, 0.7071, t > 0 ? -2.5 * t : 2 * -t);
+        hs.c = makeBiquad (BqType::HighShelf, 3500, fs, 0.7071, t > 0 ? 6 * t : 10 * t);
+        lp.c = makeBiquad (BqType::LowPass, t < 0 ? 18000 * std::pow (4500.0 / 18000, -t) : 18000, fs, 0.5, 0);
+    }
+    // entrada estéreo → envío mono filtrado (lo que entra a la convolución)
+    inline float process (float l, float r)
+    {
+        const float m = 0.5f * (l + r); const int N = (int) dl.size(); dl[(size_t) w] = m;
+        const float d = sm.next (preT), rp = (float) w - d; int i0 = (int) std::floor (rp); const float fr = rp - (float) i0;
+        auto at = [&] (int i) { i %= N; if (i < 0) i += N; return dl[(size_t) i]; };
+        float x = at (i0) + (at (i0 + 1) - at (i0)) * fr; w = (w + 1) % N;
+        x = hp1.process (x); x = hp2.process (x); x = mud.process (x); x = harsh.process (x); x = ls.process (x); x = hs.process (x); return lp.process (x);
+    }
+    static float wetGain (float amountPct) { const float a = clampf (amountPct / 100.f, 0, 1); return 0.52f * std::pow (a, 1.6f); }
+private:
+    double fs = 48000; std::vector<float> dl; int w = 0; float preT = 0, lastTone = 99; Smooth sm, gs;
+    Biquad hp1, hp2, mud, harsh, ls, hs, lp;
+};
+
+} // namespace dn
