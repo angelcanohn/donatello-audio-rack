@@ -5,11 +5,12 @@
 class RackContent;
 class ModulePicker;
 
-class DonatelloRackEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer, private juce::ValueTree::Listener
+class RackRoot : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ValueTree::Listener
 {
 public:
-    explicit DonatelloRackEditor (DonatelloRackProcessor&);
-    ~DonatelloRackEditor() override;
+    explicit RackRoot (DonatelloRackProcessor&);
+    ~RackRoot() override;
+    std::function<void (float)> onScale;   // tamaño de la ventana (0,6 – 1,5)
     void paint (juce::Graphics&) override;
     void resized() override;
     void handleCommandMessage (int) override { rebuild(); refreshPresets(); }
@@ -22,7 +23,7 @@ private:
     void valueTreeChildAdded (juce::ValueTree& p, juce::ValueTree&) override { if (p.hasType ("CHAIN")) triggerRebuild(); }
     void valueTreeChildRemoved (juce::ValueTree& p, juce::ValueTree&, int) override { if (p.hasType ("CHAIN")) triggerRebuild(); }
     void valueTreeChildOrderChanged (juce::ValueTree& p, int, int) override { if (p.hasType ("CHAIN")) triggerRebuild(); }
-    void triggerRebuild() { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<DonatelloRackEditor> (this)] { if (sp) sp->rebuild(); }); }
+    void triggerRebuild() { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<RackRoot> (this)] { if (sp) sp->rebuild(); }); }
     void refreshPresets();
     void presetMenu();
     void stepPreset (int d);
@@ -32,5 +33,28 @@ private:
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker;
     juce::ComboBox presets; juce::TextButton prev { "<" }, next { ">" }, ab { "A / B" }, more { "..." };
     juce::String toastText; juce::uint32 toastUntil = 0;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DonatelloRackEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RackRoot)
+};
+
+// Ventana del plugin: todo el rack se dibuja a tamaño de diseño (alto 700) y se escala al tamaño de la ventana
+class DonatelloRackEditor : public juce::AudioProcessorEditor
+{
+public:
+    static constexpr int kBaseH = 700;
+    explicit DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p), root (p)
+    {
+        addAndMakeVisible (root);
+        root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); setSize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
+        setResizable (true, true); setResizeLimits (480, 300, 4000, 1600);
+        const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 1.0); scale = s;
+        setSize (juce::roundToInt (1500 * s), juce::roundToInt (kBaseH * s));
+    }
+    void handleCommandMessage (int c) override { root.handleCommandMessage (c); }
+    void resized() override
+    {
+        scale = juce::jlimit (0.4f, 2.5f, (float) getHeight() / (float) kBaseH);
+        root.setTransform (juce::AffineTransform::scale (scale)); root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / scale), kBaseH);
+    }
+private:
+    DonatelloRackProcessor& proc; RackRoot root; float scale = 1;
 };

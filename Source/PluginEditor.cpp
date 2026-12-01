@@ -32,7 +32,7 @@ public:
 class RackContent : public juce::Component, public juce::DragAndDropTarget
 {
 public:
-    RackContent (DonatelloRackProcessor& p, DonatelloRackEditor& e) : proc (p), ed (e) {}
+    RackContent (DonatelloRackProcessor& p, RackRoot& e) : proc (p), ed (e) {}
     void rebuild (int h)
     {
         cards.clear(); gaps.clear(); add.reset(); cardH = h;
@@ -82,7 +82,7 @@ public:
         g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, 10, 4, (float) cardH - 20, 2);
     }
 private:
-    DonatelloRackProcessor& proc; DonatelloRackEditor& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1;
+    DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1;
 };
 
 // ------------------------------------------------------------ menú visual de módulos
@@ -123,7 +123,7 @@ private:
 };
 
 // ------------------------------------------------------------ editor
-DonatelloRackEditor::DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p)
+RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
 {
     setLookAndFeel (&look);
     content = std::make_unique<RackContent> (proc, *this);
@@ -137,34 +137,34 @@ DonatelloRackEditor::DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProc
     ab.setButtonText (proc.abIsB ? "A / [B]" : "[A] / B");
     more.onClick = [this] { presetMenu(); };
     proc.apvts.state.addListener (this);
-    setResizable (true, true); setResizeLimits (900, 640, 3000, 1000); setSize (1500, 700);
     refreshPresets(); rebuild(); startTimerHz (30);
 }
-DonatelloRackEditor::~DonatelloRackEditor() { proc.apvts.state.removeListener (this); setLookAndFeel (nullptr); }
+RackRoot::~RackRoot() { proc.apvts.state.removeListener (this); setLookAndFeel (nullptr); }
 
-void DonatelloRackEditor::rebuild() { const int x = view.getViewPositionX(); content->rebuild (view.getHeight() - 14); view.setViewPosition (x, 0); repaint(); }
+void RackRoot::rebuild() { const int x = view.getViewPositionX(); content->rebuild (view.getHeight() - 14); view.setViewPosition (x, 0); repaint(); }
 
-void DonatelloRackEditor::openPicker (int pos)
+void RackRoot::openPicker (int pos)
 {
-    juce::Component::SafePointer<DonatelloRackEditor> safe (this);
+    juce::Component::SafePointer<RackRoot> safe (this);
     picker = std::make_unique<ModulePicker> (proc, pos, [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->picker.reset(); safe->repaint(); } }); });
     addAndMakeVisible (*picker); picker->setBounds (getLocalBounds()); picker->grabKeyboardFocus();
 }
 
-void DonatelloRackEditor::refreshPresets()
+void RackRoot::refreshPresets()
 {
     presets.clear (juce::dontSendNotification); const auto n = proc.presetNames(); presets.addItemList (n, 1);
     presets.setSelectedItemIndex (juce::jmax (0, n.indexOf (proc.currentPreset)), juce::dontSendNotification);
 }
-void DonatelloRackEditor::stepPreset (int d)
+void RackRoot::stepPreset (int d)
 {
     const auto n = proc.presetNames(); const int i = (juce::jmax (0, n.indexOf (proc.currentPreset)) + d + n.size()) % n.size();
     proc.loadPreset (n[i]); refreshPresets(); toast ("Preset: " + n[i]);
 }
-void DonatelloRackEditor::presetMenu()
+void RackRoot::presetMenu()
 {
     juce::PopupMenu m; m.addItem (1, "Guardar preset"); m.addItem (2, juce::String::fromUTF8 ("Guardar como…")); m.addItem (3, "Eliminar este preset", proc.currentPreset != "Default");
     m.addSeparator(); m.addItem (4, "Restablecer rack (solo INPUT)"); m.addItem (5, "Abrir carpeta de presets");
+    juce::PopupMenu sz; for (int k : { 60, 75, 90, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [this] (int r)
     {
         auto askName = [this] (const juce::String& def)
@@ -178,17 +178,18 @@ void DonatelloRackEditor::presetMenu()
         else if (r == 3) { proc.presetFolder().getChildFile (proc.currentPreset + ".donnierack").deleteFile(); proc.loadDefault(); refreshPresets(); toast ("Preset eliminado"); }
         else if (r == 4) { proc.loadDefault(); refreshPresets(); }
         else if (r == 5) proc.presetFolder().startAsProcess();
+        else if (r > 100 && onScale) onScale ((float) (r - 100) / 100.f);
     });
 }
 
-void DonatelloRackEditor::timerCallback()
+void RackRoot::timerCallback()
 {
     content->tick();
     if (toastUntil && juce::Time::getMillisecondCounter() > toastUntil) { toastUntil = 0; repaint(); }
     static int k = 0; if (++k % 6 == 0) repaint (flowArea());
 }
 
-void DonatelloRackEditor::resized()
+void RackRoot::resized()
 {
     auto top = getLocalBounds().removeFromTop (84).reduced (24, 20);
     more.setBounds (top.removeFromRight (44)); top.removeFromRight (16); ab.setBounds (top.removeFromRight (84)); top.removeFromRight (16);
@@ -198,7 +199,7 @@ void DonatelloRackEditor::resized()
     rebuild();
 }
 
-void DonatelloRackEditor::paint (juce::Graphics& g)
+void RackRoot::paint (juce::Graphics& g)
 {
     juce::ColourGradient bgG (juce::Colour (0xff121318), 0, 0, juce::Colour (0xff09090b), 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
     // cabecera
