@@ -583,7 +583,7 @@ inline void lamp (G& g, juce::Point<float> c, float r, C col, float lit)
 // posición de la aguja (0 = izquierda, 1 = derecha) para una reducción en dB, con la escala 20·10·7·5·3·2·1·0
 inline float vuPos (float gr)
 {
-    static const float d[8] = { 0, 1, 2, 3, 5, 7, 10, 20 }, u[8] = { 1.f, 0.86f, 0.75f, 0.64f, 0.5f, 0.38f, 0.24f, 0.02f };
+    static const float d[8] = { 0, 1, 2, 3, 5, 7, 10, 20 }, u[8] = { 1.f, 0.8f, 0.66f, 0.55f, 0.42f, 0.32f, 0.2f, 0.02f };
     gr = juce::jlimit (0.f, 20.f, gr); for (int i = 0; i < 7; ++i) if (gr <= d[i + 1]) return u[i] + (u[i + 1] - u[i]) * (gr - d[i]) / (d[i + 1] - d[i]); return u[7];
 }
 // medidor de aguja: face = color de la esfera; arched = esfera con arco superior (estilo WARMTH)
@@ -616,7 +616,7 @@ inline void leds (G& g, RF r, float gr)
 {
     g.setColour (C (0xff070708)); g.fillRoundedRectangle (r, 6); g.setColour (juce::Colours::white.withAlpha (0.35f)); g.drawRoundedRectangle (r.reduced (1), 6, 1.4f);
     g.setColour (text().withAlpha (0.85f)); g.setFont (font (12, true)); g.drawText ("GR", r.withWidth (40), juce::Justification::centred);
-    const int N = 12; const float x0 = r.getX() + 42, w = (r.getRight() - 10 - x0) / (float) N; const int lit = juce::roundToInt (juce::jlimit (0.f, 18.f, gr) / 1.5f);
+    const int N = 12; const float x0 = r.getX() + 42, w = (r.getRight() - 10 - x0) / (float) N; const int lit = gr < 0.15f ? 0 : juce::jlimit (1, N, (int) std::ceil (gr));   // 1 LED por dB
     for (int k = 0; k < N; ++k)
     {
         const C c = k < 5 ? C (0xff7ee03a) : k < 8 ? C (0xfff2d230) : k < 10 ? C (0xffff8a24) : C (0xffff3b30); const RF s (x0 + (float) k * w + 1.5f, r.getY() + 7, w - 3, r.getHeight() - 14);
@@ -709,7 +709,7 @@ public:
     }
     void tick() override
     {
-        bool ch = false; for (int e = 0; e < 4; ++e) { const float t = isOn() ? proc.grQuad[slot.inst][e].load() : 0.f; const float nv = needle[e] + (t - needle[e]) * (t > needle[e] ? 0.45f : 0.18f); if (std::abs (nv - needle[e]) > 0.01f) ch = true; needle[e] = nv; }
+        bool ch = false; for (int e = 0; e < 4; ++e) { const float rd = proc.grQuad[slot.inst][e].exchange (-1.f); if (rd >= 0) tgt[e] = rd; const float t = isOn() ? tgt[e] : 0.f; const float nv = needle[e] + (t - needle[e]) * (t > needle[e] ? 0.6f : 0.2f); if (std::abs (nv - needle[e]) > 0.01f) ch = true; needle[e] = nv; }
         if (ch) for (int e = 0; e < 4; ++e) repaint (panel (e).toNearestInt());
     }
     void paint (juce::Graphics& g) override
@@ -755,7 +755,7 @@ public:
           wave (24, k.getX() - 160, 3); wave (k.getRight() + 26, (float) getWidth() - 24, 9); }
     }
 private:
-    float needle[4] {};
+    float needle[4] {}, tgt[4] {};
 };
 
 inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)
