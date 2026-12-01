@@ -43,6 +43,7 @@ public:
         {
             addAndMakeVisible (*c);
             c->onAction = [this] (int pos, const juce::String& a) { if (a == "dup" && ! proc.duplicateModule (pos)) ed.toast (juce::String::fromUTF8 ("Máximo 4 copias de cada módulo")); if (a == "del") proc.removeModule (pos); };
+            c->selected = c->position == ed.selected; c->onSelect = [this] (ui::ModuleCard& card) { ed.selected = card.position; for (auto& k : cards) { k->selected = k.get() == &card; k->repaint(); } ed.repaint(); };
             c->onDragStart = [this] (ui::ModuleCard& card, const juce::MouseEvent&) { ed.startDragging ("move:" + juce::String (card.position), &card, juce::ScaledImage (card.createComponentSnapshot (card.getLocalBounds(), true, 0.6f)), true); };
         }
         for (size_t i = 0; i + 1 < cards.size(); ++i) { auto g = std::make_unique<AddButton>(); g->small = true; const int pos = (int) i; g->onClick = [this, pos] { ed.openPicker (pos); }; addAndMakeVisible (*g); gaps.push_back (std::move (g)); }
@@ -125,6 +126,8 @@ private:
 // ------------------------------------------------------------ editor
 RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
 {
+    logo = juce::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
+    statue = juce::ImageCache::getFromMemory (BinaryData::header_jpg, BinaryData::header_jpgSize).createCopy(); statue.desaturate();
     setLookAndFeel (&look);
     content = std::make_unique<RackContent> (proc, *this);
     view.setViewedComponent (content.get(), false); view.setScrollBarsShown (false, true, false, true); view.setScrollBarThickness (8); addAndMakeVisible (view);
@@ -201,25 +204,42 @@ void RackRoot::resized()
 
 void RackRoot::paint (juce::Graphics& g)
 {
-    juce::ColourGradient bgG (juce::Colour (0xff121318), 0, 0, juce::Colour (0xff09090b), 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
-    // cabecera
-    auto hdr = juce::Rectangle<float> (12, 10, (float) getWidth() - 24, 70); g.setColour (juce::Colour (0xff141519)); g.fillRoundedRectangle (hdr, 14); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (hdr, 14, 1);
-    juce::Path tri; tri.addTriangle (52, 30, 52, 64, 82, 47); g.setColour (juce::Colours::white.withAlpha (0.85f)); g.strokePath (tri, juce::PathStrokeType (4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (ui::text()); g.setFont (ui::font (34, true)); g.drawText ("DONATELLO", 100, 26, 260, 42, juce::Justification::centredLeft);
-    const float dw = ui::font (34, true).getStringWidthFloat ("DONATELLO");
-    g.setColour (ui::dim()); g.setFont (ui::font (24)); g.drawText ("/  AUDIO RACK", (int) (100 + dw + 18), 26, 220, 42, juce::Justification::centredLeft);
+    juce::ColourGradient bgG (juce::Colour (0xff1b1d21), 0, 0, juce::Colour (0xff0e0f11), 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
+    // cabecera: logo, nombre y la estatua en tonos grises fundida con el fondo
+    auto hdr = juce::Rectangle<float> (12, 10, (float) getWidth() - 24, 70);
+    { juce::ColourGradient hg (juce::Colour (0xff23252a), 0, hdr.getY(), juce::Colour (0xff17181c), 0, hdr.getBottom(), false); g.setGradientFill (hg); g.fillRoundedRectangle (hdr, 14); }
+    if (statue.isValid())
+    {
+        // la estatua se dibuja en franjas verticales con opacidad variable: se funde con el fondo por ambos lados
+        g.saveState(); juce::Path clip; clip.addRoundedRectangle (hdr, 14); g.reduceClipRegion (clip);
+        const float iw = juce::jmin (620.f, hdr.getWidth() * 0.42f), ix = hdr.getX() + hdr.getWidth() * 0.30f, ih = iw * (float) statue.getHeight() / (float) statue.getWidth(), iy = hdr.getCentreY() - ih * 0.55f;
+        const int slices = 64; const float sw = iw / slices, srcW = (float) statue.getWidth() / slices;
+        for (int k = 0; k < slices; ++k)
+        {
+            const float t = (k + 0.5f) / slices, a = std::pow (std::sin (juce::MathConstants<float>::pi * t), 1.3f) * 0.62f;
+            g.setOpacity (a); g.drawImage (statue, juce::roundToInt (ix + k * sw), juce::roundToInt (iy), juce::roundToInt (sw + 1), juce::roundToInt (ih), juce::roundToInt (k * srcW), 0, juce::roundToInt (srcW + 1), statue.getHeight());
+        }
+        g.restoreState(); g.setOpacity (1.0f);
+    }
+    g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (hdr, 14, 1);
+    g.setOpacity (1.0f); if (logo.isValid()) g.drawImage (logo, { 34, 24, 50, 43 }, juce::RectanglePlacement::centred);
+    ui::spacedText (g, "DONATELLO", { 100, 26, 0, 42 }, 30, 2.2f, ui::text(), true);
+    { const float dw = ui::font (30, true).getStringWidthFloat ("DONATELLO") + 2.2f * 8; ui::spacedText (g, "/   AUDIO RACK", { 100 + dw + 18, 28, 0, 40 }, 21, 2.4f, ui::dim()); }
     // flujo de señal
-    const auto fa = flowArea().toFloat(); g.setColour (juce::Colour (0xff121317)); g.fillRoundedRectangle (fa, 14); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
-    g.setColour (ui::dim()); g.setFont (ui::font (15, true)); g.drawText ("SIGNAL FLOW", (int) fa.getX() + 22, (int) fa.getY(), 130, (int) fa.getHeight(), juce::Justification::centredLeft);
+    const auto fa = flowArea().toFloat(); g.setColour (juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
+    ui::spacedText (g, "SIGNAL FLOW", { fa.getX() + 22, fa.getY(), 0, fa.getHeight() }, 15, 1.6f, ui::text().withAlpha (0.8f));
     float x = fa.getX() + 168; auto ch = proc.getChain(); std::vector<Slot> all { { Type::Input, 0 } }; all.insert (all.end(), ch.begin(), ch.end());
     for (size_t i = 0; i < all.size(); ++i)
     {
         const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true;
         if (all[i].type != Type::Input) if (auto* pp = proc.param (all[i].type, all[i].inst, "on")) on = pp->getValue() > 0.5f;
-        juce::String nm (T.name); const float w = ui::font (14, true).getStringWidthFloat (nm) + 34; if (x + w > fa.getRight() - 10) { g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("…"), (int) x, (int) fa.getY(), 30, (int) fa.getHeight(), juce::Justification::centred); break; }
+        juce::String nm (T.name); const float w = ui::font (14).getStringWidthFloat (nm) + 44; if (x + w > fa.getRight() - 10) { g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("…"), (int) x, (int) fa.getY(), 30, (int) fa.getHeight(), juce::Justification::centred); break; }
         const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 17, w, 34);
-        g.setColour (c.withAlpha (on ? 0.14f : 0.04f)); g.fillRoundedRectangle (r, 8); g.setColour (on ? c : ui::dim().withAlpha (0.5f)); g.drawRoundedRectangle (r, 8, 1.6f);
-        g.setColour (on ? ui::text() : ui::dim()); g.setFont (ui::font (14, true)); g.drawText (nm, r, juce::Justification::centred);
+        const bool sel = (int) i - 1 == selected;
+        { juce::ColourGradient cg (juce::Colour (0xff2c2f36), 0, r.getY(), juce::Colour (0xff1e2024), 0, r.getBottom(), false); g.setGradientFill (cg); g.fillRoundedRectangle (r, 9); }
+        if (sel) { juce::Path pp; pp.addRoundedRectangle (r, 9); ui::glowStroke (g, pp, c, 1.6f, 8); g.setColour (c.withAlpha (0.12f)); g.fillRoundedRectangle (r, 9); }
+        else { g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (r, 9, 1); }
+        g.setColour (on ? ui::text() : ui::dim()); g.setFont (ui::font (14)); g.drawText (nm, r, juce::Justification::centred);
         x += w; if (i + 1 < all.size()) { g.setColour (ui::dim()); g.setFont (ui::font (18)); g.drawText (juce::String::fromUTF8 ("→"), (int) x, (int) fa.getY(), 34, (int) fa.getHeight(), juce::Justification::centred); x += 34; }
     }
     if (toastUntil)

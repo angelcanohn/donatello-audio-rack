@@ -57,23 +57,23 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        drawCard (g, getLocalBounds().toFloat().reduced (3), col, isOn(), dragHot);
+        drawCard (g, getLocalBounds().toFloat().reduced (3), col, isOn(), dragHot || selected, I.type == Type::Preamp ? 1 : 0);
         const auto r = getLocalBounds().reduced (14);
         if (I.type == Type::Input || I.type == Type::Output)
-        { g.setColour (ui::text()); g.setFont (font (17, true)); g.drawText (I.name, r.withHeight (30).withTrimmedLeft (34), juce::Justification::centredLeft); }
+        { spacedText (g, I.name, r.withHeight (30).withTrimmedLeft (I.type == Type::Input ? -40 : 30).withTrimmedRight (60).toFloat(), 18, 1.2f, ui::text()); }
         else
         {
-            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.11f), true)); g.drawFittedText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred, 1, 0.6f);
-            if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 12.5f, 2.6f, ui::text().withAlpha (0.75f));
+            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.105f))); g.drawFittedText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred, 1, 0.6f);
+            if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 13.f, 2.4f, ui::text().withAlpha (0.6f));
             if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedRight (34), juce::Justification::centredRight); }
         }
     }
     void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30); layout(); }
     virtual void layout() {}
-    void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; }
+    void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; if (onSelect) onSelect (*this); }
     void mouseDrag (const juce::MouseEvent& e) override { if (dragStartOk && I.type != Type::Input && e.getDistanceFromDragStart() > 6 && onDragStart) { dragStartOk = false; onDragStart (*this, e); } }
     void mouseEnter (const juce::MouseEvent&) override { setMouseCursor (I.type == Type::Input ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor); }
-    bool dragHot = false; int instCount = 1;
+    bool dragHot = false, selected = false; int instCount = 1; std::function<void (ModuleCard&)> onSelect;
 
 protected:
     void showMenu()
@@ -101,7 +101,7 @@ protected:
         at.add (new SA (proc.apvts, pid (slot.type, slot.inst, pidName), *s)); setupKnob (*s, c, std::move (fmt), showValue, bip); s->setDoubleClickReturnValue (true, proc.param (slot.type, slot.inst, pidName)->convertFrom0to1 (proc.param (slot.type, slot.inst, pidName)->getDefaultValue()));
         return *s;
     }
-    void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = true) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
+    void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = false) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
 
     DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
     PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false;
@@ -155,7 +155,7 @@ public:
         {
             const int x = x0 + ch * 26; g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle ((float) x, (float) m.getY(), (float) bw, (float) m.getHeight(), 3);
             const float db = juce::Decibels::gainToDecibels (ch ? mr : ml, -60.f);
-            for (float s = -60; s < db; s += 2.5f) { const auto c = s > -6 ? juce::Colour (0xffef4444) : s > -18 ? juce::Colour (0xfffacc15) : juce::Colour (0xff22c55e); g.setColour (c); g.fillRect ((float) x + 2, db2y (s + 2.5f) + 1, (float) bw - 4, db2y (s) - db2y (s + 2.5f) - 1.5f); }
+            for (float s = -60; s < db; s += 2.5f) { const auto c = s > -6 ? juce::Colour (0xffe2d4ff) : s > -18 ? juce::Colour (0xffb79cff) : juce::Colour (0xff8a63f0); g.setColour (c); g.fillRect ((float) x + 2, db2y (s + 2.5f) + 1, (float) bw - 4, db2y (s) - db2y (s + 2.5f) - 1.5f); }
             label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
         }
         g.setFont (font (11)); g.setColour (ui::dim());

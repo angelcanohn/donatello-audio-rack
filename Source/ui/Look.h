@@ -4,7 +4,7 @@
 
 namespace ui {
 
-inline juce::Colour bg() { return juce::Colour (0xff0d0e11); }
+inline juce::Colour bg() { return juce::Colour (0xff111215); }
 inline juce::Colour panel() { return juce::Colour (0xff15171c); }
 inline juce::Colour text() { return juce::Colour (0xfff2f2f5); }
 inline juce::Colour dim() { return juce::Colour (0xff8e8e96); }
@@ -17,7 +17,7 @@ inline void spacedText (juce::Graphics& g, const juce::String& s, juce::Rectangl
     juce::GlyphArrangement ga; ga.addLineOfText (font (h, bold), s, 0, 0);
     float w = 0; for (int i = 0; i < ga.getNumGlyphs(); ++i) w += ga.getGlyph (i).getBounds().getWidth();
     w = ga.getBoundingBox (0, -1, true).getWidth() + spacing * (float) (s.length() - 1);
-    float x = r.getCentreX() - w / 2; g.setColour (c); g.setFont (font (h, bold));
+    float x = r.getWidth() <= 0 ? r.getX() : r.getCentreX() - w / 2; g.setColour (c); g.setFont (font (h, bold));
     for (auto ch : s) { const juce::String one = juce::String::charToString (ch); g.drawText (one, juce::Rectangle<float> (x, r.getY(), 60, r.getHeight()), juce::Justification::centredLeft); x += font (h, bold).getStringWidthFloat (one) + spacing; }
 }
 
@@ -28,16 +28,33 @@ inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, 
     g.setColour (c); g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
-// tarjeta de módulo con borde iluminado
-inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false)
+// tarjeta de módulo: grafito translúcido con borde fino (o panel de cobre cepillado para el PREAMP 1073)
+inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false, int skin = 0)
 {
-    const float rad = 16;
-    juce::ColourGradient gr (c.withMultipliedBrightness (0.22f).withMultipliedSaturation (on ? 0.9f : 0.2f), r.getCentreX(), r.getY(), juce::Colour (0xff101114), r.getCentreX(), r.getBottom(), false);
+    const float rad = 14;
+    { juce::Path sh; sh.addRoundedRectangle (r.translated (0, 6), rad); juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 22, {}).drawForPath (g, sh); }
+    if (skin == 1)
+    {
+        juce::ColourGradient cu (juce::Colour (0xff9a4a32), r.getX(), r.getY(), juce::Colour (0xff4b1d12), r.getRight(), r.getBottom(), false);
+        cu.addColour (0.45, juce::Colour (0xff7a3523)); g.setGradientFill (cu); g.fillRoundedRectangle (r, rad);
+        juce::Random rnd (11); g.saveState(); g.reduceClipRegion (r.toNearestInt());
+        for (float y = r.getY(); y < r.getBottom(); y += 1.5f) { g.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.025f + 0.03f * rnd.nextFloat())); g.drawHorizontalLine ((int) y, r.getX(), r.getRight()); }
+        g.restoreState();
+        for (auto p : { r.getTopLeft().translated (12, 12), r.getTopRight().translated (-12, 12), r.getBottomLeft().translated (12, -12), r.getBottomRight().translated (-12, -12) })
+        { juce::ColourGradient sc (juce::Colour (0xffd8c3a8), p.x - 2, p.y - 2, juce::Colour (0xff4a3a2a), p.x + 3, p.y + 3, true); g.setGradientFill (sc); g.fillEllipse (p.x - 4.5f, p.y - 4.5f, 9, 9); g.setColour (juce::Colour (0xff2a1d14)); g.drawLine (p.x - 3, p.y + 2, p.x + 3, p.y - 2, 1.2f); }
+        g.setColour (juce::Colour (0xffe8a184).withAlpha (hot ? 0.9f : 0.55f)); g.drawRoundedRectangle (r.reduced (0.5f), rad, hot ? 2.f : 1.2f);
+        if (! on) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r, rad); }
+        return;
+    }
+    juce::ColourGradient gr (juce::Colour (0xff2a2d33), r.getCentreX(), r.getY(), juce::Colour (0xff17191d), r.getCentreX(), r.getBottom(), false);
     g.setGradientFill (gr); g.fillRoundedRectangle (r, rad);
-    juce::Path p; p.addRoundedRectangle (r.reduced (1), rad);
-    const juce::Colour e = on ? c : c.withSaturation (0.1f).withBrightness (0.35f);
-    for (int i = 3; i >= 1; --i) { g.setColour (e.withAlpha ((on ? 0.10f : 0.03f) * (4 - i) * (hot ? 1.6f : 1))); g.strokePath (p, juce::PathStrokeType (1.5f + 3.f * (float) i)); }
-    g.setColour (e.withAlpha (on ? 0.95f : 0.5f)); g.strokePath (p, juce::PathStrokeType (1.6f));
+    // reflejo superior y tinte muy sutil del color del módulo
+    juce::ColourGradient tint (c.withAlpha (on ? 0.07f : 0.0f), r.getCentreX(), r.getY(), c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.5f, false);
+    g.setGradientFill (tint); g.fillRoundedRectangle (r, rad);
+    g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + rad, r.getRight() - rad);
+    g.setColour (hot ? c.withAlpha (0.8f) : juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (r.reduced (0.5f), rad, hot ? 1.8f : 1.f);
+    if (hot) { juce::Path p; p.addRoundedRectangle (r, rad); for (int i = 1; i <= 3; ++i) { g.setColour (c.withAlpha (0.07f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); } }
+    if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, rad); }
 }
 
 // icono de encendido
@@ -54,7 +71,7 @@ class Look : public juce::LookAndFeel_V4
 public:
     Look()
     {
-        setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff17191e)); setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff3a3d45));
+        setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff23262c)); setColour (juce::ComboBox::outlineColourId, juce::Colour (0xff3b3f47));
         setColour (juce::ComboBox::textColourId, text()); setColour (juce::ComboBox::arrowColourId, text());
         setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff1b1d22)); setColour (juce::PopupMenu::textColourId, text());
         setColour (juce::PopupMenu::highlightedBackgroundColourId, juce::Colour (0xff2c2f36)); setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
@@ -63,26 +80,38 @@ public:
         setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff101114)); setColour (juce::TextEditor::textColourId, text()); setColour (juce::TextEditor::outlineColourId, juce::Colour (0xff3a3d45));
     }
 
-    // knob: aro de color iluminado + disco oscuro + indicador + valor en el centro
+    // knob: aro de color fino con brillo suave, cuerpo metálico oscuro, indicador blanco y valor en el centro
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
     {
-        const auto col = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("col", (juce::int64) 0xff22c55e));
-        const bool bip = s.getProperties()["bip"]; const bool showVal = s.getProperties().getWithDefault ("showValue", true);
-        auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (6); const float d = std::min (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
-        const float tw = juce::jmax (3.f, d * 0.065f), rad = d / 2 - tw; const auto c = r.getCentre(); const float ang = a0 + pos * (a1 - a0), mid = (a0 + a1) / 2;
-        juce::Path track; track.addCentredArc (c.x, c.y, rad, rad, 0, a0, a1, true);
-        g.setColour (juce::Colour (0xff2a2c32)); g.strokePath (track, juce::PathStrokeType (tw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        const float from = bip ? mid : a0;
-        if (std::abs (ang - from) > 0.01f) { juce::Path v; v.addCentredArc (c.x, c.y, rad, rad, 0, std::min (from, ang), std::max (from, ang), true); glowStroke (g, v, s.isEnabled() ? col : dim(), tw, d * 0.09f); }
-        const float ir = rad - tw * 1.6f;
-        const bool red = s.getProperties()["red"];
-        juce::ColourGradient disc (red ? juce::Colour (0xffe0423a) : juce::Colour (0xff3a3c42), c.x - ir * 0.3f, c.y - ir * 0.6f, red ? juce::Colour (0xff5c0b0b) : juce::Colour (0xff121316), c.x + ir * 0.4f, c.y + ir, true);
-        g.setGradientFill (disc); g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
-        g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2, 1.2f);
-        juce::Path ptr; const float p0 = ir * (showVal ? 0.72f : 0.25f), p1 = ir * 0.95f;
+        const auto col = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("col", (juce::int64) 0xff3ddbb4));
+        const bool bip = s.getProperties()["bip"]; const bool showVal = s.getProperties().getWithDefault ("showValue", true); const bool red = s.getProperties()["red"];
+        auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (5); const float d = std::min (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
+        const float tw = juce::jmax (2.5f, d * 0.05f), rad = d / 2 - tw; const auto c = r.getCentre(); const float ang = a0 + pos * (a1 - a0), mid = (a0 + a1) / 2;
+        if (! red)
+        {
+            juce::Path track; track.addCentredArc (c.x, c.y, rad, rad, 0, a0, a1, true);
+            g.setColour (juce::Colour (0xff34373e)); g.strokePath (track, juce::PathStrokeType (tw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            const float from = bip ? mid : a0;
+            if (std::abs (ang - from) > 0.01f) { juce::Path v; v.addCentredArc (c.x, c.y, rad, rad, 0, std::min (from, ang), std::max (from, ang), true); glowStroke (g, v, s.isEnabled() ? col.withMultipliedSaturation (0.85f) : dim(), tw, d * 0.05f); }
+        }
+        const float ir = red ? rad * 0.98f : rad - tw * 1.5f;
+        { juce::Path sh; sh.addEllipse (c.x - ir, c.y - ir + d * 0.03f, ir * 2, ir * 2); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), (int) (d * 0.08f), {}).drawForPath (g, sh); }
+        if (red)
+        {
+            juce::ColourGradient ring (juce::Colour (0xff6a6d73), c.x, c.y - ir, juce::Colour (0xff1c1d21), c.x, c.y + ir, false); g.setGradientFill (ring); g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
+            const float kr = ir * 0.78f; juce::ColourGradient body (juce::Colour (0xffe0735a), c.x - kr * 0.35f, c.y - kr * 0.55f, juce::Colour (0xff7a2414), c.x + kr * 0.4f, c.y + kr, true);
+            g.setGradientFill (body); g.fillEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+        }
+        else
+        {
+            juce::ColourGradient body (juce::Colour (0xff45484f), c.x - ir * 0.35f, c.y - ir * 0.7f, juce::Colour (0xff131418), c.x + ir * 0.35f, c.y + ir, true);
+            g.setGradientFill (body); g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
+            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawEllipse (c.x - ir + 0.5f, c.y - ir + 0.5f, ir * 2 - 1, ir * 2 - 1, 1.f);
+        }
+        juce::Path ptr; const float p0 = ir * (showVal ? 0.74f : 0.3f), p1 = ir * 0.94f;
         ptr.startNewSubPath (c.x + p0 * std::sin (ang), c.y - p0 * std::cos (ang)); ptr.lineTo (c.x + p1 * std::sin (ang), c.y - p1 * std::cos (ang));
-        g.setColour (juce::Colours::white.withAlpha (0.92f)); g.strokePath (ptr, juce::PathStrokeType (juce::jmax (2.f, d * 0.022f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        if (showVal) { g.setColour (text()); g.setFont (font (juce::jmax (11.f, d * 0.17f), true)); g.drawText (s.getTextFromValue (s.getValue()), r.withSizeKeepingCentre (d * 0.8f, d * 0.3f), juce::Justification::centred); }
+        g.setColour (juce::Colours::white.withAlpha (0.95f)); g.strokePath (ptr, juce::PathStrokeType (juce::jmax (1.8f, d * 0.018f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (showVal) { g.setColour (text()); g.setFont (font (juce::jmax (11.f, d * 0.15f))); g.drawText (s.getTextFromValue (s.getValue()), r.withSizeKeepingCentre (d * 0.8f, d * 0.3f), juce::Justification::centred); }
     }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& b) override
@@ -92,10 +121,10 @@ public:
         juce::Path a; const float ax = (float) w - 14, ay = (float) h / 2; a.startNewSubPath (ax - 4, ay - 2); a.lineTo (ax, ay + 2); a.lineTo (ax + 4, ay - 2);
         g.setColour (text()); g.strokePath (a, juce::PathStrokeType (1.6f));
     }
-    juce::Font getComboBoxFont (juce::ComboBox& b) override { return font (juce::jmin (17.f, (float) b.getHeight() * 0.48f), true); }
+    juce::Font getComboBoxFont (juce::ComboBox& b) override { return font (juce::jmin (17.f, (float) b.getHeight() * 0.46f)); }
     void positionComboBoxText (juce::ComboBox& b, juce::Label& l) override { l.setBounds (8, 0, b.getWidth() - 26, b.getHeight()); l.setFont (getComboBoxFont (b)); l.setJustificationType (juce::Justification::centredLeft); }
     juce::Font getPopupMenuFont() override { return font (14); }
-    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return font (juce::jmin (16.f, (float) h * 0.45f), true); }
+    juce::Font getTextButtonFont (juce::TextButton&, int h) override { return font (juce::jmin (16.f, (float) h * 0.45f)); }
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bgc, bool hl, bool down) override
     {
         auto r = b.getLocalBounds().toFloat().reduced (0.5f); const bool on = b.getToggleState();

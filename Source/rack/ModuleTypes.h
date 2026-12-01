@@ -20,12 +20,12 @@ struct TypeInfo
 inline const std::vector<TypeInfo>& catalog()
 {
     static const std::vector<TypeInfo> C {
-        { Type::Input,   "in", "INPUT", "", 0xff22c55e, 200, true, true, {
+        { Type::Input,   "in", "INPUT", "", 0xff3ddbb4, 200, true, true, {
             { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 500, 1, 80, 0.4f },
             { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 2000, 20000, 10, 20000, 0.4f } } },
-        { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffef4444, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
+        { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffd9674a, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
             { "low", "Low", -16, 16, 0.1f, 0 }, { "mid", "Mid", -16, 16, 0.1f, 0 }, { "high", "High", -16, 16, 0.1f, 0 } } },
-        { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff06b6d4, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "speed", "Retune Speed", 0, 100, 0.1f, 60 },
+        { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff5aaee8, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "speed", "Retune Speed", 0, 100, 0.1f, 60 },
             { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 }, { "human", "Humanize", 0, 100, 0.1f, 20 }, { "amt", "Amount", 0, 100, 0.1f, 100 } } },
         { Type::Sweet,   "st", "SWEET TRICK", "ANALOG EQ", 0xfff59e0b, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
         { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
@@ -39,9 +39,9 @@ inline const std::vector<TypeInfo>& catalog()
             { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 } } },
         { Type::Exciter, "hx", "HARMONICS", "EXCITER", 0xffd946ef, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 30 },
             { "tube", "Tube", 0, 1, 1, 1, 1, true }, { "bass", "Bass", 0, 1, 1, 0, 1, true }, { "air", "Air", 0, 1, 1, 1, 1, true } } },
-        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xff84cc16, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
+        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
             { "sens", "Sensitivity", 0, 100, 0.1f, 50 } } },
-        { Type::Output,  "out", "OUTPUT", "", 0xff22c55e, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
+        { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
     };
     return C;
 }

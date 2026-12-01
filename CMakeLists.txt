@@ -24,9 +24,10 @@ juce_add_plugin(DonatelloAudioRack
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
 target_sources(DonatelloAudioRack PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+juce_add_binary_data(DonatelloAssets SOURCES Resources/logo.png Resources/header.jpg)
 target_include_directories(DonatelloAudioRack PRIVATE Source)
 target_compile_definitions(DonatelloAudioRack PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
-target_link_libraries(DonatelloAudioRack PRIVATE juce::juce_audio_utils juce::juce_dsp
+target_link_libraries(DonatelloAudioRack PRIVATE DonatelloAssets juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
 # pruebas del motor (sin JUCE)

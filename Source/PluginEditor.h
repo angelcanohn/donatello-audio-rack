@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "ui/Cards.h"
+#include "BinaryData.h"
 
 class RackContent;
 class ModulePicker;
@@ -33,6 +34,9 @@ private:
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker;
     juce::ComboBox presets; juce::TextButton prev { "<" }, next { ">" }, ab { "A / B" }, more { "..." };
     juce::String toastText; juce::uint32 toastUntil = 0;
+public:
+    int selected = -2; juce::Image logo, statue;
+private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RackRoot)
 };
 
