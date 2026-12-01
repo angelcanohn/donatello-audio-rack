@@ -108,6 +108,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock);
+    for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
     xfStep = (float) (1.0 / (0.012 * sr)); notify();
 }
 
@@ -153,6 +154,14 @@ int DonatelloRackProcessor::SpecFifo::pull (float* dst, int max)
 void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int n, double bpm)
 {
     const int i = s.inst; auto on = [&] { return v (s.type, i, 0) > 0.5f; };
+    struct OutGain { DonatelloRackProcessor& p; const Slot& s; float* L; float* R; int n; bool active;
+        ~OutGain()
+        {
+            const auto& I = info (s.type); if (I.unique || juce::String (I.params.back().id) != "out") return;
+            auto& sm = p.outS[(int) s.type][s.inst]; sm.setTargetValue (active ? juce::Decibels::decibelsToGain (p.v (s.type, s.inst, (int) I.params.size() - 1)) : 1.f);
+            if (! sm.isSmoothing() && std::abs (sm.getCurrentValue() - 1.f) < 1e-6f) return;
+            for (int k = 0; k < n; ++k) { const float g = sm.getNextValue(); L[k] *= g; if (R) R[k] *= g; }
+        } } og { *this, s, L, R, n, v (s.type, i, 0) > 0.5f };
     switch (s.type)
     {
         case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;

@@ -96,6 +96,7 @@ private:
     struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];
     juce::AudioBuffer<float> tsBuf, dryBuf;
+    juce::SmoothedValue<float> outS[rack::kTypes][rack::kInstances];   // OUT GAIN de cada módulo
 
     // cadena publicada al hilo de audio sin bloqueos
     struct Spec { int n = 0; rack::Slot s[rack::kMaxChain]; };

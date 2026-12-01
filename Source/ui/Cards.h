@@ -49,6 +49,11 @@ public:
     {
         if (auto* pp = proc.param (s.type, s.inst, I.type == Type::Input ? "lcOn" : "on"); pp && I.type != Type::Input) { addAndMakeVisible (power); powerAtt = std::make_unique<BA> (proc.apvts, pp->getParameterID(), power); power.onStateChange = [this] { repaint(); }; }
         addAndMakeVisible (dots); dots.onClick = [this] { showMenu(); };
+        if (! I.unique && juce::String (I.params.back().id) == "out")
+        {
+            addAndMakeVisible (outF); outF.setSliderStyle (juce::Slider::LinearHorizontal); outF.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            outAtt = std::make_unique<SA> (proc.apvts, pid (s.type, s.inst, "out"), outF); outF.setDoubleClickReturnValue (true, 0.0); outF.onValueChange = [this] { repaint (outArea()); };
+        }
         setWantsKeyboardFocus (false);
     }
     bool isOn() const { return I.type == Type::Input || power.getToggleState(); }
@@ -68,7 +73,15 @@ public:
             if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedRight (34), juce::Justification::centredRight); }
         }
     }
-    void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30); layout(); }
+    juce::Rectangle<int> outArea() const { return { 10, getHeight() - 46, getWidth() - 20, 34 }; }
+    void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30); if (outAtt) outF.setBounds (outArea().withTrimmedLeft (68).withTrimmedRight (58)); layout(); }
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (! outAtt) return; const auto a = outArea();
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawHorizontalLine (a.getY() - 6, (float) a.getX() + 8, (float) a.getRight() - 8);
+        g.setColour (ui::text().withAlpha (0.85f)); g.setFont (font (11.5f)); g.drawText ("OUT GAIN", a.withWidth (68), juce::Justification::centredLeft);
+        const double v = outF.getValue(); g.drawText ((v > 0.004 ? "+" : "") + juce::String (v, 2) + "dB", a.withTrimmedLeft (a.getWidth() - 58), juce::Justification::centredRight);
+    }
     virtual void layout() {}
     void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; if (onSelect) onSelect (*this); }
     void mouseDrag (const juce::MouseEvent& e) override { if (dragStartOk && I.type != Type::Input && e.getDistanceFromDragStart() > 6 && onDragStart) { dragStartOk = false; onDragStart (*this, e); } }
@@ -104,7 +117,7 @@ protected:
     void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = false) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
 
     DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
-    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false;
+    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false; juce::Slider outF; std::unique_ptr<SA> outAtt;
     juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts;
 };
 
@@ -174,7 +187,7 @@ public:
     {
         ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
         // curva de respuesta real (Pultec trick) con brillo
-        const auto r = juce::Rectangle<float> (14, (float) getHeight() - 170, (float) getWidth() - 28, 140); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
+        const auto r = juce::Rectangle<float> (14, (float) getHeight() - 200, (float) getWidth() - 28, 130); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
         juce::Path p; for (int i = 0; i <= 120; ++i) { const double f = 20 * std::pow (1000.0, i / 120.0), db = dn::SweetTrick::responseDb (a, f); const float x = r.getX() + r.getWidth() * (float) i / 120, y = r.getCentreY() - (float) db / 12 * r.getHeight() * 0.5f; i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
         glowStroke (g, p, col, 2.2f, 14);
     }
@@ -211,7 +224,7 @@ public:
     { knob (knobs, atts, "amt", col, pctFmt); freqP = proc.param (s.type, s.inst, "freq"); listenP = proc.param (s.type, s.inst, "listen"); spec.fill (-120); }
     ~SilkCard() override { if (proc.silkWatch.load() == slot.inst) proc.silkWatch = -1; }
     void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
-    juce::Rectangle<float> specArea() const { return { 14, 340, (float) getWidth() - 28, (float) getHeight() - 370 }; }
+    juce::Rectangle<float> specArea() const { return { 14, 326, (float) getWidth() - 28, (float) getHeight() - 386 }; }
     float f2x (float f) const { const auto r = specArea(); return r.getX() + r.getWidth() * std::log (f / 1000.f) / std::log (16.f); }
     float x2f (float x) const { const auto r = specArea(); return 1000.f * std::pow (16.f, juce::jlimit (0.f, 1.f, (x - r.getX()) / r.getWidth())); }
     void tick() override
@@ -429,7 +442,7 @@ public:
     {
         ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
         // armónicos: barras decorativas que crecen con AMOUNT y las bandas activas
-        const auto r = juce::Rectangle<float> (14, 368, (float) getWidth() - 28, (float) getHeight() - 388); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
+        const auto r = juce::Rectangle<float> (14, 366, (float) getWidth() - 28, (float) getHeight() - 426); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
         juce::Random rnd (7); const int nb = 48;
         for (int i = 0; i < nb; ++i)
         {

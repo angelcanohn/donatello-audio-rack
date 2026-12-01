@@ -114,6 +114,20 @@ public:
         if (showVal) { g.setColour (text()); g.setFont (font (juce::jmax (11.f, d * 0.15f))); g.drawText (s.getTextFromValue (s.getValue()), r.withSizeKeepingCentre (d * 0.8f, d * 0.3f), juce::Justification::centred); }
     }
 
+    // fader horizontal OUT GAIN: línea fina, puntos de escala y tirador con línea blanca
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle st, juce::Slider& s) override
+    {
+        if (st != juce::Slider::LinearHorizontal) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, 0, 0, st, s); return; }
+        const float cy = (float) y + (float) h * 0.42f;
+        g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle ((float) x, cy - 2.5f, (float) w, 5, 2.5f);
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle ((float) x, cy - 2.5f, (float) w, 5, 2.5f, 1);
+        g.setColour (juce::Colours::white.withAlpha (0.28f)); for (int k = 0; k <= 16; ++k) g.fillEllipse ((float) x + (float) w * (float) k / 16 - 1, cy + 9, 2, 2);
+        const float tx = juce::jlimit ((float) x + 5, (float) (x + w) - 5, pos);
+        juce::ColourGradient tb (juce::Colour (0xff3d4047), tx, cy - 11, juce::Colour (0xff141518), tx, cy + 11, false); g.setGradientFill (tb); g.fillRoundedRectangle (tx - 6, cy - 11, 12, 22, 3);
+        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (tx - 6, cy - 11, 12, 22, 3, 1);
+        g.setColour (juce::Colours::white.withAlpha (0.95f)); g.fillRect (tx - 0.75f, cy - 8.f, 1.5f, 16.f);
+    }
+
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& b) override
     {
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f); g.setColour (b.findColour (juce::ComboBox::backgroundColourId)); g.fillRoundedRectangle (r, 7);
