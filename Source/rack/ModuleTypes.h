@@ -23,8 +23,10 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Input,   "in", "INPUT", "", 0xff22c55e, 200, true, true, {
             { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 500, 1, 80, 0.4f },
             { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 2000, 20000, 10, 20000, 0.4f } } },
-        { Type::Preamp,  "pre", "PREAMP 1073", "ANALOG PREAMP", 0xffef4444, 240, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
-        { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff06b6d4, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffef4444, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
+            { "low", "Low", -16, 16, 0.1f, 0 }, { "mid", "Mid", -16, 16, 0.1f, 0 }, { "high", "High", -16, 16, 0.1f, 0 } } },
+        { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff06b6d4, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "speed", "Retune Speed", 0, 100, 0.1f, 60 },
+            { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 }, { "human", "Humanize", 0, 100, 0.1f, 20 }, { "amt", "Amount", 0, 100, 0.1f, 100 } } },
         { Type::Sweet,   "st", "SWEET TRICK", "ANALOG EQ", 0xfff59e0b, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
         { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
         { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
@@ -35,8 +37,10 @@ inline const std::vector<TypeInfo>& catalog()
             { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
             { "t1", "Slapback Time", 0, 7, 1, 2, 1, false, 0 }, { "t2", "Stereo Time", 0, 8, 1, 2, 1, false, 1 }, { "t3", "Long Time", 0, 8, 1, 2, 1, false, 2 },
             { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 } } },
-        { Type::Exciter, "hx", "HARMONIC EXCITER", "EXCITER", 0xffd946ef, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
-        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xff84cc16, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::Exciter, "hx", "HARMONICS", "EXCITER", 0xffd946ef, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 30 },
+            { "tube", "Tube", 0, 1, 1, 1, 1, true }, { "bass", "Bass", 0, 1, 1, 0, 1, true }, { "air", "Air", 0, 1, 1, 1, 1, true } } },
+        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xff84cc16, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
+            { "sens", "Sensitivity", 0, 100, 0.1f, 50 } } },
         { Type::Output,  "out", "OUTPUT", "", 0xff22c55e, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
     };
     return C;
@@ -45,9 +49,11 @@ inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[3] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[5] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
-                                           { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" } };
+                                           { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
+                                           { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
+                                           { "Chromatic", "Major", "Minor" } };
     return T[engine];
 }
 

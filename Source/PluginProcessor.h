@@ -8,6 +8,10 @@
 #include "dsp/Echology.h"
 #include "dsp/TripleSpace.h"
 #include "dsp/InputOutput.h"
+#include "dsp/Preamp1073.h"
+#include "dsp/Exciter.h"
+#include "dsp/NoiseReduction.h"
+#include "dsp/PitchFix.h"
 
 // Donatello Audio Rack — cadena modular: INPUT + los módulos que el usuario añade, en el orden visual
 class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread, private juce::ValueTree::Listener
@@ -60,7 +64,7 @@ public:
     bool abIsB = false;
 
     // ---- medidores para la interfaz
-    std::atomic<float> grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
+    std::atomic<float> nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
     std::atomic<double> hostBpm { 120 };
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
     struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
@@ -84,6 +88,10 @@ private:
 
     // DSP: un juego por instancia
     dn::InputStage input; dn::OutputStage output;
+    dn::Preamp1073 pre[rack::kInstances]; dn::Exciter hx[rack::kInstances]; dn::NoiseReduction nr[rack::kInstances];
+public:
+    dn::PitchFix pf[rack::kInstances];
+private:
     dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances];
     struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];

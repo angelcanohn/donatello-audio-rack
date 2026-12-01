@@ -63,7 +63,7 @@ public:
         { g.setColour (ui::text()); g.setFont (font (17, true)); g.drawText (I.name, r.withHeight (30).withTrimmedLeft (34), juce::Justification::centredLeft); }
         else
         {
-            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.11f), true)); g.drawText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred);
+            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.11f), true)); g.drawFittedText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred, 1, 0.6f);
             if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 12.5f, 2.6f, ui::text().withAlpha (0.75f));
             if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedRight (34), juce::Justification::centredRight); }
         }
@@ -334,6 +334,133 @@ private:
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0;
 };
 
+
+// ---------------------------------------------------------------- PREAMP 1073
+class PreampCard : public ModuleCard
+{
+public:
+    PreampCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        auto& g = knob (knobs, atts, "gain", juce::Colour (0xffdc2626), [] (double v) { return juce::String (juce::roundToInt (v)); }, false);
+        g.getProperties().set ("red", true);
+        for (auto* id : { "low", "mid", "high" }) knob (knobs, atts, id, col, [] (double v) { return (v > 0 ? "+" : "") + juce::String (v, 1) + " dB"; }, false, true);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 62, 112, 124, 124);
+        const int w = (getWidth() - 20) / 3; for (int i = 0; i < 3; ++i) knobs[i + 1]->setBounds (10 + i * w + w / 2 - 32, 336, 64, 64);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        // escala de ganancia alrededor de la perilla roja (20–70 dB, pasos de 5)
+        const auto c = knobs[0]->getBounds().toFloat().getCentre(); const float r = 82;
+        for (int v = 20; v <= 70; v += 5)
+        {
+            const float a = juce::MathConstants<float>::pi * (1.25f + 1.5f * (float) (v - 20) / 50.f);
+            g.setColour (ui::text().withAlpha (0.85f)); g.setFont (font (12.5f, true));
+            g.drawText (juce::String (v), juce::Rectangle<float> (c.x + r * std::sin (a) - 14, c.y - r * std::cos (a) - 8, 28, 16), juce::Justification::centred);
+            g.setColour (juce::Colours::white.withAlpha (0.6f)); g.fillEllipse (c.x + (r - 16) * std::sin (a) - 1.6f, c.y - (r - 16) * std::cos (a) - 1.6f, 3.2f, 3.2f);
+        }
+        label (g, "GAIN", { 0, 262, getWidth(), 22 }, 16);
+        const int w = (getWidth() - 20) / 3; const char* nm[3] = { "LOW", "MID", "HIGH" };
+        for (int i = 0; i < 3; ++i)
+        {
+            label (g, "-16", { 10 + i * w + 2, 404, w / 2 - 2, 14 }, 10.5f, ui::dim(), false); label (g, "+16", { 10 + i * w + w / 2, 404, w / 2 - 2, 14 }, 10.5f, ui::dim(), false);
+            label (g, nm[i], { 10 + i * w, 422, w, 20 }, 14.5f);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (304, 24, (float) getWidth() - 24);
+    }
+};
+
+// ---------------------------------------------------------------- PITCH FIX
+class PitchCard : public ModuleCard
+{
+public:
+    PitchCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "speed", col, pctFmt); knob (knobs, atts, "human", col, pctFmt); knob (knobs, atts, "amt", col, pctFmt);
+        for (int i = 0; i < 2; ++i) { auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (3 + i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, i ? "scale" : "key"), *c)); }
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 74, 100, 148, 148);
+        const int w = getWidth() / 2; combos[0]->setBounds (14, 312, w - 22, 30); combos[1]->setBounds (w + 8, 312, w - 22, 30);
+        knobs[1]->setBounds (w / 2 - 36, 352, 72, 72); knobs[2]->setBounds (w + w / 2 - 36, 352, 72, 72);
+    }
+    void tick() override
+    {
+        const float a = proc.pf[slot.inst].noteIn.load(), b = proc.pf[slot.inst].noteOut.load();
+        if (std::abs (a - shownIn) > 0.02f || b != shownOut) { shownIn = a; shownOut = b; repaint (50, 12, getWidth() - 100, 30); }
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "RETUNE SPEED", { 0, 252, getWidth(), 22 }, 15);
+        const int w = getWidth() / 2; label (g, "KEY", { 0, 290, w, 18 }, 13); label (g, "SCALE", { w, 290, w, 18 }, 13);
+        label (g, "HUMANIZE", { 0, 426, w, 18 }, 12.5f); label (g, "AMOUNT", { w, 426, w, 18 }, 12.5f);
+        // nota detectada → nota corregida
+        static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        auto noteName = [] (float m) { const int k = (int) std::lround (m); return juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1); };
+        juce::String t = shownIn < 0 || ! isOn() ? juce::String ("—") : noteName (shownOut) + "  " + juce::String (juce::roundToInt ((shownIn - shownOut) * 100)) + " ct";
+        g.setColour (col.withAlpha (0.95f)); g.setFont (font (14, true)); g.drawText (t, getLocalBounds().withY (18).withHeight (20), juce::Justification::centred);
+    }
+private:
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; float shownIn = -1, shownOut = -1;
+};
+
+// ---------------------------------------------------------------- HARMONIC EXCITER
+class ExciterCard : public ModuleCard
+{
+public:
+    ExciterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "amt", col, pctFmt); knobs[0]->onValueChange = [this] { repaint(); };
+        const char* ids[3] = { "tube", "bass", "air" }; const char* nm[3] = { "TUBE", "BASS", "AIR" };
+        for (int i = 0; i < 3; ++i)
+        {
+            auto* b = btns.add (new juce::TextButton (nm[i])); b->setClickingTogglesState (true); addAndMakeVisible (b);
+            b->getProperties().set ("col", (juce::int64) col.getARGB()); b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f)); b->setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+            b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f)); bAtt.add (new BA (proc.apvts, pid (s.type, s.inst, ids[i]), *b)); b->onStateChange = [this] { repaint(); };
+        }
+    }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); const int w = (getWidth() - 36) / 3; for (int i = 0; i < 3; ++i) btns[i]->setBounds (14 + i * (w + 4), 322, w, 30); }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        // armónicos: barras decorativas que crecen con AMOUNT y las bandas activas
+        const auto r = juce::Rectangle<float> (14, 368, (float) getWidth() - 28, (float) getHeight() - 388); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
+        juce::Random rnd (7); const int nb = 48;
+        for (int i = 0; i < nb; ++i)
+        {
+            const float t = (float) i / nb; float w = 0.25f;
+            if (btns[1]->getToggleState() && t < 0.25f) w += 0.55f; if (btns[0]->getToggleState() && t > 0.2f && t < 0.7f) w += 0.45f; if (btns[2]->getToggleState() && t > 0.65f) w += 0.5f;
+            const float h = r.getHeight() * juce::jlimit (0.05f, 1.f, (0.25f + 0.75f * a) * w * (0.6f + 0.4f * rnd.nextFloat()) * (1 - 0.5f * t));
+            g.setColour (col.withAlpha (0.25f + 0.6f * a)); g.fillRoundedRectangle (r.getX() + t * r.getWidth(), r.getBottom() - h, r.getWidth() / nb - 1.5f, h, 1);
+        }
+    }
+private:
+    juce::OwnedArray<juce::TextButton> btns; juce::OwnedArray<BA> bAtt;
+};
+
+// ---------------------------------------------------------------- NOISE REDUCTION
+class NoiseCard : public ModuleCard
+{
+public:
+    NoiseCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt); }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); knobs[1]->setBounds (getWidth() / 2 - 38, 316, 76, 76); }
+    void tick() override { const float r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f; red = r > red ? r : std::max (r, red - 0.4f); repaint (0, 410, getWidth(), 60); }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17); label (g, "SENSITIVITY", { 0, 394, getWidth(), 18 }, 12.5f);
+        const auto bar = juce::Rectangle<float> (24, 430, (float) getWidth() - 48, 8); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (bar, 4);
+        g.setColour (col); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, red / 30)), 4);
+        label (g, juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 442, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), false);
+    }
+private:
+    float red = 0;
+};
+
 inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)
 {
     switch (s.type)
@@ -345,6 +472,10 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::Silk: return std::make_unique<SilkCard> (p, s, pos);
         case Type::Triple: return std::make_unique<TripleCard> (p, s, pos);
         case Type::Echo: return std::make_unique<EchoCard> (p, s, pos);
+        case Type::Preamp: return std::make_unique<PreampCard> (p, s, pos);
+        case Type::PitchFix: return std::make_unique<PitchCard> (p, s, pos);
+        case Type::Exciter: return std::make_unique<ExciterCard> (p, s, pos);
+        case Type::NoiseRed: return std::make_unique<NoiseCard> (p, s, pos);
         default: return nullptr;
     }
 }

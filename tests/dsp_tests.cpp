@@ -4,6 +4,11 @@
 #include "../Source/dsp/Silk.h"
 #include "../Source/dsp/Echology.h"
 #include "../Source/dsp/TripleSpace.h"
+#include "../Source/dsp/Preamp1073.h"
+#include "../Source/dsp/Exciter.h"
+#include "../Source/dsp/NoiseReduction.h"
+#include <atomic>
+#include "../Source/dsp/PitchFix.h"
 #include <cstdio>
 #include <random>
 using namespace dn;
@@ -66,6 +71,40 @@ int main()
         for (int s = 0; s < 3; ++s) { std::vector<float> L, R; tsComponent (FS, tsSpaces()[(size_t) s], 1, 7, L, R); const double r = rt60 (L); CHECK (std::fabs (r - tgt[s]) / tgt[s] < 0.12, "TripleSpace %s RT60 %.2f s (objetivo %.1f)", nm[s], r, tgt[s]); }
         std::vector<float> L, R; tsImpulse (FS, 1, L, R); double c = 0, a = 0, b = 0; for (size_t i = 0; i < L.size(); ++i) { c += (double) L[i] * R[i]; a += (double) L[i] * L[i]; b += (double) R[i] * R[i]; }
         CHECK (c / std::sqrt (a * b) < 0.3 && c / std::sqrt (a * b) > -0.1, "TripleSpace estéreo decorrelado (corr %.2f)", c / std::sqrt (a * b));
+    }
+
+    auto goertzel = [] (const std::vector<float>& x, size_t a, size_t b, double f) { double s1 = 0, s2 = 0, c = 2 * std::cos (2 * kPi * f / FS); for (size_t i = a; i < b; ++i) { double s = x[i] + c * s1 - s2; s2 = s1; s1 = s; } return std::sqrt (s1 * s1 + s2 * s2 - c * s1 * s2) / ((double) (b - a) / 2.0); };
+    // ---------- PREAMP 1073
+    {
+        Preamp1073 p; p.prepare (FS); p.set (true, 40, 0, 0, 0); std::vector<float> L (48000), R; for (size_t i = 0; i < L.size(); ++i) L[i] = 0.05f * (float) std::sin (2 * kPi * 1000 * i / FS); R = L; runBlocks (p, L, R);
+        const double g = 20 * std::log10 (goertzel (L, 24000, 48000, 1000) / 0.05); CHECK (std::fabs (g) < 0.3, "Preamp a 40 = ganancia unidad (%+.2f dB)", g);
+        Preamp1073 q; q.prepare (FS); q.set (true, 60, 0, 0, 0); std::vector<float> A (48000), B; for (size_t i = 0; i < A.size(); ++i) A[i] = 0.05f * (float) std::sin (2 * kPi * 100 * i / FS); B = A; runBlocks (q, A, B);
+        const double f = goertzel (A, 24000, 48000, 100), h2 = 20 * std::log10 (goertzel (A, 24000, 48000, 200) / f), h3 = 20 * std::log10 (goertzel (A, 24000, 48000, 300) / f);
+        CHECK (h2 > -60 && h2 < -25 && h3 > -60 && h3 < -25, "Preamp +20 dB: armónicos H2 %.1f / H3 %.1f dB (color analógico, sin distorsión dura)", h2, h3);
+    }
+    // ---------- HARMONIC EXCITER
+    {
+        Exciter x; x.prepare (FS); x.set (true, 0, true, true, true); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "Exciter 0%% intacto (dif %g)", d);
+        Exciter y; y.prepare (FS); y.set (true, 60, false, false, true); std::vector<float> s (48000), t; for (size_t i = 0; i < s.size(); ++i) s[i] = 0.2f * (float) std::sin (2 * kPi * 5000 * i / FS); t = s; runBlocks (y, s, t);
+        const double h = 20 * std::log10 (goertzel (s, 24000, 48000, 15000) / goertzel (s, 24000, 48000, 5000)); CHECK (h > -45 && h < -15, "Exciter AIR genera armónicos agudos (%.1f dB)", h);
+    }
+    // ---------- NOISE REDUCTION
+    {
+        std::normal_distribution<float> Gs (0, 1); NoiseReduction nr; nr.prepare (FS); nr.set (true, 70, 50); const size_t T = 48000 * 6; std::vector<float> L (T), R;
+        for (size_t i = 0; i < T; ++i) { const bool tone = (i / 24000) % 2 == 1; L[i] = Gs (rng) * 0.01f + (tone ? 0.2f * (float) std::sin (2 * kPi * 440 * i / FS) : 0.f); } R = L; auto L0 = L; runBlocks (nr, L, R);
+        double nIn = 0, nOut = 0; for (size_t i = 48000 * 4; i < T; ++i) { const size_t j = i - 1024; if ((j / 24000) % 2 == 0 && (j % 24000) > 4000) { nIn += (double) L0[j] * L0[j]; nOut += (double) L[i] * L[i]; } }
+        const size_t s0 = 24000 * 11 + 2000; const double tg = 20 * std::log10 (goertzel (L, s0 + 1024, s0 + 1024 + 18000, 440) / goertzel (L0, s0, s0 + 18000, 440));
+        CHECK (10 * std::log10 (nOut / nIn) < -12 && std::fabs (tg) < 0.5, "NoiseReduction: ruido %.1f dB, señal %+.2f dB", 10 * std::log10 (nOut / nIn), tg);
+        NoiseReduction z; z.prepare (FS); z.set (true, 0, 50); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "NoiseReduction 0%% = retardo exacto (dif %g)", d);
+    }
+    // ---------- PITCH FIX
+    {
+        PitchFix pf; pf.prepare (FS); pf.set (true, 9, PitchFix::Major, 80, 0, 100); const size_t T = 48000 * 3; std::vector<float> L (T), R; double ph = 0;
+        for (size_t i = 0; i < T; ++i) { ph += 440 * std::pow (2.0, 0.30 / 12) / FS; ph -= std::floor (ph); double s = 0; for (int h = 1; h <= 8; ++h) s += std::sin (2 * kPi * h * ph) / h; L[i] = (float) (0.2 * s); } R = L; runBlocks (pf, L, R);
+        Biquad lp; lp.c = makeBiquad (BqType::LowPass, 600, FS, 0.7, 0); std::vector<float> y (T); for (size_t i = 0; i < T; ++i) y[i] = lp.process (L[i]);
+        int zc = 0; size_t first = 0, last = 0; for (size_t i = 48001; i < T; ++i) if (y[i - 1] < 0 && y[i] >= 0) { if (! zc) first = i; last = i; ++zc; }
+        const double fo = (zc - 1) * FS / (double) (last - first); CHECK (std::fabs (1200 * std::log2 (fo / 440)) < 5, "PitchFix: 447,7 Hz → %.2f Hz (%+.1f cents de A4)", fo, 1200 * std::log2 (fo / 440));
+        PitchFix z; z.prepare (FS); z.set (true, 0, 0, 50, 0, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "PitchFix 0%% = retardo exacto (dif %g)", d);
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

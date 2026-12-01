@@ -92,6 +92,8 @@ void DonatelloRackProcessor::publishChain()
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
     published.store (w); notify();
+    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : 0;
+    if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION
 }
 
 // ---------------------------------------------------------------- audio
@@ -101,6 +103,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     input.prepare (sr); output.prepare (sr);
     for (int i = 0; i < kInstances; ++i)
     {
+        pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
     }
@@ -152,6 +155,10 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
     const int i = s.inst; auto on = [&] { return v (s.type, i, 0) > 0.5f; };
     switch (s.type)
     {
+        case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;
+        case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 1), v (s.type, i, 4), v (s.type, i, 5)); pf[i].process (L, R, n); break;
+        case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2) > 0.5f, v (s.type, i, 3) > 0.5f, v (s.type, i, 4) > 0.5f); hx[i].process (L, R, n); break;
+        case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1), v (s.type, i, 2)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
         case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:

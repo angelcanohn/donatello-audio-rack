@@ -75,7 +75,8 @@ public:
         const float from = bip ? mid : a0;
         if (std::abs (ang - from) > 0.01f) { juce::Path v; v.addCentredArc (c.x, c.y, rad, rad, 0, std::min (from, ang), std::max (from, ang), true); glowStroke (g, v, s.isEnabled() ? col : dim(), tw, d * 0.09f); }
         const float ir = rad - tw * 1.6f;
-        juce::ColourGradient disc (juce::Colour (0xff3a3c42), c.x - ir * 0.3f, c.y - ir * 0.6f, juce::Colour (0xff121316), c.x + ir * 0.4f, c.y + ir, true);
+        const bool red = s.getProperties()["red"];
+        juce::ColourGradient disc (red ? juce::Colour (0xffe0423a) : juce::Colour (0xff3a3c42), c.x - ir * 0.3f, c.y - ir * 0.6f, red ? juce::Colour (0xff5c0b0b) : juce::Colour (0xff121316), c.x + ir * 0.4f, c.y + ir, true);
         g.setGradientFill (disc); g.fillEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2);
         g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawEllipse (c.x - ir, c.y - ir, ir * 2, ir * 2, 1.2f);
         juce::Path ptr; const float p0 = ir * (showVal ? 0.72f : 0.25f), p1 = ir * 0.95f;
