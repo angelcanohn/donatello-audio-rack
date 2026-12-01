@@ -1,52 +1,37 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-
-using APF = juce::AudioParameterFloat; using APB = juce::AudioParameterBool; using APC = juce::AudioParameterChoice;
-static juce::NormalisableRange<float> pct() { return { 0.f, 100.f, 0.1f }; }
-
-const juce::StringArray& DonatelloRackProcessor::echoTimeChoices (int e)
-{
-    static const juce::StringArray T[3] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
-                                           { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
-                                           { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" } };
-    return T[e];
-}
+using namespace rack;
 
 juce::AudioProcessorValueTreeState::ParameterLayout DonatelloRackProcessor::createLayout()
 {
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> v;
-    auto id = [] (const char* s) { return juce::ParameterID { s, 1 }; };
-    v.push_back (std::make_unique<APF> (id ("inGain"), "Input Gain", juce::NormalisableRange<float> (-20, 20, 0.1f), 0.f));
-    v.push_back (std::make_unique<APB> (id ("stOn"), "Sweet Trick On", true));  v.push_back (std::make_unique<APF> (id ("st"), "Sweet Trick Amount", pct(), 0.f));
-    v.push_back (std::make_unique<APB> (id ("dcOn"), "Dual Comp On", true));    v.push_back (std::make_unique<APF> (id ("dc"), "Dual Comp Amount", pct(), 0.f));
-    v.push_back (std::make_unique<APB> (id ("skOn"), "Silk On", true));         v.push_back (std::make_unique<APF> (id ("sk"), "Silk Amount", pct(), 0.f));
-    v.push_back (std::make_unique<APF> (id ("skF"), "Silk Frequency", juce::NormalisableRange<float> (2000, 12000, 10, 0.5f), 6500.f));
-    v.push_back (std::make_unique<APB> (id ("skListen"), "Silk Listen", false));
-    v.push_back (std::make_unique<APB> (id ("tsOn"), "Triple Space On", true)); v.push_back (std::make_unique<APF> (id ("ts"), "Triple Space Amount", pct(), 0.f));
-    v.push_back (std::make_unique<APF> (id ("tsPre"), "Pre-Delay", juce::NormalisableRange<float> (0, 250, 1), 100.f));
-    v.push_back (std::make_unique<APF> (id ("tsTone"), "Tone", juce::NormalisableRange<float> (-100, 100, 1), 0.f));
-    v.push_back (std::make_unique<APF> (id ("tsDec"), "Decay", juce::NormalisableRange<float> (0.25f, 2.5f, 0.01f), 1.f));
-    v.push_back (std::make_unique<APB> (id ("ecOn"), "Echology On", true));
-    const char* en[3] = { "Slapback", "Stereo", "Long" }; const int defT[3] = { 2, 2, 2 };
-    for (int e = 0; e < 3; ++e)
-    {
-        v.push_back (std::make_unique<APF> (id (("ec" + std::to_string (e + 1)).c_str()), juce::String (en[e]) + " Amount", pct(), 0.f));
-        v.push_back (std::make_unique<APC> (id (("ecT" + std::to_string (e + 1)).c_str()), juce::String (en[e]) + " Time", echoTimeChoices (e), defT[e]));
-    }
-    v.push_back (std::make_unique<APB> (id ("ecSync"), "Echology Host Sync", true));
-    v.push_back (std::make_unique<APF> (id ("ecBpm"), "Echology Tap BPM", juce::NormalisableRange<float> (40, 240, 0.1f), 120.f));
-    v.push_back (std::make_unique<APF> (id ("outGain"), "Output Gain", juce::NormalisableRange<float> (-24, 12, 0.1f), 0.f));
+    for (const auto& T : catalog())
+        for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
+            for (const auto& d : T.params)
+            {
+                const juce::ParameterID id { pid (T.type, i, d.id), 1 };
+                const juce::String name = juce::String (T.name) + (T.unique ? "" : " " + juce::String (i + 1)) + juce::String::fromUTF8 (" · ") + d.name;
+                if (d.isBool) v.push_back (std::make_unique<juce::AudioParameterBool> (id, name, d.def > 0.5f));
+                else if (d.choiceSet >= 0) v.push_back (std::make_unique<juce::AudioParameterChoice> (id, name, echoTimes (d.choiceSet), (int) d.def));
+                else v.push_back (std::make_unique<juce::AudioParameterFloat> (id, name, juce::NormalisableRange<float> (d.min, d.max, d.step, d.skew), d.def));
+            }
     return { v.begin(), v.end() };
 }
 
 DonatelloRackProcessor::DonatelloRackProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      juce::Thread ("TripleSpace IR"), apvts (*this, nullptr, "PARAMS", createLayout())
+      juce::Thread ("Donatello TripleSpace IR"), apvts (*this, nullptr, "RACK", createLayout())
 {
-    for (int e = 0; e < 3; ++e) { ecA[e] = apvts.getRawParameterValue ("ec" + juce::String (e + 1)); ecT[e] = apvts.getRawParameterValue ("ecT" + juce::String (e + 1)); }
+    for (const auto& T : catalog())
+        for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
+            for (size_t p = 0; p < T.params.size() && p < 10; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
+    for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 512 });
+    chainTree();
+    apvts.state.addListener (this);
+    publishChain();
     startThread (juce::Thread::Priority::low);
 }
-DonatelloRackProcessor::~DonatelloRackProcessor() { stopThread (2000); }
+DonatelloRackProcessor::~DonatelloRackProcessor() { apvts.state.removeListener (this); stopThread (3000); }
 
 bool DonatelloRackProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -54,83 +39,235 @@ bool DonatelloRackProcessor::isBusesLayoutSupported (const BusesLayout& l) const
     return (o == juce::AudioChannelSet::mono() || o == juce::AudioChannelSet::stereo()) && (i == o || i == juce::AudioChannelSet::mono());
 }
 
+// ---------------------------------------------------------------- cadena
+juce::ValueTree DonatelloRackProcessor::chainTree() { return apvts.state.getOrCreateChildWithName ("CHAIN", nullptr); }
+
+std::vector<Slot> DonatelloRackProcessor::getChain()
+{
+    std::vector<Slot> out; auto c = chainTree();
+    for (int i = 0; i < c.getNumChildren(); ++i) { auto m = c.getChild (i); out.push_back ({ (Type) (int) m["type"], (int) m["inst"] }); }
+    return out;
+}
+
+int DonatelloRackProcessor::freeInstance (Type t)
+{
+    auto ch = getChain(); if (info (t).unique) { for (auto& s : ch) if (s.type == t) return -1; return 0; }
+    for (int i = 0; i < kInstances; ++i) { bool used = false; for (auto& s : ch) if (s.type == t && s.inst == i) used = true; if (! used) return i; }
+    return -1;
+}
+
+void DonatelloRackProcessor::resetInstance (Type t, int inst)
+{
+    for (const auto& d : info (t).params) if (auto* p = param (t, inst, d.id)) p->setValueNotifyingHost (p->getDefaultValue());
+}
+
+bool DonatelloRackProcessor::addModule (Type t, int position)
+{
+    if (! info (t).available || t == Type::Input) return false;
+    const int inst = freeInstance (t); if (inst < 0) return false;
+    resetInstance (t, inst);
+    juce::ValueTree m ("M"); m.setProperty ("type", (int) t, nullptr).setProperty ("inst", inst, nullptr);
+    auto c = chainTree(); c.addChild (m, juce::jlimit (0, c.getNumChildren(), position), nullptr); return true;
+}
+
+bool DonatelloRackProcessor::duplicateModule (int position)
+{
+    auto c = chainTree(); if (position < 0 || position >= c.getNumChildren()) return false;
+    const Type t = (Type) (int) c.getChild (position)["type"]; const int src = c.getChild (position)["inst"];
+    const int inst = freeInstance (t); if (inst < 0) return false;
+    for (const auto& d : info (t).params) if (auto* a = param (t, src, d.id)) if (auto* b = param (t, inst, d.id)) b->setValueNotifyingHost (a->getValue());
+    juce::ValueTree m ("M"); m.setProperty ("type", (int) t, nullptr).setProperty ("inst", inst, nullptr);
+    c.addChild (m, position + 1, nullptr); return true;
+}
+
+void DonatelloRackProcessor::removeModule (int position) { auto c = chainTree(); if (position >= 0 && position < c.getNumChildren()) c.removeChild (position, nullptr); }
+void DonatelloRackProcessor::moveModule (int from, int to) { auto c = chainTree(); if (from >= 0 && from < c.getNumChildren()) c.moveChild (from, juce::jlimit (0, c.getNumChildren() - 1, to), nullptr); }
+
+void DonatelloRackProcessor::publishChain()
+{
+    const juce::ScopedLock sl (publishLock);
+    const int act = active, pub = published.load(); int w = 0; while (w == act || w == pub) ++w;
+    Spec& s = specs[w]; s.n = 0;
+    auto ch = getChain();
+    for (auto& t : triple) t.used = false;
+    for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
+    published.store (w); notify();
+}
+
+// ---------------------------------------------------------------- audio
 void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    sr = sampleRate;
-    sweet.prepare (sr); dual.prepare (sr); silk.prepare (sr); echo.prepare (sr); tsWet.prepare (sr, (int) (sr * 0.26));
-    juce::dsp::ProcessSpec spec { sr, (juce::uint32) samplesPerBlock, 2 }; tsConv.prepare (spec);
-    tsBuf.setSize (2, samplesPerBlock); tsDecayLoaded = -1; notify();
-    for (auto* s : { &tsGain, &inGain, &outGain }) s->reset (sr, 0.03);
-    tsGain.setCurrentAndTargetValue (0); inGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (p ("inGain"))); outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (p ("outGain")));
+    sr = sampleRate; blockSize = samplesPerBlock;
+    input.prepare (sr); output.prepare (sr);
+    for (int i = 0; i < kInstances; ++i)
+    {
+        sweet[i].prepare (sr); dual[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
+    }
+    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock);
+    xfStep = (float) (1.0 / (0.012 * sr)); notify();
 }
 
 void DonatelloRackProcessor::run()
 {
     while (! threadShouldExit())
     {
-        const float k = tsDecayWanted.load();
-        if (std::abs (k - tsDecayLoaded.load()) > 0.005f && sr > 0)
+        for (int i = 0; i < kInstances; ++i)
         {
+            auto& t = triple[i]; if (! t.used || sr <= 0) continue;
+            const float k = t.want.load(); if (std::abs (k - t.loaded.load()) < 0.005f) continue;
             std::vector<float> L, R; dn::tsImpulse (sr, k, L, R);
             juce::AudioBuffer<float> ir (2, (int) L.size()); ir.copyFrom (0, 0, L.data(), (int) L.size()); ir.copyFrom (1, 0, R.data(), (int) R.size());
-            // JUCE hace el fundido cruzado entre la IR vieja y la nueva (sin clics)
-            tsConv.loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-            tsDecayLoaded = k;
+            t.conv->loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
+            t.loaded = k;
         }
-        wait (150);
+        wait (120);
     }
 }
 
-double DonatelloRackProcessor::echoSeconds (int e, double bpm) const
+double DonatelloRackProcessor::echoSeconds (int inst, int e, double bpm) const
 {
-    const auto& t = echoTimeChoices (e).getReference ((int) ecT[e]->load());
+    const auto& t = echoTimes (e).getReference ((int) v (Type::Echo, inst, 4 + e));
     if (t.endsWith (" ms")) return t.getDoubleValue() / 1000.0;
     if (t.endsWith (" s")) return t.getDoubleValue();
     const double beat = 60.0 / juce::jlimit (20.0, 400.0, bpm); const int q = t.fromFirstOccurrenceOf ("/", false, false).getIntValue();
     double s = beat * 4.0 / juce::jmax (1, q); if (t.endsWithChar ('T')) s *= 2.0 / 3.0; if (t.endsWithChar ('D')) s *= 1.5; return juce::jlimit (0.02, 2.0, s);
 }
 
+void DonatelloRackProcessor::SpecFifo::push (const float* L, const float* R, int n)
+{
+    int s1, z1, s2, z2; fifo.prepareToWrite (n, s1, z1, s2, z2);
+    for (int i = 0; i < z1; ++i) buf[(size_t) (s1 + i)] = R ? 0.5f * (L[i] + R[i]) : L[i];
+    for (int i = 0; i < z2; ++i) buf[(size_t) (s2 + i)] = R ? 0.5f * (L[z1 + i] + R[z1 + i]) : L[z1 + i];
+    fifo.finishedWrite (z1 + z2);
+}
+int DonatelloRackProcessor::SpecFifo::pull (float* dst, int max)
+{
+    int s1, z1, s2, z2; fifo.prepareToRead (std::min (max, fifo.getNumReady()), s1, z1, s2, z2);
+    std::copy (buf.begin() + s1, buf.begin() + s1 + z1, dst); std::copy (buf.begin() + s2, buf.begin() + s2 + z2, dst + z1); fifo.finishedRead (z1 + z2); return z1 + z2;
+}
+
+void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int n, double bpm)
+{
+    const int i = s.inst; auto on = [&] { return v (s.type, i, 0) > 0.5f; };
+    switch (s.type)
+    {
+        case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
+        case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
+        case Type::Silk:
+            if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
+            silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].process (L, R, n); grSilk[i] = silk[i].getGR(); break;
+        case Type::Triple:
+        {
+            auto& t = triple[i]; t.want = v (s.type, i, 4); if (std::abs (t.want.load() - t.loaded.load()) > 0.005f) notify();
+            const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
+            if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
+            t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3));
+            float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
+            for (int k = 0; k < n; ++k) { s0[k] = t.wet.process (L[k], R ? R[k] : L[k]); s1[k] = s0[k]; }
+            juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
+            for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue(); L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }
+            break;
+        }
+        case Type::Echo:
+        {
+            const double b = v (s.type, i, 7) > 0.5f ? bpm : (double) v (s.type, i, 8);
+            echo[i].setOn (on()); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
+            echo[i].process (L, R, n); break;
+        }
+        case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
+        default: break;
+    }
+}
+
 void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals nd;
-    const int n = buffer.getNumSamples(); if (n == 0) return;
-    for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c) buffer.copyFrom (c, 0, buffer, 0, 0, n);   // mono → estéreo
-    float* L = buffer.getWritePointer (0); float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) : nullptr;
-
+    const int total = buffer.getNumSamples(); if (total == 0) return;
+    for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c) buffer.copyFrom (c, 0, buffer, 0, 0, total);
     if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) if (auto b = pos->getBpm()) hostBpm = *b;
-    const double bpm = p ("ecSync") > 0.5f ? hostBpm.load() : (double) p ("ecBpm");
+    const double bpm = hostBpm.load();
+    if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); }
 
-    inGain.setTargetValue (juce::Decibels::decibelsToGain (p ("inGain")));
-    if (inGain.isSmoothing() || std::abs (inGain.getTargetValue() - 1.f) > 1e-6f) for (int i = 0; i < n; ++i) { const float g = inGain.getNextValue(); L[i] *= g; if (R) R[i] *= g; }
-
-    sweet.setOn (p ("stOn") > .5f); sweet.setAmount (p ("st")); sweet.process (L, R, n);
-    dual.setOn (p ("dcOn") > .5f); dual.setAmount (p ("dc")); dual.process (L, R, n); mFetGR = dual.getFetGR(); mOptoGR = dual.getOptoGR();
-    silk.setOn (p ("skOn") > .5f); silk.setAmount (p ("sk")); silk.setFreq (p ("skF")); silk.setListen (p ("skListen") > .5f); silk.process (L, R, n); mSilkGR = silk.getGR();
-
-    // Triple Space: directo intacto + convolución del envío filtrado
-    tsDecayWanted = p ("tsDec"); if (std::abs (tsDecayWanted.load() - tsDecayLoaded) > 0.005f) notify();
-    const float wet = p ("tsOn") > .5f ? dn::TripleSpaceWetEQ::wetGain (p ("ts")) : 0.f; tsGain.setTargetValue (wet);
-    if (wet > 0 || tsGain.isSmoothing() || tsGain.getCurrentValue() > 1e-6f)
+    for (int off = 0; off < total; off += blockSize)
     {
-        tsWet.setPreDelayMs (p ("tsPre")); tsWet.setTone (p ("tsTone"));
-        if (tsBuf.getNumSamples() < n) tsBuf.setSize (2, n, false, false, true);
-        float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
-        for (int i = 0; i < n; ++i) { s0[i] = tsWet.process (L[i], R ? R[i] : L[i]); s1[i] = s0[i]; }
-        juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); tsConv.process (juce::dsp::ProcessContextReplacing<float> (blk));
-        for (int i = 0; i < n; ++i) { const float g = tsGain.getNextValue(); L[i] += s0[i] * g; if (R) R[i] += s1[i] * g; }
+        const int n = std::min (blockSize, total - off);
+        float* L = buffer.getWritePointer (0) + off; float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) + off : nullptr;
+
+        // INPUT (siempre primero)
+        input.set (v (Type::Input, 0, 0), v (Type::Input, 0, 1) > 0.5f, v (Type::Input, 0, 2), v (Type::Input, 0, 3) > 0.5f, v (Type::Input, 0, 4)); input.process (L, R, n);
+        float il = 0, ir = 0; for (int k = 0; k < n; ++k) { il = std::max (il, std::abs (L[k])); if (R) ir = std::max (ir, std::abs (R[k])); }
+        inL = std::max (il, inL.load() * 0.92f); inR = std::max (R ? ir : il, inR.load() * 0.92f);
+
+        // cambio de cadena: fundido hacia la señal directa, cambio, y fundido de vuelta (sin clics)
+        const int pub = published.load();
+        if (pub != active && xfDir == 0) xfDir = -1;
+        const bool fading = xfDir != 0 || xf < 1;
+        if (fading) { dryBuf.copyFrom (0, 0, L, n); if (R) dryBuf.copyFrom (1, 0, R, n); }
+
+        const Spec& sp = specs[active];
+        for (int k = 0; k < sp.n; ++k) processSlot (sp.s[k], L, R, n, bpm);
+
+        if (fading)
+        {
+            const float* dL = dryBuf.getReadPointer (0); const float* dR = dryBuf.getReadPointer (1);
+            for (int k = 0; k < n; ++k)
+            {
+                xf = juce::jlimit (0.f, 1.f, xf + xfDir * xfStep);
+                L[k] = dL[k] + (L[k] - dL[k]) * xf; if (R) R[k] = dR[k] + (R[k] - dR[k]) * xf;
+            }
+            if (xfDir < 0 && xf <= 0) { active = published.load(); xfDir = 1; }
+            else if (xfDir > 0 && xf >= 1) xfDir = 0;
+        }
+        bool hasOut = false; for (int k = 0; k < sp.n; ++k) if (sp.s[k].type == Type::Output) hasOut = true;
+        if (! hasOut) { outL = inL.load(); outR = inR.load(); }
     }
-
-    echo.setOn (p ("ecOn") > .5f);
-    for (int e = 0; e < 3; ++e) { echo.setAmount (e, ecA[e]->load()); echo.setTime (e, (float) echoSeconds (e, bpm)); }
-    echo.process (L, R, n);
-
-    outGain.setTargetValue (juce::Decibels::decibelsToGain (p ("outGain")));
-    float pl = 0, pr = 0;
-    for (int i = 0; i < n; ++i) { const float g = outGain.getNextValue(); L[i] *= g; pl = std::max (pl, std::abs (L[i])); if (R) { R[i] *= g; pr = std::max (pr, std::abs (R[i])); } }
-    mOutL = std::max (pl, mOutL.load() * 0.9f); mOutR = std::max (R ? pr : pl, mOutR.load() * 0.9f);
 }
 
-void DonatelloRackProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto x = apvts.copyState().createXml()) copyXmlToBinary (*x, d); }
-void DonatelloRackProcessor::setStateInformation (const void* data, int size) { if (auto x = getXmlFromBinary (data, size)) if (x->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*x)); }
+// ---------------------------------------------------------------- estado, presets, A/B
+juce::ValueTree DonatelloRackProcessor::captureState() { auto s = apvts.copyState(); s.setProperty ("preset", currentPreset, nullptr); return s; }
+void DonatelloRackProcessor::restoreState (const juce::ValueTree& t)
+{
+    if (! t.hasType (apvts.state.getType())) return;
+    apvts.state.removeListener (this); apvts.replaceState (t); apvts.state.addListener (this);
+    currentPreset = t.getProperty ("preset", "Default").toString(); chainTree(); publishChain();
+    if (auto* ed = dynamic_cast<juce::Component*> (getActiveEditor())) ed->postCommandMessage (1);
+}
+void DonatelloRackProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto x = captureState().createXml()) copyXmlToBinary (*x, d); }
+void DonatelloRackProcessor::setStateInformation (const void* data, int size) { if (auto x = getXmlFromBinary (data, size)) restoreState (juce::ValueTree::fromXml (*x)); }
+
+juce::File DonatelloRackProcessor::presetFolder() const
+{
+    auto f = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Donatello").getChildFile ("Audio Rack").getChildFile ("Presets");
+    f.createDirectory(); return f;
+}
+juce::StringArray DonatelloRackProcessor::presetNames() const
+{
+    juce::StringArray n { "Default" };
+    for (auto& f : presetFolder().findChildFiles (juce::File::findFiles, false, "*.donnierack")) n.addIfNotAlreadyThere (f.getFileNameWithoutExtension());
+    n.sortNatural(); n.move (n.indexOf ("Default"), 0); return n;
+}
+bool DonatelloRackProcessor::savePreset (const juce::String& name)
+{
+    if (name.trim().isEmpty()) return false; currentPreset = name.trim();
+    auto x = captureState().createXml(); return x && x->writeTo (presetFolder().getChildFile (currentPreset + ".donnierack"));
+}
+bool DonatelloRackProcessor::loadPreset (const juce::String& name)
+{
+    if (name == "Default") { loadDefault(); return true; }
+    auto x = juce::XmlDocument::parse (presetFolder().getChildFile (name + ".donnierack")); if (! x) return false;
+    auto t = juce::ValueTree::fromXml (*x); t.setProperty ("preset", name, nullptr); restoreState (t); return true;
+}
+void DonatelloRackProcessor::loadDefault()
+{
+    for (auto* p : getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p)) r->setValueNotifyingHost (r->getDefaultValue());
+    chainTree().removeAllChildren (nullptr); currentPreset = "Default";
+}
+void DonatelloRackProcessor::toggleAB()
+{
+    juce::MemoryBlock now; getStateInformation (now);
+    if (abOther.isEmpty()) abOther = now; else setStateInformation (abOther.getData(), (int) abOther.getSize());
+    abOther = now; abIsB = ! abIsB;
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new DonatelloRackProcessor(); }

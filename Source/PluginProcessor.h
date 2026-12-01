@@ -1,14 +1,16 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_dsp/juce_dsp.h>
+#include "rack/ModuleTypes.h"
 #include "dsp/SweetTrick.h"
 #include "dsp/DualComp.h"
 #include "dsp/Silk.h"
 #include "dsp/Echology.h"
 #include "dsp/TripleSpace.h"
+#include "dsp/InputOutput.h"
 
-// Donatello Audio Rack: Input → Sweet Trick → Dual Comp → Silk → Triple Space → Echology → Output
-class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread
+// Donatello Audio Rack — cadena modular: INPUT + los módulos que el usuario añade, en el orden visual
+class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread, private juce::ValueTree::Listener
 {
 public:
     DonatelloRackProcessor();
@@ -24,7 +26,7 @@ public:
     const juce::String getName() const override { return "Donatello Audio Rack"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
-    double getTailLengthSeconds() const override { return 9.0; }   // colas de reverb y delay
+    double getTailLengthSeconds() const override { return 9.0; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram (int) override {}
@@ -35,21 +37,63 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
-    static const juce::StringArray& echoTimeChoices (int engine);
 
-    // medidores (UI)
-    std::atomic<float> mFetGR { 0 }, mOptoGR { 0 }, mSilkGR { 0 }, mOutL { 0 }, mOutR { 0 };
+    // ---- cadena (hilo de mensajes)
+    juce::ValueTree chainTree();                                  // hijos "M" con propiedades type, inst
+    std::vector<rack::Slot> getChain();
+    bool addModule (rack::Type t, int position);                  // position: índice en la cadena (sin contar INPUT)
+    bool duplicateModule (int position);
+    void removeModule (int position);
+    void moveModule (int from, int to);
+    int freeInstance (rack::Type t);
+    juce::RangedAudioParameter* param (rack::Type t, int inst, const char* p) { return apvts.getParameter (rack::pid (t, inst, p)); }
+    void resetInstance (rack::Type t, int inst);
+
+    // ---- presets y A/B
+    juce::File presetFolder() const;
+    juce::StringArray presetNames() const;
+    bool savePreset (const juce::String& name);
+    bool loadPreset (const juce::String& name);
+    void loadDefault();
+    juce::String currentPreset { "Default" };
+    void toggleAB();
+    bool abIsB = false;
+
+    // ---- medidores para la interfaz
+    std::atomic<float> grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
     std::atomic<double> hostBpm { 120 };
+    // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
+    struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
+    SpecFifo silkFifo[rack::kInstances];
+    std::atomic<int> silkWatch { -1 };   // instancia de Silk cuyo espectro se está mostrando
 
 private:
-    void run() override;               // genera las IR de Triple Space fuera del hilo de audio
-    float p (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
-    std::atomic<float>* ecA[3] {}; std::atomic<float>* ecT[3] {};   // punteros cacheados: sin búsquedas ni memoria en el hilo de audio
-    double echoSeconds (int engine, double bpm) const;
+    void run() override;
+    void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { publishChain(); }
+    void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { publishChain(); }
+    void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override { publishChain(); }
+    void valueTreeRedirected (juce::ValueTree&) override { publishChain(); }
+    void publishChain();
+    juce::ValueTree captureState();
+    void restoreState (const juce::ValueTree&);
 
-    dn::SweetTrick sweet; dn::DualComp dual; dn::Silk silk; dn::Echology echo;
-    dn::TripleSpaceWetEQ tsWet; juce::dsp::Convolution tsConv { juce::dsp::Convolution::NonUniform { 512 } };
-    juce::AudioBuffer<float> tsBuf; juce::SmoothedValue<float> tsGain, inGain, outGain;
-    std::atomic<float> tsDecayWanted { 1 }, tsDecayLoaded { -1 }; double sr = 48000;
+    std::atomic<float>* P[rack::kTypes][rack::kInstances][10] {};
+    float v (rack::Type t, int i, int p) const { auto* a = P[(int) t][i][p]; return a ? a->load() : 0.f; }
+    void processSlot (const rack::Slot&, float* L, float* R, int n, double bpm);
+    double echoSeconds (int inst, int engine, double bpm) const;
+
+    // DSP: un juego por instancia
+    dn::InputStage input; dn::OutputStage output;
+    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances];
+    struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
+    Triple triple[rack::kInstances];
+    juce::AudioBuffer<float> tsBuf, dryBuf;
+
+    // cadena publicada al hilo de audio sin bloqueos
+    struct Spec { int n = 0; rack::Slot s[rack::kMaxChain]; };
+    Spec specs[3]; std::atomic<int> published { 0 }; int active = 0, pendingFrom = -1; int writeIdx = 1;
+    float xf = 1; int xfDir = 0; float xfStep = 0.002f;
+    juce::CriticalSection publishLock;
+    juce::MemoryBlock abOther; double sr = 48000; int blockSize = 512;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DonatelloRackProcessor)
 };

@@ -1,0 +1,352 @@
+// Tarjetas de cada módulo del rack
+#pragma once
+#include "Look.h"
+#include "../PluginProcessor.h"
+#include "../dsp/SweetTrick.h"
+
+namespace ui {
+using namespace rack;
+using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
+using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+
+class PowerButton : public juce::ToggleButton
+{
+public:
+    explicit PowerButton (juce::Colour c) : col (c) { setClickingTogglesState (true); }
+    void paintButton (juce::Graphics& g, bool hl, bool) override { drawPower (g, getLocalBounds().toFloat().reduced (2), col, getToggleState()); if (hl) { g.setColour (juce::Colours::white.withAlpha (0.05f)); g.fillEllipse (getLocalBounds().toFloat()); } }
+    juce::Colour col;
+};
+
+class DotsButton : public juce::Button
+{
+public:
+    DotsButton() : juce::Button ("menu") {}
+    void paintButton (juce::Graphics& g, bool hl, bool) override
+    { g.setColour (hl ? juce::Colours::white : ui::text().withAlpha (0.8f)); const auto c = getLocalBounds().toFloat().getCentre(); for (int i = -1; i <= 1; ++i) g.fillEllipse (c.x + (float) i * 7 - 2, c.y - 2, 4, 4); }
+};
+
+// knob con aro de color; formato de texto propio
+inline void setupKnob (juce::Slider& s, juce::Colour c, std::function<juce::String (double)> fmt, bool showValue = true, bool bip = false)
+{
+    s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    s.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+    s.getProperties().set ("col", (juce::int64) c.getARGB()); s.getProperties().set ("showValue", showValue); s.getProperties().set ("bip", bip);
+    s.textFromValueFunction = std::move (fmt); s.setVelocityBasedMode (false); s.setMouseDragSensitivity (220);
+    s.setPopupDisplayEnabled (! showValue, true, nullptr);
+}
+inline juce::String pctFmt (double v) { return juce::String (juce::roundToInt (v)) + "%"; }
+inline juce::String dbFmt (double v) { return juce::String (v, 1) + " dB"; }
+inline juce::String hzFmt (double v) { return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; }
+
+class ModuleCard : public juce::Component
+{
+public:
+    std::function<void (int pos, const juce::String& action)> onAction;   // "dup", "del", "reset"
+    std::function<void (ModuleCard&, const juce::MouseEvent&)> onDragStart;
+
+    ModuleCard (DonatelloRackProcessor& p, Slot s, int pos) : proc (p), slot (s), position (pos), I (info (s.type)), col (juce::Colour (I.colour)), power (col)
+    {
+        if (auto* pp = proc.param (s.type, s.inst, I.type == Type::Input ? "lcOn" : "on"); pp && I.type != Type::Input) { addAndMakeVisible (power); powerAtt = std::make_unique<BA> (proc.apvts, pp->getParameterID(), power); power.onStateChange = [this] { repaint(); }; }
+        addAndMakeVisible (dots); dots.onClick = [this] { showMenu(); };
+        setWantsKeyboardFocus (false);
+    }
+    bool isOn() const { return I.type == Type::Input || power.getToggleState(); }
+    virtual void tick() {}
+    Slot slot; int position;
+
+    void paint (juce::Graphics& g) override
+    {
+        drawCard (g, getLocalBounds().toFloat().reduced (3), col, isOn(), dragHot);
+        const auto r = getLocalBounds().reduced (14);
+        if (I.type == Type::Input || I.type == Type::Output)
+        { g.setColour (ui::text()); g.setFont (font (17, true)); g.drawText (I.name, r.withHeight (30).withTrimmedLeft (34), juce::Justification::centredLeft); }
+        else
+        {
+            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.11f), true)); g.drawText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred);
+            if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 12.5f, 2.6f, ui::text().withAlpha (0.75f));
+            if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedRight (34), juce::Justification::centredRight); }
+        }
+    }
+    void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30); layout(); }
+    virtual void layout() {}
+    void mouseDown (const juce::MouseEvent& e) override { dragStartOk = e.y < 90; }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragStartOk && I.type != Type::Input && e.getDistanceFromDragStart() > 6 && onDragStart) { dragStartOk = false; onDragStart (*this, e); } }
+    void mouseEnter (const juce::MouseEvent&) override { setMouseCursor (I.type == Type::Input ? juce::MouseCursor::NormalCursor : juce::MouseCursor::DraggingHandCursor); }
+    bool dragHot = false; int instCount = 1;
+
+protected:
+    void showMenu()
+    {
+        juce::PopupMenu m;
+        if (I.type != Type::Input)
+        {
+            m.addItem (1, isOn() ? "Desactivar" : "Activar");
+            if (! I.unique) m.addItem (2, "Duplicar");
+            m.addItem (4, "Restablecer valores");
+            m.addSeparator(); m.addItem (3, "Eliminar");
+        }
+        else m.addItem (4, "Restablecer valores");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&dots), [this] (int r)
+        {
+            if (r == 1) power.setToggleState (! power.getToggleState(), juce::sendNotification);
+            else if (r == 2 && onAction) onAction (position, "dup");
+            else if (r == 3 && onAction) onAction (position, "del");
+            else if (r == 4) proc.resetInstance (slot.type, slot.inst);
+        });
+    }
+    juce::Slider& knob (juce::OwnedArray<juce::Slider>& arr, juce::OwnedArray<SA>& at, const char* pidName, juce::Colour c, std::function<juce::String (double)> fmt, bool showValue = true, bool bip = false)
+    {
+        auto* s = arr.add (new juce::Slider()); addAndMakeVisible (s);
+        at.add (new SA (proc.apvts, pid (slot.type, slot.inst, pidName), *s)); setupKnob (*s, c, std::move (fmt), showValue, bip); s->setDoubleClickReturnValue (true, proc.param (slot.type, slot.inst, pidName)->convertFrom0to1 (proc.param (slot.type, slot.inst, pidName)->getDefaultValue()));
+        return *s;
+    }
+    void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = true) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
+
+    DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
+    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false;
+    juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts;
+};
+
+// ---------------------------------------------------------------- INPUT
+class InputCard : public ModuleCard
+{
+public:
+    InputCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos), lcB (col), hcB (col)
+    {
+        knob (knobs, atts, "gain", col, dbFmt);
+        knob (knobs, atts, "lc", col, hzFmt, false); knob (knobs, atts, "hc", col, hzFmt, false);
+        for (auto* b : { &lcB, &hcB }) { addAndMakeVisible (b); b->onStateChange = [this] { repaint(); }; }
+        bAtt[0] = std::make_unique<BA> (proc.apvts, pid (s.type, 0, "lcOn"), lcB); bAtt[1] = std::make_unique<BA> (proc.apvts, pid (s.type, 0, "hcOn"), hcB);
+        for (int i : { 1, 2 }) knobs[i]->onValueChange = [this] { repaint(); };
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 70, 46, 140, 140);
+        lcB.setBounds (16, 252, 26, 26); hcB.setBounds (16, 366, 26, 26);
+        knobs[1]->setBounds (18, 280, 74, 74); knobs[2]->setBounds (18, 394, 74, 74);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "GAIN", { 0, 188, getWidth(), 22 }, 16);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (232, 20, (float) getWidth() - 20); g.drawHorizontalLine (348, 20, (float) getWidth() - 20);
+        label (g, "LOW CUT", { 46, 252, 140, 26 }, 15, lcB.getToggleState() ? ui::text() : ui::dim()); label (g, "HIGH CUT", { 46, 366, 140, 26 }, 15, hcB.getToggleState() ? ui::text() : ui::dim());
+        g.setFont (font (15, true)); g.setColour (lcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[1]->getValue()), juce::Rectangle<int> (96, 300, getWidth() - 100, 30), juce::Justification::centredLeft);
+        g.setColour (hcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[2]->getValue()), juce::Rectangle<int> (96, 414, getWidth() - 100, 30), juce::Justification::centredLeft);
+    }
+    PowerButton lcB, hcB; std::unique_ptr<BA> bAtt[2];
+};
+
+// ---------------------------------------------------------------- OUTPUT
+class OutputCard : public ModuleCard
+{
+public:
+    OutputCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "gain", col, dbFmt); }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 68, 46, 136, 136); }
+    void tick() override { const float a = proc.outL.load(), b = proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f); repaint (meterArea()); }
+    juce::Rectangle<int> meterArea() const { return { 30, 236, getWidth() - 50, getHeight() - 270 }; }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "GAIN", { 0, 184, getWidth(), 22 }, 16);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (222, 20, (float) getWidth() - 20);
+        const auto m = meterArea(); const int bw = 14, x0 = m.getX() + 8;
+        auto db2y = [&] (float db) { return (float) m.getBottom() - (float) m.getHeight() * juce::jlimit (0.f, 1.f, (db + 60) / 60); };
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const int x = x0 + ch * 26; g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle ((float) x, (float) m.getY(), (float) bw, (float) m.getHeight(), 3);
+            const float db = juce::Decibels::gainToDecibels (ch ? mr : ml, -60.f);
+            for (float s = -60; s < db; s += 2.5f) { const auto c = s > -6 ? juce::Colour (0xffef4444) : s > -18 ? juce::Colour (0xfffacc15) : juce::Colour (0xff22c55e); g.setColour (c); g.fillRect ((float) x + 2, db2y (s + 2.5f) + 1, (float) bw - 4, db2y (s) - db2y (s + 2.5f) - 1.5f); }
+            label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
+        }
+        g.setFont (font (11)); g.setColour (ui::dim());
+        for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
+    }
+    float ml = 0, mr = 0;
+};
+
+// ---------------------------------------------------------------- SWEET TRICK
+class SweetCard : public ModuleCard
+{
+public:
+    SweetCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knobs[0]->onValueChange = [this] { repaint(); }; }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        // curva de respuesta real (Pultec trick) con brillo
+        const auto r = juce::Rectangle<float> (14, (float) getHeight() - 170, (float) getWidth() - 28, 140); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
+        juce::Path p; for (int i = 0; i <= 120; ++i) { const double f = 20 * std::pow (1000.0, i / 120.0), db = dn::SweetTrick::responseDb (a, f); const float x = r.getX() + r.getWidth() * (float) i / 120, y = r.getCentreY() - (float) db / 12 * r.getHeight() * 0.5f; i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
+        glowStroke (g, p, col, 2.2f, 14);
+    }
+};
+
+// ---------------------------------------------------------------- DUAL COMP
+class DualCard : public ModuleCard
+{
+public:
+    DualCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
+    void tick() override { const float a = proc.grFet[slot.inst].load(), b = proc.grOpto[slot.inst].load(); f = a > f ? a : std::max (a, f - 0.6f); o = b > o ? b : std::max (b, o - 0.3f); repaint (0, 320, getWidth(), 140); }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        const int half = getWidth() / 2;
+        for (int k = 0; k < 2; ++k)
+        {
+            const float gr = isOn() ? (k ? o : f) : 0.f; const int cx = k ? half + half / 2 : half / 2;
+            label (g, k ? "OPTO" : "FET", { cx - 50, 360, 100, 20 }, 14);
+            for (int s = 0; s < 5; ++s) { const bool lit = gr > (float) s * 2.5f + 0.3f; g.setColour (lit ? col : col.withAlpha (0.15f)); g.fillRoundedRectangle ((float) (cx - 37 + s * 15), 388, 12, 22, 2); }
+            label (g, "GR " + juce::String (-gr, 1) + " dB", { cx - 60, 418, 120, 20 }, 13.5f, ui::text().withAlpha (0.85f), false);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawVerticalLine (half, 364, 438);
+    }
+    float f = 0, o = 0;
+};
+
+// ---------------------------------------------------------------- SILK
+class SilkCard : public ModuleCard, private juce::Timer
+{
+public:
+    SilkCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos), fft (11), win (2048, juce::dsp::WindowingFunction<float>::hann)
+    { knob (knobs, atts, "amt", col, pctFmt); freqP = proc.param (s.type, s.inst, "freq"); listenP = proc.param (s.type, s.inst, "listen"); spec.fill (-120); }
+    ~SilkCard() override { if (proc.silkWatch.load() == slot.inst) proc.silkWatch = -1; }
+    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
+    juce::Rectangle<float> specArea() const { return { 14, 340, (float) getWidth() - 28, (float) getHeight() - 370 }; }
+    float f2x (float f) const { const auto r = specArea(); return r.getX() + r.getWidth() * std::log (f / 1000.f) / std::log (16.f); }
+    float x2f (float x) const { const auto r = specArea(); return 1000.f * std::pow (16.f, juce::jlimit (0.f, 1.f, (x - r.getX()) / r.getWidth())); }
+    void tick() override
+    {
+        proc.silkWatch = slot.inst; float tmp[4096]; const int got = proc.silkFifo[slot.inst].pull (tmp, 4096);
+        for (int i = 0; i < got; ++i) { ring[(size_t) rp] = tmp[i]; rp = (rp + 1) % 2048; }
+        if (got > 0)
+        {
+            std::array<float, 4096> d {}; for (int i = 0; i < 2048; ++i) d[(size_t) i] = ring[(size_t) ((rp + i) % 2048)];
+            win.multiplyWithWindowingTable (d.data(), 2048); fft.performFrequencyOnlyForwardTransform (d.data());
+            for (int i = 0; i < 1024; ++i) { const float db = juce::Decibels::gainToDecibels (d[(size_t) i] / 512.f, -120.f); spec[(size_t) i] = std::max (db, spec[(size_t) i] - 1.8f); }
+        }
+        const float g = proc.grSilk[slot.inst].load(); gr = g > gr ? g : std::max (g, gr - 0.5f);
+        repaint (specArea().expanded (4, 30).toNearestInt());
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        const auto r = specArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); for (float f : { 2000.f, 3000.f, 6500.f, 10000.f }) g.drawVerticalLine ((int) f2x (f), r.getY(), r.getBottom() - 16);
+        g.setFont (font (11, true)); g.setColour (ui::text().withAlpha (0.8f));
+        for (auto [f, s] : std::vector<std::pair<float, const char*>> { { 1000, "1k" }, { 3000, "3k" }, { 6500, "6.5k" }, { 10000, "10k" }, { 16000, "16k" } }) g.drawText (s, (int) f2x (f) - 16, (int) r.getBottom() - 15, 32, 14, juce::Justification::centred);
+        // espectro
+        const float sr = (float) proc.getSampleRate() > 0 ? (float) proc.getSampleRate() : 48000.f; const float fsel = (float) freqP->convertFrom0to1 (freqP->getValue()); const float xs = f2x (fsel);
+        juce::Path sp; sp.startNewSubPath (r.getX(), r.getBottom() - 16);
+        for (float x = r.getX(); x <= r.getRight(); x += 2) { const float f = x2f (x); const int b = juce::jlimit (1, 1023, (int) (f / (sr / 2) * 1024)); const float db = spec[(size_t) b] + std::log2 (f / 1000) * 3; sp.lineTo (x, juce::jlimit (r.getY() + 4, r.getBottom() - 16, r.getBottom() - 16 - (db + 100) / 80 * (r.getHeight() - 20))); }
+        sp.lineTo (r.getRight(), r.getBottom() - 16); sp.closeSubPath();
+        g.saveState(); g.reduceClipRegion (r.toNearestInt().withRight ((int) xs)); g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillPath (sp); g.restoreState();
+        g.saveState(); g.reduceClipRegion (r.toNearestInt().withLeft ((int) xs)); g.setColour (juce::Colour (0xffec4899).withAlpha (0.55f + 0.4f * juce::jmin (1.f, gr / 6))); g.fillPath (sp); g.restoreState();
+        g.setColour (juce::Colours::white.withAlpha (0.8f)); g.drawVerticalLine ((int) xs, r.getY() + 26, r.getBottom() - 16);
+        const float dy = r.getY() + 46 + gr * 3; g.setColour (juce::Colours::white); g.fillEllipse (xs - 7, dy - 7, 14, 14); g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawEllipse (xs - 7, dy - 7, 14, 14, 1.5f);
+        const auto tag = juce::Rectangle<float> (xs - 36, r.getY() + 4, 72, 20).constrainedWithin (r); g.setColour (juce::Colour (0xff141518)); g.fillRoundedRectangle (tag, 5); g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawRoundedRectangle (tag, 5, 1);
+        g.setColour (ui::text()); g.setFont (font (12.5f, true)); g.drawText (hzFmt (fsel), tag, juce::Justification::centred);
+        if (listening) { g.setColour (ui::text()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("🎧 escuchando la banda"), r.withTrimmedTop (r.getHeight() - 36).withHeight (16), juce::Justification::centred); }
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (specArea().contains (e.position)) { listening = true; listenP->setValueNotifyingHost (1); freqP->beginChangeGesture(); setFreq (e.position.x); }
+        else ModuleCard::mouseDown (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (listening) setFreq (e.position.x); else ModuleCard::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent&) override { if (listening) { listening = false; listenP->setValueNotifyingHost (0); freqP->endChangeGesture(); repaint(); } }
+    void setFreq (float x) { freqP->setValueNotifyingHost (freqP->convertTo0to1 (juce::jlimit (2000.f, 12000.f, x2f (x)))); repaint(); }
+private:
+    void timerCallback() override {}
+    juce::RangedAudioParameter *freqP, *listenP; juce::dsp::FFT fft; juce::dsp::WindowingFunction<float> win;
+    std::array<float, 2048> ring {}; int rp = 0; std::array<float, 1024> spec {}; float gr = 0; bool listening = false;
+};
+
+// ---------------------------------------------------------------- TRIPLE SPACE
+class TripleCard : public ModuleCard
+{
+public:
+    TripleCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "amt", col, pctFmt);
+        knob (knobs, atts, "pre", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; }, false);
+        knob (knobs, atts, "tone", col, [] (double v) { return std::abs (v) < 3 ? juce::String ("Neutral") : (v < 0 ? juce::String::fromUTF8 ("Cálido ") : "Brillante ") + juce::String (juce::roundToInt (std::abs (v))); }, false, true);
+        knob (knobs, atts, "dec", col, [] (double v) { return juce::String (3.0 * v, 1) + " s"; }, false);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172);
+        const int w = getWidth() / 3; for (int i = 0; i < 3; ++i) knobs[i + 1]->setBounds (i * w + w / 2 - 34, 330, 68, 68);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        const int w = getWidth() / 3; const char* nm[3] = { "PRE-DELAY", "TONE", "DECAY" };
+        for (int i = 0; i < 3; ++i)
+        {
+            label (g, nm[i], { i * w, 400, w, 18 }, 12.5f);
+            const auto box = juce::Rectangle<float> ((float) (i * w + 6), 424, (float) w - 12, 24); g.setColour (juce::Colour (0xff0b0c0f)); g.fillRoundedRectangle (box, 5);
+            g.setColour (juce::Colours::white.withAlpha (0.25f)); g.drawRoundedRectangle (box, 5, 1); label (g, knobs[i + 1]->getTextFromValue (knobs[i + 1]->getValue()), box.toNearestInt(), 12.5f);
+        }
+    }
+};
+
+// ---------------------------------------------------------------- ECHOLOGY
+class EchoCard : public ModuleCard
+{
+public:
+    EchoCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        const char* a[3] = { "a1", "a2", "a3" }; const char* t[3] = { "t1", "t2", "t3" };
+        for (int i = 0; i < 3; ++i)
+        {
+            knob (knobs, atts, a[i], col, pctFmt);
+            auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, t[i]), *c));
+        }
+        tap.setButtonText ("TAP TEMPO"); addAndMakeVisible (tap); tap.setColour (juce::TextButton::textColourOffId, col); tap.setColour (juce::TextButton::buttonColourId, col.withAlpha (0.08f)); tap.getProperties().set ("col", (juce::int64) col.getARGB());
+        tap.onClick = [this] { tapNow(); };
+        sync.setButtonText ("SYNC"); sync.setClickingTogglesState (true); addAndMakeVisible (sync); syncAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "sync"), sync);
+        sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.25f)); sync.setColour (juce::TextButton::textColourOnId, col); sync.onStateChange = [this] { repaint(); };
+    }
+    void layout() override
+    {
+        const int w = (getWidth() - 20) / 3;
+        for (int i = 0; i < 3; ++i) { knobs[i]->setBounds (10 + i * w + w / 2 - 58, 116, 116, 116); combos[i]->setBounds (10 + i * w + 8, 270, w - 16, 30); }
+        tap.setBounds (24, 360, 130, 40); sync.setBounds (getWidth() - 86, 367, 64, 26);
+    }
+    double bpm() const { return sync.getToggleState() ? proc.hostBpm.load() : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue()); }
+    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 350, 140, 60); } }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); const int w = (getWidth() - 20) / 3; const char* nm[3] = { "SLAPBACK", "STEREO", "LONG" };
+        for (int i = 0; i < 3; ++i) label (g, nm[i], { 10 + i * w, 238, w, 22 }, 15);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (330, 24, (float) getWidth() - 24); g.drawVerticalLine (168, 362, 398);
+        g.setColour (ui::text()); g.setFont (font (26, true)); g.drawText (juce::String (shown, 1), 182, 360, 90, 40, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (13, true)); g.drawText ("BPM", 262, 368, 40, 30, juce::Justification::centredLeft);
+    }
+private:
+    void tapNow()
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes(); if (! taps.empty() && now - taps.back() > 2000) taps.clear(); taps.push_back (now); if (taps.size() > 6) taps.erase (taps.begin());
+        if (taps.size() >= 2) { const double bpmv = juce::jlimit (40.0, 240.0, 60000.0 / ((taps.back() - taps.front()) / (double) (taps.size() - 1)));
+            auto* b = proc.param (slot.type, slot.inst, "bpm"); b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv)); sync.setToggleState (false, juce::sendNotification); }
+    }
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0;
+};
+
+inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)
+{
+    switch (s.type)
+    {
+        case Type::Input: return std::make_unique<InputCard> (p, s, pos);
+        case Type::Output: return std::make_unique<OutputCard> (p, s, pos);
+        case Type::Sweet: return std::make_unique<SweetCard> (p, s, pos);
+        case Type::Dual: return std::make_unique<DualCard> (p, s, pos);
+        case Type::Silk: return std::make_unique<SilkCard> (p, s, pos);
+        case Type::Triple: return std::make_unique<TripleCard> (p, s, pos);
+        case Type::Echo: return std::make_unique<EchoCard> (p, s, pos);
+        default: return nullptr;
+    }
+}
+
+} // namespace ui

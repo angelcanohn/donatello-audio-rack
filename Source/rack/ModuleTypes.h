@@ -1,0 +1,59 @@
+// Catálogo de módulos del rack: nombre, subtítulo, color y parámetros
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace rack {
+
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Count };
+constexpr int kTypes = (int) Type::Count;
+constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
+constexpr int kMaxChain = 40;
+
+struct ParamDef { const char* id; const char* name; float min, max, step, def; float skew = 1.f; bool isBool = false; int choiceSet = -1; };
+
+struct TypeInfo
+{
+    Type type; const char* key; const char* name; const char* sub; juce::uint32 colour; int width; bool available; bool unique;
+    std::vector<ParamDef> params;
+};
+
+inline const std::vector<TypeInfo>& catalog()
+{
+    static const std::vector<TypeInfo> C {
+        { Type::Input,   "in", "INPUT", "", 0xff22c55e, 200, true, true, {
+            { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 500, 1, 80, 0.4f },
+            { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 2000, 20000, 10, 20000, 0.4f } } },
+        { Type::Preamp,  "pre", "PREAMP 1073", "ANALOG PREAMP", 0xffef4444, 240, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff06b6d4, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::Sweet,   "st", "SWEET TRICK", "ANALOG EQ", 0xfff59e0b, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
+        { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 } } },
+        { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
+            { "freq", "Frequency", 2000, 12000, 10, 6500, 0.5f }, { "listen", "Listen", 0, 1, 1, 0, 1, true } } },
+        { Type::Triple,  "ts", "TRIPLE SPACE", "REVERB", 0xff0ea5e9, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 35 },
+            { "pre", "Pre-Delay", 0, 250, 1, 100 }, { "tone", "Tone", -100, 100, 1, 0 }, { "dec", "Decay", 0.25f, 2.5f, 0.01f, 1 } } },
+        { Type::Echo,    "ec", "ECHOLOGY", "MULTI DELAY", 0xffff8a1f, 360, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
+            { "t1", "Slapback Time", 0, 7, 1, 2, 1, false, 0 }, { "t2", "Stereo Time", 0, 8, 1, 2, 1, false, 1 }, { "t3", "Long Time", 0, 8, 1, 2, 1, false, 2 },
+            { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 } } },
+        { Type::Exciter, "hx", "HARMONIC EXCITER", "EXCITER", 0xffd946ef, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xff84cc16, 220, false, false, { { "on", "On", 0, 1, 1, 1, 1, true } } },
+        { Type::Output,  "out", "OUTPUT", "", 0xff22c55e, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
+    };
+    return C;
+}
+inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
+
+inline const juce::StringArray& echoTimes (int engine)
+{
+    static const juce::StringArray T[3] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+                                           { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
+                                           { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" } };
+    return T[engine];
+}
+
+// ID de parámetro de una instancia: "dc2_amt". INPUT tiene una sola instancia: "in_gain".
+inline juce::String pid (Type t, int inst, const char* p) { const auto& I = info (t); return I.unique ? juce::String (I.key) + "_" + p : juce::String (I.key) + juce::String (inst + 1) + "_" + p; }
+
+struct Slot { Type type; int inst; bool operator== (const Slot& o) const { return type == o.type && inst == o.inst; } };
+
+} // namespace rack
