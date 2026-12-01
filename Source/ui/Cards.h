@@ -307,16 +307,20 @@ public:
         knob (knobs, atts, "pre", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; }, false);
         knob (knobs, atts, "tone", col, [] (double v) { return std::abs (v) < 3 ? juce::String ("Neutral") : (v < 0 ? juce::String::fromUTF8 ("Cálido ") : "Brillante ") + juce::String (juce::roundToInt (std::abs (v))); }, false, true);
         knob (knobs, atts, "dec", col, [] (double v) { return juce::String (3.0 * v, 1) + " s"; }, false);
+        knob (knobs, atts, "lc", col, [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzFmt (v); }, false); knob (knobs, atts, "hc", col, [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzFmt (v); }, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
     }
     void layout() override
     {
-        knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172);
+        knobs[0]->setBounds (getWidth() / 2 - 78, 108, 156, 156);
+        knobs[4]->setBounds (10, 146, 54, 54); knobs[5]->setBounds (getWidth() - 64, 146, 54, 54);
         const int w = getWidth() / 3; for (int i = 0; i < 3; ++i) knobs[i + 1]->setBounds (i * w + w / 2 - 34, 330, 68, 68);
     }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g); label (g, "AMOUNT", { 0, 280, getWidth(), 24 }, 17);
+        for (int k : { 4, 5 }) { const auto kb = knobs[k]->getBounds(); label (g, k == 4 ? "LOW CUT" : "HIGH CUT", { kb.getX() - 12, kb.getBottom() + 2, kb.getWidth() + 24, 14 }, 10.5f);
+            label (g, knobs[k]->getTextFromValue (knobs[k]->getValue()), { kb.getX() - 12, kb.getBottom() + 16, kb.getWidth() + 24, 14 }, 11, col.brighter (0.3f)); }
         const int w = getWidth() / 3; const char* nm[3] = { "PRE-DELAY", "TONE", "DECAY" };
         for (int i = 0; i < 3; ++i)
         {
@@ -343,22 +347,27 @@ public:
         tap.onClick = [this] { tapNow(); };
         sync.setButtonText ("SYNC"); sync.setClickingTogglesState (true); addAndMakeVisible (sync); syncAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "sync"), sync);
         sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.25f)); sync.setColour (juce::TextButton::textColourOnId, col); sync.onStateChange = [this] { repaint(); };
+        cutK[0] = &knob (knobs, atts, "lc", col, [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzFmt (v); }, false); cutK[1] = &knob (knobs, atts, "hc", col, [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzFmt (v); }, false);
+        for (auto* k : cutK) k->onValueChange = [this] { repaint (0, 336, getWidth(), 56); };
     }
     void layout() override
     {
         const int w = (getWidth() - 20) / 3;
         for (int i = 0; i < 3; ++i) { knobs[i]->setBounds (10 + i * w + w / 2 - 58, 116, 116, 116); combos[i]->setBounds (10 + i * w + 8, 270, w - 16, 30); }
-        tap.setBounds (24, 360, 130, 40); sync.setBounds (getWidth() - 72, 367, 56, 26);
+        tap.setBounds (24, 404, 130, 38); sync.setBounds (getWidth() - 72, 410, 56, 26);
+        cutK[0]->setBounds (24, 338, 48, 48); cutK[1]->setBounds (getWidth() / 2 + 14, 338, 48, 48);
     }
     double bpm() const { return sync.getToggleState() ? proc.hostBpm.load() : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue()); }
-    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 350, 140, 60); } }
+    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 398, 140, 50); } }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g); const int w = (getWidth() - 20) / 3; const char* nm[3] = { "SLAPBACK", "STEREO", "LONG" };
         for (int i = 0; i < 3; ++i) label (g, nm[i], { 10 + i * w, 238, w, 22 }, 15);
-        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (330, 24, (float) getWidth() - 24); g.drawVerticalLine (168, 362, 398);
-        g.setColour (ui::text()); g.setFont (font (26, true)); g.drawText (juce::String (shown, 1), 182, 360, 90, 40, juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (13, true)); g.drawText ("BPM", 262, 368, 40, 30, juce::Justification::centredLeft);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (330, 24, (float) getWidth() - 24); g.drawHorizontalLine (394, 24, (float) getWidth() - 24); g.drawVerticalLine (168, 406, 440);
+        for (int k = 0; k < 2; ++k) { const auto kb = cutK[k]->getBounds(); g.setColour (ui::text()); g.setFont (font (11.5f)); g.drawText (k ? "HIGH CUT" : "LOW CUT", kb.getRight() + 8, kb.getY() + 6, 100, 16, juce::Justification::centredLeft);
+            g.setColour (col.brighter (0.3f)); g.setFont (font (13)); g.drawText (cutK[k]->getTextFromValue (cutK[k]->getValue()), kb.getRight() + 8, kb.getY() + 24, 100, 16, juce::Justification::centredLeft); }
+        g.setColour (ui::text()); g.setFont (font (26, true)); g.drawText (juce::String (shown, 1), 182, 404, 90, 38, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (13, true)); g.drawText ("BPM", 262, 410, 40, 30, juce::Justification::centredLeft);
     }
 private:
     void tapNow()
@@ -367,7 +376,7 @@ private:
         if (taps.size() >= 2) { const double bpmv = juce::jlimit (40.0, 240.0, 60000.0 / ((taps.back() - taps.front()) / (double) (taps.size() - 1)));
             auto* b = proc.param (slot.type, slot.inst, "bpm"); b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv)); sync.setToggleState (false, juce::sendNotification); }
     }
-    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0;
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0; juce::Slider* cutK[2] {};
 };
 
 

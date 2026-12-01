@@ -81,7 +81,7 @@ private:
     juce::ValueTree captureState();
     void restoreState (const juce::ValueTree&);
 
-    std::atomic<float>* P[rack::kTypes][rack::kInstances][10] {};
+    std::atomic<float>* P[rack::kTypes][rack::kInstances][14] {};
     float v (rack::Type t, int i, int p) const { auto* a = P[(int) t][i][p]; return a ? a->load() : 0.f; }
     void processSlot (const rack::Slot&, float* L, float* R, int n, double bpm);
     double echoSeconds (int inst, int engine, double bpm) const;

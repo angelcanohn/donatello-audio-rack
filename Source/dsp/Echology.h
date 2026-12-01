@@ -31,6 +31,12 @@ public:
     void setAmount (int engine, float pct) { tg[(size_t) engine] = clampf (pct / 100.f, 0, 1); }
     void setTime (int engine, float seconds) { tSec[(size_t) engine] = clampf (seconds, 0.02f, 2.0f); }
     void setOn (bool o) { on = o; }
+    // LOW CUT / HIGH CUT del usuario sobre los ecos (el directo no se toca; en los extremos no actúan)
+    void setCuts (float lcHz, float hcHz)
+    {
+        if (lcHz != lcF) { lcF = lcHz; const auto c = makeBiquad (BqType::HighPass, std::max (20.f, lcF), fs, 0.7071, 0); ucut[0][0].c = ucut[1][0].c = c; }
+        if (hcHz != hcF) { hcF = hcHz; const auto c = makeBiquad (BqType::LowPass, std::min ((double) hcF, fs * 0.45), fs, 0.7071, 0); ucut[0][1].c = ucut[1][1].c = c; }
+    }
 
     void process (float* L, float* R, int n)
     {
@@ -74,6 +80,8 @@ public:
             for (auto& A : ap[0]) { const float z = A.b[(size_t) A.i], y = z - 0.42f * sl; A.b[(size_t) A.i] = sl + 0.42f * y; A.i = A.i + 1 == (int) A.b.size() ? 0 : A.i + 1; sl = y; }
             for (auto& A : ap[1]) { const float z = A.b[(size_t) A.i], y = z - 0.42f * sr; A.b[(size_t) A.i] = sr + 0.42f * y; A.i = A.i + 1 == (int) A.b.size() ? 0 : A.i + 1; sr = y; }
             float wl = mx[0] * dg[0] * sl + mx[1] * dg[1] * pl + mx[2] * dg[2] * ll, wr = mx[0] * dg[0] * sr + mx[1] * dg[1] * pr + mx[2] * dg[2] * lr;
+            if (lcF > 20.5f) { wl = ucut[0][0].process (wl); wr = ucut[1][0].process (wr); }
+            if (hcF < 19900.f) { wl = ucut[0][1].process (wl); wr = ucut[1][1].process (wr); }
             auto lim = [] (float x) { const float a = std::fabs (x); return a <= 0.9f ? x : (x < 0 ? -1.f : 1.f) * (0.9f + 0.1f * std::tanh ((a - 0.9f) / 0.1f)); };
             L[i] = xl + lim (wl); if (R) R[i] = xr + lim (wr);
         }
@@ -85,7 +93,7 @@ private:
     std::array<float, 3> tg { 0.3f, 0.25f, 0.2f }, v {}, dg { 1, 1, 1 }, cv { -1, -1, -1 }, XF { 1, 1, 1 }, tSec {};
     std::array<int, 3> D {}, NX {};
     std::array<std::array<std::vector<float>, 2>, 3> buf; std::array<std::array<AP, 2>, 2> ap;
-    std::array<std::array<Biquad, 6>, 3> flt;   // por motor: [hp,hs] envío L, [hp] lazo L, [hp,hs] envío R (long), [hp] lazo R
+    std::array<std::array<Biquad, 6>, 3> flt; std::array<std::array<Biquad, 2>, 2> ucut; float lcF = 20, hcF = 20000;   // por motor: [hp,hs] envío L, [hp] lazo L, [hp,hs] envío R (long), [hp] lazo R
 };
 
 } // namespace dn

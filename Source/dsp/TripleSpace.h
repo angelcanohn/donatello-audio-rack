@@ -80,12 +80,22 @@ public:
         const float d = sm.next (preT), rp = (float) w - d; int i0 = (int) std::floor (rp); const float fr = rp - (float) i0;
         auto at = [&] (int i) { i %= N; if (i < 0) i += N; return dl[(size_t) i]; };
         float x = at (i0) + (at (i0 + 1) - at (i0)) * fr; w = (w + 1) % N;
-        x = hp1.process (x); x = hp2.process (x); x = mud.process (x); x = harsh.process (x); x = ls.process (x); x = hs.process (x); return lp.process (x);
+        x = hp1.process (x); x = hp2.process (x); x = mud.process (x); x = harsh.process (x); x = ls.process (x); x = hs.process (x); x = lp.process (x);
+        if (lcF > 20.5f) x = ulc.process (x);
+        if (hcF < 19900.f) x = ulp.process (x);
+        return x;
+    }
+    // LOW CUT / HIGH CUT del usuario (solo sobre la reverb; en los extremos no actúan)
+    void setCuts (float lcHz, float hcHz)
+    {
+        if (lcHz != lcF) { lcF = lcHz; ulc.c = makeBiquad (BqType::HighPass, juce_max (20.f, lcF), fs, 0.7071, 0); }
+        if (hcHz != hcF) { hcF = hcHz; ulp.c = makeBiquad (BqType::LowPass, std::min ((double) hcF, fs * 0.45), fs, 0.7071, 0); }
     }
     static float wetGain (float amountPct) { const float a = clampf (amountPct / 100.f, 0, 1); return 0.52f * std::pow (a, 1.6f); }
 private:
     double fs = 48000; std::vector<float> dl; int w = 0; float preT = 0, lastTone = 99; Smooth sm, gs;
-    Biquad hp1, hp2, mud, harsh, ls, hs, lp;
+    Biquad hp1, hp2, mud, harsh, ls, hs, lp, ulc, ulp; float lcF = 20, hcF = 20000;
+    static float juce_max (float a, float b) { return a > b ? a : b; }
 };
 
 } // namespace dn

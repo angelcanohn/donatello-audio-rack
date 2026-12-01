@@ -24,7 +24,7 @@ DonatelloRackProcessor::DonatelloRackProcessor()
 {
     for (const auto& T : catalog())
         for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
-            for (size_t p = 0; p < T.params.size() && p < 10; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
+            for (size_t p = 0; p < T.params.size() && p < 14; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
     for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 512 });
     chainTree();
     apvts.state.addListener (this);
@@ -178,7 +178,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             auto& t = triple[i]; t.want = v (s.type, i, 4); if (std::abs (t.want.load() - t.loaded.load()) > 0.005f) notify();
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
-            t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3));
+            t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3)); t.wet.setCuts (v (s.type, i, 5), v (s.type, i, 6));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
             for (int k = 0; k < n; ++k) { s0[k] = t.wet.process (L[k], R ? R[k] : L[k]); s1[k] = s0[k]; }
             juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
@@ -188,7 +188,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Echo:
         {
             const double b = v (s.type, i, 7) > 0.5f ? bpm : (double) v (s.type, i, 8);
-            echo[i].setOn (on()); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
+            echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
             echo[i].process (L, R, n); break;
         }
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
