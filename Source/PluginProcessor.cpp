@@ -92,8 +92,8 @@ void DonatelloRackProcessor::publishChain()
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
     published.store (w); notify();
-    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : 0;
-    if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION
+    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : 0;
+    if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION / QUAD BLEND
 }
 
 // ---------------------------------------------------------------- audio
@@ -104,7 +104,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     for (int i = 0; i < kInstances; ++i)
     {
         pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
-        sweet[i].prepare (sr); dual[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
+        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock);
@@ -191,6 +191,10 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
             echo[i].process (L, R, n); break;
         }
+        case Type::Quad:
+            quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].process (L, R, n);
+            for (int e = 0; e < 4; ++e) grQuad[i][e] = quad[i].getGR (e);
+            break;
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
         default: break;
     }

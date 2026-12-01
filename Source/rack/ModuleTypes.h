@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -43,10 +43,15 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
             { "sens", "Sensitivity", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
+        { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "en", "Energy", 0, 100, 0.1f, 0 }, { "wa", "Warmth", 0, 100, 0.1f, 0 }, { "bo", "Body", 0, 100, 0.1f, 0 }, { "pu", "Punch", 0, 100, 0.1f, 0 },
+            { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
+// orden en el menú «Añadir módulo»
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::Preamp, Type::PitchFix, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Output }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {

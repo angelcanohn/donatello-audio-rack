@@ -548,6 +548,216 @@ private:
     float red = 0;
 };
 
+
+// ---------------------------------------------------------------- QUAD BLEND
+namespace qb {
+using G = juce::Graphics; using RF = juce::Rectangle<float>; using C = juce::Colour;
+constexpr float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f;
+inline juce::Point<float> polar (juce::Point<float> c, float r, float a) { return { c.x + r * std::sin (a), c.y - r * std::cos (a) }; }
+
+inline void screw (G& g, juce::Point<float> c, float r = 5.5f)
+{
+    juce::ColourGradient gr (C (0xff9a9ca0), c.x - r * 0.5f, c.y - r * 0.6f, C (0xff2b2c2f), c.x + r * 0.6f, c.y + r * 0.7f, true); g.setGradientFill (gr); g.fillEllipse (c.x - r, c.y - r, 2 * r, 2 * r);
+    g.setColour (C (0xff111214)); g.drawLine (c.x - r * 0.65f, c.y - r * 0.3f, c.x + r * 0.65f, c.y + r * 0.3f, 1.4f); g.drawLine (c.x - r * 0.3f, c.y + r * 0.65f, c.x + r * 0.3f, c.y - r * 0.65f, 1.4f);
+}
+inline void screws (G& g, RF r) { const float m = 12; for (auto p : { r.getTopLeft() + juce::Point<float> (m, m), r.getTopRight() + juce::Point<float> (-m, m), r.getBottomLeft() + juce::Point<float> (m, -m), r.getBottomRight() + juce::Point<float> (-m, -m) }) screw (g, p); }
+inline void brushed (G& g, RF r, C a, C b, int seed, float alpha = 0.10f)
+{
+    juce::ColourGradient gr (a, r.getX(), r.getY(), b, r.getX(), r.getBottom(), false); gr.addColour (0.45, a.interpolatedWith (b, 0.35f).brighter (0.08f)); g.setGradientFill (gr); g.fillRect (r);
+    juce::Random rnd (seed); for (float y = r.getY(); y < r.getBottom(); y += 1.f) { g.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (rnd.nextFloat() * alpha)); g.drawHorizontalLine ((int) y, r.getX(), r.getRight()); }
+}
+inline void grille (G& g, RF r, int n, C c = C (0xff8f9196))
+{
+    const float h = r.getHeight() / (float) n;
+    for (int i = 0; i < n; ++i) { const RF s (r.getX(), r.getY() + (float) i * h + h * 0.25f, r.getWidth(), h * 0.5f);
+        g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (s.translated (0, 1), s.getHeight() / 2); juce::ColourGradient gg (c.brighter (0.4f), s.getX(), s.getY(), c.darker (0.6f), s.getX(), s.getBottom(), false); g.setGradientFill (gg); g.fillRoundedRectangle (s, s.getHeight() / 2); }
+}
+inline void lamp (G& g, juce::Point<float> c, float r, C col, float lit)
+{
+    g.setColour (C (0xff0d0d0f)); g.fillEllipse (c.x - r - 3, c.y - r - 3, 2 * r + 6, 2 * r + 6);
+    juce::ColourGradient rim (C (0xffb08a4a), c.x, c.y - r - 3, C (0xff3a2c16), c.x, c.y + r + 3, false); g.setGradientFill (rim); g.drawEllipse (c.x - r - 2, c.y - r - 2, 2 * r + 4, 2 * r + 4, 1.6f);
+    if (lit > 0.02f) { juce::ColourGradient halo (col.withAlpha (0.55f * lit), c.x, c.y, col.withAlpha (0.f), c.x + r * 3.2f, c.y, true); g.setGradientFill (halo); g.fillEllipse (c.x - r * 3.2f, c.y - r * 3.2f, r * 6.4f, r * 6.4f); }
+    juce::ColourGradient b (col.brighter (0.9f).interpolatedWith (col.darker (1.5f), 1 - lit), c.x - r * 0.3f, c.y - r * 0.4f, col.darker (0.3f + (1 - lit)), c.x + r, c.y + r, true); g.setGradientFill (b); g.fillEllipse (c.x - r, c.y - r, 2 * r, 2 * r);
+    g.setColour (juce::Colours::white.withAlpha (0.35f + 0.4f * lit)); g.fillEllipse (c.x - r * 0.45f, c.y - r * 0.6f, r * 0.5f, r * 0.35f);
+}
+// posición de la aguja (0 = izquierda, 1 = derecha) para una reducción en dB, con la escala 20·10·7·5·3·2·1·0
+inline float vuPos (float gr)
+{
+    static const float d[8] = { 0, 1, 2, 3, 5, 7, 10, 20 }, u[8] = { 1.f, 0.86f, 0.75f, 0.64f, 0.5f, 0.38f, 0.24f, 0.02f };
+    gr = juce::jlimit (0.f, 20.f, gr); for (int i = 0; i < 7; ++i) if (gr <= d[i + 1]) return u[i] + (u[i + 1] - u[i]) * (gr - d[i]) / (d[i + 1] - d[i]); return u[7];
+}
+// medidor de aguja: face = color de la esfera; arched = esfera con arco superior (estilo WARMTH)
+inline void vu (G& g, RF r, C face, float gr, bool arched, bool lampInside = false)
+{
+    juce::Path bez; if (arched) { bez.startNewSubPath (r.getX(), r.getBottom()); bez.lineTo (r.getX(), r.getY() + r.getHeight() * 0.3f); bez.quadraticTo (r.getCentreX(), r.getY() - r.getHeight() * 0.18f, r.getRight(), r.getY() + r.getHeight() * 0.3f); bez.lineTo (r.getRight(), r.getBottom()); bez.closeSubPath(); }
+    else bez.addRoundedRectangle (r, 6);
+    juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 10, { 0, 3 }).drawForPath (g, bez);
+    g.setColour (C (0xff0c0c0e)); g.fillPath (bez); g.setColour (juce::Colours::white.withAlpha (0.12f)); g.strokePath (bez, juce::PathStrokeType (1.2f));
+    const RF f = r.reduced (7, arched ? 8 : 7); juce::Path fp; if (arched) { fp.startNewSubPath (f.getX(), f.getBottom()); fp.lineTo (f.getX(), f.getY() + f.getHeight() * 0.3f); fp.quadraticTo (f.getCentreX(), f.getY() - f.getHeight() * 0.16f, f.getRight(), f.getY() + f.getHeight() * 0.3f); fp.lineTo (f.getRight(), f.getBottom()); fp.closeSubPath(); } else fp.addRoundedRectangle (f, 3);
+    juce::ColourGradient fg (face.brighter (0.25f), f.getCentreX(), f.getY() + f.getHeight() * 0.3f, face.darker (0.45f), f.getX(), f.getBottom(), true); g.setGradientFill (fg); g.fillPath (fp);
+    g.saveState(); g.reduceClipRegion (fp);
+    const juce::Point<float> pv (f.getCentreX(), f.getBottom() + f.getHeight() * 0.42f); const float rad = f.getHeight() * 1.05f, span = 0.95f;
+    auto ang = [&] (float u) { return -span / 2 + span * u; };
+    juce::Path sc; sc.addCentredArc (pv.x, pv.y, rad, rad, 0, ang (0), ang (1), true); g.setColour (C (0xff1d160d).withAlpha (0.85f)); g.strokePath (sc, juce::PathStrokeType (1.2f));
+    { juce::Path red; red.addCentredArc (pv.x, pv.y, rad - 1.5f, rad - 1.5f, 0, ang (0.86f), ang (1), true); g.setColour (C (0xffc8231a)); g.strokePath (red, juce::PathStrokeType (3.f)); }
+    g.setFont (font (juce::jmax (9.f, f.getHeight() * 0.15f), true));
+    for (int v : { 20, 10, 7, 5, 3, 2, 1, 0 })
+    {
+        const float a = ang (vuPos ((float) v)); g.setColour (C (0xff1d160d)); g.drawLine ({ polar (pv, rad, a), polar (pv, rad + 5, a) }, 1.2f);
+        const auto t = polar (pv, rad + 13, a); g.drawText (juce::String (v), RF (t.x - 10, t.y - 7, 20, 14), juce::Justification::centred);
+    }
+    g.setColour (C (0xff1d160d)); g.setFont (font (juce::jmax (10.f, f.getHeight() * 0.19f), true)); g.drawText ("GR", RF (f.getCentreX() - 20, pv.y - rad * 0.62f, 40, 16), juce::Justification::centred);
+    const float a = ang (vuPos (gr)); g.setColour (C (0xff120d08)); g.drawLine ({ polar (pv, rad * 0.45f, a), polar (pv, rad + 6, a) }, 1.8f);
+    { juce::ColourGradient gl (juce::Colours::white.withAlpha (0.22f), f.getX(), f.getY(), juce::Colours::white.withAlpha (0.f), f.getX(), f.getCentreY(), false); g.setGradientFill (gl); g.fillRect (f.withHeight (f.getHeight() * 0.5f)); }
+    g.restoreState();
+    juce::ignoreUnused (lampInside);
+}
+inline void leds (G& g, RF r, float gr)
+{
+    g.setColour (C (0xff070708)); g.fillRoundedRectangle (r, 6); g.setColour (juce::Colours::white.withAlpha (0.35f)); g.drawRoundedRectangle (r.reduced (1), 6, 1.4f);
+    g.setColour (text().withAlpha (0.85f)); g.setFont (font (12, true)); g.drawText ("GR", r.withWidth (40), juce::Justification::centred);
+    const int N = 12; const float x0 = r.getX() + 42, w = (r.getRight() - 10 - x0) / (float) N; const int lit = juce::roundToInt (juce::jlimit (0.f, 18.f, gr) / 1.5f);
+    for (int k = 0; k < N; ++k)
+    {
+        const C c = k < 5 ? C (0xff7ee03a) : k < 8 ? C (0xfff2d230) : k < 10 ? C (0xffff8a24) : C (0xffff3b30); const RF s (x0 + (float) k * w + 1.5f, r.getY() + 7, w - 3, r.getHeight() - 14);
+        if (k < lit) { g.setColour (c.withAlpha (0.35f)); g.fillRoundedRectangle (s.expanded (2), 2); g.setColour (c); } else g.setColour (c.withAlpha (0.13f));
+        g.fillRoundedRectangle (s, 1.5f);
+    }
+}
+} // namespace qb
+
+// perilla con estilo propio: 0 metal (falda negra moleteada) · 1 baquelita negra · 2 marfil moleteada con escala 0–10 · 3 aluminio grande
+class QuadKnob : public juce::Slider
+{
+public:
+    QuadKnob (int st, juce::Colour arcC) : style (st), arc (arcC)
+    {
+        setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        setRotaryParameters (qb::A0, qb::A1, true); setMouseDragSensitivity (220); setVelocityBasedMode (false);
+        textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v)) + "%"; };
+        setPopupDisplayEnabled (st == 0, true, nullptr);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        using namespace qb; const auto b = getLocalBounds().toFloat(); const auto c = b.getCentre(); const float R = std::min (b.getWidth(), b.getHeight()) / 2;
+        const float u = (float) valueToProportionOfLength (getValue()), av = A0 + (A1 - A0) * u; const bool en = isEnabled();
+        // marcas
+        const float tr = style == 2 ? R - 15 : R - 3;
+        for (int k = 0; k <= (style == 2 ? 10 : 20); ++k) { const float a = A0 + (A1 - A0) * (float) k / (style == 2 ? 10.f : 20.f); g.setColour (juce::Colours::white.withAlpha (0.75f)); g.drawLine ({ polar (c, tr - (style == 2 ? 4 : 6), a), polar (c, tr, a) }, 1.4f); }
+        if (style == 2) { g.setFont (font (12, true)); g.setColour (text()); for (int k = 0; k <= 10; ++k) { const auto t = polar (c, R - 6, A0 + (A1 - A0) * (float) k / 10.f); g.drawText (juce::String (k), RF (t.x - 9, t.y - 7, 18, 14), juce::Justification::centred); } }
+        // arco de valor
+        const float ar = style == 2 ? R - 22 : R - 12;
+        if (u > 0.002f && style != 3) { juce::Path p; p.addCentredArc (c.x, c.y, ar, ar, 0, A0, av, true); ui::glowStroke (g, p, en ? arc : arc.withSaturation (0), 3.2f, 8); }
+        const float rb = style == 2 ? R - 27 : style == 3 ? R - 10 : R - 17;
+        { juce::Path sh; sh.addEllipse (c.x - rb, c.y - rb + 4, rb * 2, rb * 2); juce::DropShadow (juce::Colours::black.withAlpha (0.8f), 14, {}).drawForPath (g, sh); }
+        if (style == 0 || style == 3)
+        {
+            // falda negra moleteada
+            g.setColour (C (0xff0c0c0d)); g.fillEllipse (c.x - rb, c.y - rb, rb * 2, rb * 2);
+            g.setColour (juce::Colours::white.withAlpha (0.10f)); for (int k = 0; k < 48; ++k) { const float a = (float) k / 48.f * juce::MathConstants<float>::twoPi; g.drawLine ({ polar (c, rb - 1, a), polar (c, rb * 0.8f, a) }, 1.2f); }
+            const float rc = style == 3 ? rb * 0.9f : rb * 0.74f;
+            juce::ColourGradient m (C (0xfff4f4f5), c.x - rc * 0.5f, c.y - rc * 0.7f, C (0xff6c6e73), c.x + rc * 0.6f, c.y + rc, true); m.addColour (0.55, C (0xffb7b9bd)); g.setGradientFill (m); g.fillEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2);
+            g.setColour (juce::Colours::black.withAlpha (0.08f)); for (float rr = rc * 0.15f; rr < rc; rr += 2.2f) g.drawEllipse (c.x - rr, c.y - rr, rr * 2, rr * 2, 0.6f);
+            g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2, 1);
+            g.setColour (juce::Colours::white); g.drawLine ({ polar (c, rc * (style == 3 ? 0.62f : 0.45f), av), polar (c, rc * 0.97f, av) }, style == 3 ? 4.f : 3.f);
+            if (style == 3) { g.setFont (font (rc * 0.36f, true)); g.setColour (juce::Colours::black.withAlpha (0.45f)); g.drawText (pct(), RF (c.x - rc, c.y - rc * 0.24f + 1.5f, rc * 2, rc * 0.5f), juce::Justification::centred); g.setColour (juce::Colours::white); g.drawText (pct(), RF (c.x - rc, c.y - rc * 0.24f, rc * 2, rc * 0.5f), juce::Justification::centred); }
+        }
+        else if (style == 1)
+        {
+            // baquelita estriada sobre aro dorado
+            g.setColour (C (0xff8a6a2e)); g.drawEllipse (c.x - rb - 3, c.y - rb - 3, rb * 2 + 6, rb * 2 + 6, 1.4f);
+            juce::Path k; const int L = 9; for (int i = 0; i <= 180; ++i) { const float a = (float) i / 180.f * juce::MathConstants<float>::twoPi, rr = rb * (0.93f + 0.07f * std::cos ((float) L * a)); const auto p = polar (c, rr, a); i ? k.lineTo (p) : k.startNewSubPath (p); } k.closeSubPath();
+            juce::ColourGradient bg (C (0xff4a4a4e), c.x - rb * 0.5f, c.y - rb * 0.7f, C (0xff050506), c.x + rb * 0.6f, c.y + rb, true); g.setGradientFill (bg); g.fillPath (k);
+            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.strokePath (k, juce::PathStrokeType (1));
+            g.setColour (C (0xffe9d7b0)); g.drawLine ({ polar (c, rb * 0.72f, av), polar (c, rb * 0.95f, av) }, 3);
+            g.setFont (font (rb * 0.42f, true)); g.setColour (juce::Colours::white); g.drawText (pct(), RF (c.x - rb, c.y - rb * 0.28f, rb * 2, rb * 0.56f), juce::Justification::centred);
+        }
+        else
+        {
+            // marfil moleteado con centro negro
+            juce::Path k; const int T = 16; for (int i = 0; i <= 320; ++i) { const float a = (float) i / 320.f * juce::MathConstants<float>::twoPi, w = std::fmod (a * (float) T / juce::MathConstants<float>::twoPi, 1.f), rr = rb * (w < 0.55f ? 1.f : 0.91f); const auto p = polar (c, rr, a); i ? k.lineTo (p) : k.startNewSubPath (p); } k.closeSubPath();
+            juce::ColourGradient ig (C (0xfffbf3df), c.x - rb * 0.4f, c.y - rb * 0.6f, C (0xffb9ab8b), c.x + rb * 0.6f, c.y + rb, true); g.setGradientFill (ig); g.fillPath (k);
+            g.setColour (juce::Colours::black.withAlpha (0.25f)); g.strokePath (k, juce::PathStrokeType (1));
+            g.setColour (C (0xff1a1a1c)); g.drawLine ({ polar (c, rb * 0.62f, av), polar (c, rb * 0.98f, av) }, 3);
+            const float ri = rb * 0.56f; juce::ColourGradient cg (C (0xff2a2a2d), c.x, c.y - ri, C (0xff050506), c.x, c.y + ri, false); g.setGradientFill (cg); g.fillEllipse (c.x - ri, c.y - ri, ri * 2, ri * 2);
+            g.setFont (font (ri * 0.62f, true)); g.setColour (juce::Colours::white); g.drawText (pct(), RF (c.x - ri, c.y - ri * 0.4f, ri * 2, ri * 0.8f), juce::Justification::centred);
+        }
+    }
+    juce::String pct() const { return juce::String (juce::roundToInt (getValue())) + "%"; }
+    int style; juce::Colour arc;
+};
+
+class QuadCard : public ModuleCard
+{
+public:
+    QuadCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        const char* ids[5] = { "en", "wa", "bo", "pu", "cl" }; const int st[5] = { 0, 1, 0, 2, 3 };
+        const juce::uint32 ac[5] = { 0xff2f7bff, 0xffe8c38a, 0xff7bd23a, 0xffe0302a, 0xffffffff };
+        for (int i = 0; i < 5; ++i)
+        {
+            auto* k = knobs.add (new QuadKnob (st[i], juce::Colour (ac[i]))); addAndMakeVisible (k);
+            atts.add (new SA (proc.apvts, pid (s.type, s.inst, ids[i]), *k));
+            k->setDoubleClickReturnValue (true, i == 4 ? 100.0 : 0.0); k->onValueChange = [k] { k->repaint(); };
+        }
+    }
+    juce::Rectangle<float> panel (int e) const { const float pw = ((float) getWidth() - 38) / 2, ph = 124; return { 14 + (float) (e % 2) * (pw + 10), 102 + (float) (e / 2) * (ph + 8), pw, ph }; }
+    void layout() override
+    {
+        for (int e = 0; e < 4; ++e) { const auto r = panel (e); const int d = e == 3 ? 120 : 106; knobs[e]->setBounds (juce::Rectangle<int> (d, d).withCentre ({ (int) (r.getRight() - (e == 3 ? 74 : 68)), (int) r.getCentreY() + (e == 3 ? 2 : 0) })); }
+        knobs[4]->setBounds (juce::Rectangle<int> (94, 94).withCentre ({ getWidth() / 2 + 34, 406 }));
+    }
+    void tick() override
+    {
+        bool ch = false; for (int e = 0; e < 4; ++e) { const float t = isOn() ? proc.grQuad[slot.inst][e].load() : 0.f; const float nv = needle[e] + (t - needle[e]) * (t > needle[e] ? 0.45f : 0.18f); if (std::abs (nv - needle[e]) > 0.01f) ch = true; needle[e] = nv; }
+        if (ch) for (int e = 0; e < 4; ++e) repaint (panel (e).toNearestInt());
+    }
+    void paint (juce::Graphics& g) override
+    {
+        using namespace qb; ModuleCard::paint (g);
+        const bool on = isOn();
+        // ENERGY — aluminio con franja azul
+        { const auto r = panel (0); juce::Path cl; cl.addRoundedRectangle (r, 10); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, cl);
+          g.saveState(); g.reduceClipRegion (cl); brushed (g, r, C (0xffd9dadd), C (0xff8d9095), 11, 0.07f);
+          const RF st (r.getX() + r.getWidth() * 0.14f, r.getY(), r.getWidth() * 0.22f, r.getHeight()); juce::ColourGradient bl (C (0xff1f56d6), st.getX(), 0, C (0xff0d3aa8), st.getRight(), 0, false); g.setGradientFill (bl); g.fillRect (st);
+          grille (g, RF (st.getX() + 10, r.getBottom() - 34, st.getWidth() - 20, 22), 3, C (0xff9aa9d6)); g.restoreState();
+          g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawRoundedRectangle (r.reduced (0.5f), 10, 1); screws (g, r);
+          vu (g, RF (r.getX() + 24, r.getY() + 18, 136, 74), C (0xfff0c272), needle[0], false); }
+        // WARMTH — negro vintage con borde dorado
+        { const auto r = panel (1); juce::Path cl; cl.addRoundedRectangle (r, 10); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, cl);
+          g.saveState(); g.reduceClipRegion (cl); brushed (g, r, C (0xff1d1c1b), C (0xff0b0b0b), 23, 0.05f); g.restoreState();
+          g.setColour (C (0xffb08a4a)); g.drawRoundedRectangle (r.reduced (1), 10, 2); g.setColour (C (0xff4a3a1c)); g.drawRoundedRectangle (r.reduced (4), 8, 1); screws (g, r);
+          vu (g, RF (r.getX() + 26, r.getY() + 14, 140, 78), C (0xfff3c27a), needle[1], true);
+          lamp (g, { r.getX() + 96, r.getBottom() - 17 }, 7, C (0xffff8a1a), on ? 0.75f + 0.25f * std::min (1.f, needle[1] / 4) : 0.f); }
+        // BODY — verde grisáceo con medidor marfil y piloto rojo
+        { const auto r = panel (2); juce::Path cl; cl.addRoundedRectangle (r, 10); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, cl);
+          g.saveState(); g.reduceClipRegion (cl); brushed (g, r, C (0xff74826a), C (0xff4f5a49), 37, 0.06f);
+          juce::Random rnd (5); for (int k = 0; k < 220; ++k) { g.setColour (juce::Colours::black.withAlpha (rnd.nextFloat() * 0.12f)); const float x = r.getX() + rnd.nextFloat() * r.getWidth(), y = r.getY() + rnd.nextFloat() * r.getHeight(), w = 1 + rnd.nextFloat() * 3; g.fillEllipse (x, y, w, w); }
+          g.restoreState(); g.setColour (C (0xff2d3329)); g.drawRoundedRectangle (r.reduced (0.5f), 10, 1.4f); screws (g, r);
+          vu (g, RF (r.getX() + 24, r.getY() + 12, 136, 72), C (0xfff4ecd7), needle[2], false);
+          grille (g, RF (r.getX() + 28, r.getBottom() - 26, 42, 13), 3, C (0xff5d6656)); grille (g, RF (r.getX() + 116, r.getBottom() - 26, 42, 13), 3, C (0xff5d6656));
+          lamp (g, { r.getX() + 93, r.getBottom() - 19 }, 7, C (0xffff2a1f), on ? 0.35f + 0.65f * std::min (1.f, needle[2] / 3) : 0.f); }
+        // PUNCH — negro mate con LEDs
+        { const auto r = panel (3); juce::Path cl; cl.addRoundedRectangle (r, 10); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, cl);
+          g.saveState(); g.reduceClipRegion (cl); brushed (g, r, C (0xff1a1a1c), C (0xff101012), 41, 0.04f); g.restoreState();
+          g.setColour (C (0xffb9bcc2)); g.drawRoundedRectangle (r.reduced (1), 10, 1.6f); screws (g, r);
+          leds (g, RF (r.getX() + 22, r.getY() + 18, 150, 30), needle[3]);
+          grille (g, RF (r.getX() + 34, r.getY() + 60, 112, 44), 4); }
+        // nombres de cada motor (pequeños, como serigrafía)
+        { const char* nm[4] = { "ENERGY", "WARMTH", "BODY", "PUNCH" }; const juce::uint32 cc[4] = { 0xff2b2d33, 0xffd9b77a, 0xfff1ead6, 0xffd5d7dc };
+          for (int e = 0; e < 4; ++e) { const auto r = panel (e); const auto k = knobs[e]->getBounds().toFloat(); spacedText (g, nm[e], RF (k.getX() - 10, r.getBottom() - 15, k.getWidth() + 20, 12), 9.5f, 2.f, C (cc[e]).withAlpha (0.85f), true); } }
+        // CLEAN VOICE
+        { const float y = 360; const auto k = knobs[4]->getBounds().toFloat();
+          g.setColour (text()); g.setFont (font (21, true)); g.drawText ("CLEAN", RF (k.getX() - 150, y + 6, 130, 22), juce::Justification::centredRight); g.drawText ("VOICE", RF (k.getX() - 150, y + 28, 130, 22), juce::Justification::centredRight);
+          g.setColour (juce::Colours::white.withAlpha (0.25f)); g.drawHorizontalLine ((int) y + 55, k.getX() - 112, k.getX() - 20);
+          spacedText (g, "DRY SIGNAL", RF (k.getX() - 150, y + 60, 130, 14), 10.f, 2.4f, ui::dim()); 
+          auto wave = [&] (float x0, float x1, int seed) { juce::Random rnd (seed); const float cy = 406; for (float x = x0; x < x1; x += 5) { const float e = std::sin ((x - x0) / (x1 - x0) * juce::MathConstants<float>::pi), h = (6 + rnd.nextFloat() * 30) * e; g.setColour (juce::Colours::white.withAlpha (0.12f + 0.22f * e)); g.fillRoundedRectangle (x, cy - h / 2, 1.6f, h, 0.8f); } };
+          wave (24, k.getX() - 160, 3); wave (k.getRight() + 26, (float) getWidth() - 24, 9); }
+    }
+private:
+    float needle[4] {};
+};
+
 inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)
 {
     switch (s.type)
@@ -563,6 +773,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::PitchFix: return std::make_unique<PitchCard> (p, s, pos);
         case Type::Exciter: return std::make_unique<ExciterCard> (p, s, pos);
         case Type::NoiseRed: return std::make_unique<NoiseCard> (p, s, pos);
+        case Type::Quad: return std::make_unique<QuadCard> (p, s, pos);
         default: return nullptr;
     }
 }

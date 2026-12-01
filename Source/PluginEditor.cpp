@@ -120,6 +120,7 @@ static void icon (G& g, Type t, R r, C c)
         case Type::Echo: case Type::Exciter: g.drawEllipse (ct.x - s * 0.55f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); g.drawEllipse (ct.x - s * 0.1f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); break;
         case Type::Output: p.startNewSubPath (r.getX(), ct.y - s * 0.18f); p.lineTo (r.getX() + s * 0.25f, ct.y - s * 0.18f); p.lineTo (r.getX() + s * 0.55f, r.getY()); p.lineTo (r.getX() + s * 0.55f, r.getBottom()); p.lineTo (r.getX() + s * 0.25f, ct.y + s * 0.18f); p.lineTo (r.getX(), ct.y + s * 0.18f); p.closeSubPath(); g.strokePath (p, st);
             for (int k = 1; k <= 2; ++k) { juce::Path a; const float rr = (float) k * s * 0.2f; a.addCentredArc (r.getX() + s * 0.6f, ct.y, rr, rr, 0, 0.5f, 2.6f, true); g.strokePath (a, st); } break;
+        case Type::Quad: for (int k = 0; k < 4; ++k) g.drawRoundedRectangle (r.getX() + (float) (k % 2) * s * 0.55f, r.getY() + (float) (k / 2) * s * 0.55f, s * 0.45f, s * 0.45f, 2, 1.6f); break;
         default: break;
     }
 }
@@ -186,6 +187,23 @@ static void art (G& g, Type t, R r, C c, float tm)
         }
         case Type::NoiseRed:
         { juce::Path p; for (int k = 0; k <= 120; ++k) { const float u = (float) k / 120, env = 0.25f + 0.75f * std::exp (-std::pow ((u - 0.5f) * 3, 2)), y = ct.y + (rnd.nextFloat() * 2 - 1) * env * r.getHeight() * 0.38f; const float x = r.getX() + u * r.getWidth(); k ? p.lineTo (x, y) : p.startNewSubPath (x, y); } glowLine (g, p, c, 1.2f); break; }
+        case Type::Quad:
+        {
+            const C face[4] = { C (0xffc9cbd0), C (0xff1b1a19), C (0xff6c7a62), C (0xff151517) }, needle[4] = { C (0xfff0c272), C (0xfff3c27a), C (0xfff4ecd7), C (0xff7ee03a) };
+            const float w = std::min (r.getHeight() * 0.5f, r.getWidth() * 0.46f), h = w * 0.68f, x0 = ct.x - w - 3 + 6, y0 = ct.y - h - 3;
+            for (int k = 0; k < 4; ++k)
+            {
+                const R p (x0 + (float) (k % 2) * (w + 6), y0 + (float) (k / 2) * (h + 6), w, h);
+                g.setColour (face[k]); g.fillRoundedRectangle (p, 4); g.setColour (k == 1 ? C (0xffb08a4a) : juce::Colours::white.withAlpha (0.25f)); g.drawRoundedRectangle (p, 4, 1);
+                if (k == 0) { g.setColour (C (0xff1f56d6)); g.fillRect (p.getX() + p.getWidth() * 0.12f, p.getY() + 0.5f, p.getWidth() * 0.18f, p.getHeight() - 1); }
+                const auto m = p.withWidth (p.getWidth() * 0.5f).reduced (4, 6).translated (2, 0);
+                if (k < 3) { g.setColour (needle[k]); g.fillRoundedRectangle (m, 2); g.setColour (juce::Colours::black); const float a = -0.3f + 0.25f * std::sin (tm * 2 + (float) k); g.drawLine (m.getCentreX(), m.getBottom(), m.getCentreX() + m.getHeight() * std::sin (a), m.getBottom() - m.getHeight() * std::cos (a), 1); }
+                else for (int j = 0; j < 6; ++j) { g.setColour (j < 4 ? needle[3] : C (0xffff3b30)); g.fillRect (m.getX() + (float) j * m.getWidth() / 6, m.getCentreY() - 2, m.getWidth() / 6 - 1.5f, 4.f); }
+                const float kr = p.getHeight() * 0.28f; const auto kc = juce::Point<float> (p.getRight() - p.getWidth() * 0.24f, p.getCentreY());
+                g.setColour (k == 3 ? C (0xffefe4c8) : k == 1 ? C (0xff2a2a2d) : C (0xffd4d6da)); g.fillEllipse (kc.x - kr, kc.y - kr, kr * 2, kr * 2); g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawEllipse (kc.x - kr, kc.y - kr, kr * 2, kr * 2, 1.2f);
+            }
+            break;
+        }
         case Type::Output:
         {
             for (int ch = 0; ch < 2; ++ch) { const float x = ct.x - 14 + (float) ch * 18, lvl = ch ? 0.72f : 0.8f; for (int k = 0; k < 10; ++k) { const float y = r.getBottom() - 6 - (float) (k + 1) * r.getHeight() * 0.085f; const bool lit = (float) k / 10 < lvl;
@@ -195,9 +213,9 @@ static void art (G& g, Type t, R r, C c, float tm)
         default: break;
     }
 }
-static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Auto-Tune"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturator"; case Type::NoiseRed: return "Denoise"; case Type::Output: return "Ganancia y nivel"; default: return ""; } }
-static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffc76bff); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); default: return juce::Colour (info (t).colour); } }
+static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; default: return ""; } }
+static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Auto-Tune"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturator"; case Type::NoiseRed: return "Denoise"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; default: return ""; } }
+static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffc76bff); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); default: return juce::Colour (info (t).colour); } }
 }
 
 class ModulePicker : public juce::Component, private juce::Timer
@@ -206,7 +224,7 @@ public:
     ModulePicker (DonatelloRackProcessor& p, int pos, std::function<void()> close) : proc (p), insertAt (pos), onClose (std::move (close)) { setWantsKeyboardFocus (true); startTimerHz (30); }
     juce::Rectangle<float> panel() const { const float w = std::min ((float) getWidth() - 40, 1180.f); return getLocalBounds().toFloat().withSizeKeepingCentre (w, std::min ((float) getHeight() - 30, w * 0.47f)); }
     juce::Rectangle<float> closeBtn() const { const auto p = panel(); return { p.getRight() - 58, p.getY() + 28, 30, 30 }; }
-    std::vector<Type> list() const { std::vector<Type> v; for (auto& T : catalog()) if (T.type != Type::Input) v.push_back (T.type); return v; }
+    std::vector<Type> list() const { return pickerOrder(); }
     juce::Rectangle<float> tile (int i) const { const auto p = panel().reduced (28).withTrimmedTop (76); const float gx = 20, gy = 18, w = (p.getWidth() - 3 * gx) / 4, h = (p.getHeight() - 2 * gy) / 3; return { p.getX() + (float) (i % 4) * (w + gx), p.getY() + (float) (i / 4) * (h + gy), w, h }; }
     bool can (Type t) const { return info (t).available && proc.freeInstance (t) >= 0; }
     void paint (juce::Graphics& g) override

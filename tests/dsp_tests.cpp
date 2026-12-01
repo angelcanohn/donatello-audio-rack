@@ -2,6 +2,7 @@
 #include "../Source/dsp/SweetTrick.h"
 #include "../Source/dsp/DualComp.h"
 #include "../Source/dsp/Silk.h"
+#include "../Source/dsp/QuadBlend.h"
 #include "../Source/dsp/Echology.h"
 #include "../Source/dsp/TripleSpace.h"
 #include "../Source/dsp/Preamp1073.h"
@@ -115,6 +116,36 @@ int main()
         int zc = 0; size_t first = 0, last = 0; for (size_t i = 48001; i < T; ++i) if (y[i - 1] < 0 && y[i] >= 0) { if (! zc) first = i; last = i; ++zc; }
         const double fo = (zc - 1) * FS / (double) (last - first); CHECK (std::fabs (1200 * std::log2 (fo / 440)) < 5, "PitchFix: 447,7 Hz → %.2f Hz (%+.1f cents de A4)", fo, 1200 * std::log2 (fo / 440));
         PitchFix z; z.prepare (FS); z.set (true, 0, 0, 50, 0, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "PitchFix 0%% = retardo exacto (dif %g)", d);
+    }
+    // ---------- QUAD BLEND
+    {
+        auto sine = [] (double fs, double f, float amp, double secs) { std::vector<float> v ((size_t) (fs * secs)); for (size_t i = 0; i < v.size(); ++i) v[i] = amp * (float) std::sin (2 * kPi * f * i / fs); return v; };
+        const char* nm[4] = { "ENERGY", "WARMTH", "BODY", "PUNCH" }; const float ref = 0.17783f * 1.41421356f;   // 1 kHz a −18 dBFS RMS
+        for (double fs : { 44100.0, 48000.0 })
+            for (int e = 0; e < 4; ++e)
+            {
+                QuadBlend q; q.prepare (fs); float lv[5] {}; lv[e] = 100; q.setLevels (lv[0], lv[1], lv[2], lv[3], lv[4]); q.reset();
+                auto x = sine (fs, 1000, ref, 2.5); x.resize (x.size() / 64 * 64); auto L = x, R = x; double grS = 0; int cnt = 0;
+                for (size_t o = 0; o < L.size(); o += 64) { q.process (L.data() + o, R.data() + o, 64); if (o > (size_t) (fs * 1.5)) { grS += q.getGR (e); ++cnt; } }
+                const double gr = grS / cnt, out = rmsDb (L, (size_t) (fs * 1.5), L.size()) - rmsDb (x, (size_t) (fs * 1.5), x.size());
+                CHECK (std::fabs (gr - 1) < 0.25 && std::fabs (out) < 0.3, "QuadBlend %s @%gk calibración: GR %.2f dB, salida %+.2f dB", nm[e], fs / 1000, gr, out);
+            }
+        {   // valores por defecto (voz limpia 100 %, motores 0 %): la entrada retrasada exactamente 31 muestras
+            QuadBlend q; q.prepare (FS); q.setLevels (0, 0, 0, 0, 100); q.reset(); auto A = noise (24000, .3f), B = A, A0 = A; runBlocks (q, A, B);
+            double d = 0; for (size_t i = 31; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 31])); CHECK (d < 1e-6, "QuadBlend por defecto = voz limpia retrasada %d muestras (dif %g)", QuadBlend::latency(), d);
+        }
+        {   // fase: ruta comprimida + voz limpia suman en fase a 1 k y 8 kHz (señal baja, sin compresión)
+            for (double f : { 1000.0, 8000.0 })
+            {
+                auto run = [&] (float pu, float cl) { QuadBlend q; q.prepare (FS); q.setLevels (0, 0, 0, pu, cl); q.reset(); auto x = sine (FS, f, 0.01f, 1.0), L = x, R = x; runBlocks (q, L, R, 64); return std::pow (10.0, (rmsDb (L, 24000, L.size()) - rmsDb (x, 24000, x.size())) / 20); };
+                const double a = run (100, 0), b = run (0, 100), ab = run (100, 100);
+                CHECK (std::fabs (20 * std::log10 (ab / (a + b))) < 0.15, "QuadBlend PUNCH+LIMPIA en fase a %g Hz (%+.2f dB del máximo coherente)", f, 20 * std::log10 (ab / (a + b)));
+            }
+        }
+        {   // personalidades: con +12 dB sobre la referencia cada motor comprime distinto
+            double g12[4]; for (int e = 0; e < 4; ++e) { QuadBlend q; q.prepare (FS); float lv[5] {}; lv[e] = 100; q.setLevels (lv[0], lv[1], lv[2], lv[3], 0); q.reset(); auto x = sine (FS, 1000, ref * 4, 2.0), L = x, R = x; double s = 0; int c = 0; for (size_t o = 0; o < L.size(); o += 64) { q.process (L.data() + o, R.data() + o, 64); if (o > 72000) { s += q.getGR (e); ++c; } } g12[e] = s / c; }
+            CHECK (g12[0] > 12 && g12[3] > 12 && g12[1] < 10 && g12[2] < 10, "QuadBlend +12 dB: ENERGY %.1f · WARMTH %.1f · BODY %.1f · PUNCH %.1f dB de reducción", g12[0], g12[1], g12[2], g12[3]);
+        }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

@@ -12,6 +12,7 @@
 #include "dsp/Exciter.h"
 #include "dsp/NoiseReduction.h"
 #include "dsp/PitchFix.h"
+#include "dsp/QuadBlend.h"
 
 // Donatello Audio Rack — cadena modular: INPUT + los módulos que el usuario añade, en el orden visual
 class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread, private juce::ValueTree::Listener
@@ -65,6 +66,7 @@ public:
 
     // ---- medidores para la interfaz
     std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
+    std::atomic<float> grQuad[rack::kInstances][4] {};   // reducción de ENERGY · WARMTH · BODY · PUNCH
     std::atomic<double> hostBpm { 120 };
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
     struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
@@ -92,7 +94,7 @@ private:
 public:
     dn::PitchFix pf[rack::kInstances];
 private:
-    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances];
+    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances];
     struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];
     juce::AudioBuffer<float> tsBuf, dryBuf;
