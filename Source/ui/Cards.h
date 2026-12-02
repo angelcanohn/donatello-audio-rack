@@ -657,10 +657,11 @@ public:
         knobs[0]->setBounds (getWidth() / 2 - 46, 286, 92, 92);
         knobs[1]->setBounds (22, 300, 60, 60); knobs[2]->setBounds (getWidth() - 82, 300, 60, 60);
     }
-    // pantalla: forma de onda REAL (amplitud lineal, como la ve Cubase) de los últimos ~3 s, con zoom automático al pico más alto.
+    // pantalla: forma de onda de los últimos ~3 s con escala FIJA (raíz de la amplitud, 0 dBFS = borde): el umbral no se mueve solo,
+    // lo fuerte se ve fuerte y lo suave suave, y el nivel del umbral (cerca del ruido) sigue siendo visible.
     // Verde = lo que pasa · rojo = lo que el gate está apagando
     juce::Rectangle<float> scope() const { return { 14, 96, (float) getWidth() - 28, 150 }; }
-    float ampOf (float db) const { const float lin = std::pow (10.f, db / 20.f) / juce::jmax (1e-6f, zoomPk); return juce::jlimit (0.f, 1.f, lin) * (scope().getHeight() * 0.5f - 6); }
+    float ampOf (float db) const { return juce::jlimit (0.f, 1.f, std::sqrt (std::pow (10.f, db / 20.f))) * (scope().getHeight() * 0.5f - 6); }
     // arrastrar arriba / abajo en la pantalla = subir / bajar el umbral (0,25 dB por píxel)
     void mouseDown (const juce::MouseEvent& e) override { if (scope().contains (e.position)) { dragThr = true; thrAtDown = knobs[0]->getValue(); return; } ModuleCard::mouseDown (e); }
     void mouseDrag (const juce::MouseEvent& e) override { if (dragThr) { knobs[0]->setValue (std::round (juce::jlimit (-80.0, 0.0, thrAtDown - e.getDistanceFromDragStartY() * 0.25) * 2) / 2, juce::sendNotificationSync); return; } ModuleCard::mouseDrag (e); }
@@ -671,7 +672,6 @@ public:
         const auto& gt = proc.gate (slot.inst); const int w = gt.hW.load (std::memory_order_acquire);
         if (w != lastW) { for (int k = 0; k < HN; ++k) { const int i = ((w - HN + k) % HN + HN) % HN; lvl[(size_t) k] = gt.hLvl[(size_t) i].load (std::memory_order_relaxed); gn[(size_t) k] = gt.hGain[(size_t) i].load (std::memory_order_relaxed); } lastW = w; }
         red = isOn() ? -proc.nrRed[slot.inst].load() : 0.f;
-        { float mx = 0; for (auto v : lvl) mx = std::max (mx, std::pow (10.f, v / 20.f)); const float tgt = juce::jmax (0.01f, mx * 1.05f); zoomPk = tgt > zoomPk ? tgt : zoomPk + (tgt - zoomPk) * 0.05f; }
         repaint (scope().toNearestInt().expanded (2, 24)); repaint (0, 380, getWidth(), 60);
     }
     void paint (juce::Graphics& g) override
@@ -691,8 +691,10 @@ public:
             if (aOut > 0.3f) { g.setColour (col); g.fillRect (x, cy - aOut, juce::jmax (1.f, cw - 0.2f), 2 * aOut); }                        // lo que pasa
         }
         g.restoreState();
-        // umbral (arrastra arriba / abajo dentro de la pantalla); si queda casi en el centro, se dibuja a 3 px para que se vea
-        const float at = juce::jmax (3.f, ampOf (thr));
+        // escala (fija) y umbral (arrastra arriba / abajo dentro de la pantalla)
+        g.setFont (font (8.5f)); 
+        for (int d : { -6, -20, -40 }) { const float yy = cy - ampOf ((float) d); g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawHorizontalLine ((int) yy, m.getX() + 22, m.getRight() - 2); g.drawHorizontalLine ((int) (2 * cy - yy), m.getX() + 22, m.getRight() - 2); g.setColour (ui::dim()); g.drawText (juce::String (d), juce::Rectangle<float> (m.getX() + 2, yy - 5, 20, 10), juce::Justification::centredLeft); }
+        const float at = juce::jmax (2.f, ampOf (thr));
         for (float yy : { cy - at, cy + at })
         { juce::Path d; d.startNewSubPath (m.getX() + 4, yy); d.lineTo (m.getRight() - 4, yy); juce::Path dd; const float dash[] = { 5, 4 }; juce::PathStrokeType (1.3f).createDashedStroke (dd, d, dash, 2); g.setColour (juce::Colours::white.withAlpha (0.9f)); g.fillPath (dd); }
         g.setColour (juce::Colours::white); g.setFont (font (10, true));
@@ -709,7 +711,7 @@ public:
         label (g, juce::String::fromUTF8 ("REDUCCIÓN AHORA  ") + juce::String (-red, 1) + " dB", { 0, 410, getWidth(), 18 }, 11.5f, ui::text().withAlpha (0.8f));
     }
 private:
-    std::array<float, HN> lvl {}, gn {}; int lastW = -1; float red = 0, zoomPk = 0.25f; double thrAtDown = 0; bool dragThr = false;
+    std::array<float, HN> lvl {}, gn {}; int lastW = -1; float red = 0; double thrAtDown = 0; bool dragThr = false;
 };
 
 
