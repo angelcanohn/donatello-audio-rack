@@ -804,6 +804,7 @@ public:
             k->setDoubleClickReturnValue (true, i == 0 ? 3.0 : 0.0); k->onValueChange = [this] { repaint(); };
             k->setPopupDisplayEnabled (true, true, nullptr);
         }
+        freqP = proc.param (s.type, s.inst, "freq");
         knobs[0]->textFromValueFunction = [] (double v) { return juce::String (v, 1); };
         knobs[1]->textFromValueFunction = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; };
     }
@@ -816,8 +817,22 @@ public:
         knobs[0]->setBounds (juce::Rectangle<int> (74, 74).withCentre ({ cx, 278 }));
         knobs[1]->setBounds (juce::Rectangle<int> (64, 64).withCentre ({ cx, 410 }));
     }
+    // FREQ: los tres pilotos son botones (3k presencia · 5k claridad · 10k aire)
+    juce::Rectangle<float> freqBtn (int k) const { const auto la = lightsArea(); const float w = 44, gap = 8, x0 = la.getCentreX() - (3 * w + 2 * gap) / 2; return { x0 + (float) k * (w + gap), la.getY(), w, la.getHeight() }; }
+    int freqSel() const { return juce::roundToInt (freqP->convertFrom0to1 (freqP->getValue())); }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        for (int k = 0; k < 3; ++k) if (freqBtn (k).contains (e.position)) { freqP->beginChangeGesture(); freqP->setValueNotifyingHost (freqP->convertTo0to1 ((float) k)); freqP->endChangeGesture(); repaint(); return; }
+        ModuleCard::mouseUp (e);
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        for (int k = 0; k < 3; ++k) if (freqBtn (k).contains (e.position)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
+        ModuleCard::mouseMove (e);
+    }
     void tick() override
     {
+        if (freqSel() != shownF) { shownF = freqSel(); repaint (lightsArea().toNearestInt().expanded (20)); }
         const float d = isOn() ? proc.hxDrive[slot.inst].load() : 0.f, in = isOn() ? proc.hxIn[slot.inst].load() : 0.f;
         const float nv = lvl + (d - lvl) * (d > lvl ? 0.5f : 0.2f); sig = in > 0.003f;
         if (std::abs (nv - lvl) > 0.01f || sig != lastSig) { lvl = nv; lastSig = sig; repaint (meterArea().getUnion (lightsArea()).toNearestInt().expanded (6)); }
@@ -844,16 +859,16 @@ public:
           g.setColour (C (0xff111111)); g.drawLine (nx, m.getY() + 14, nx, bar.getBottom() + 10, 1.8f);
           { juce::ColourGradient gl (juce::Colours::white.withAlpha (0.25f), m.getX(), m.getY(), juce::Colours::white.withAlpha (0.f), m.getX(), m.getCentreY(), false); g.setGradientFill (gl); g.fillRect (m.withHeight (m.getHeight() * 0.45f)); }
           g.setColour (C (0xff1b1c1f)); for (int k = -1; k <= 1; k += 2) { juce::Path t; const float y = k < 0 ? m.getY() - 1 : m.getBottom() + 1; t.addTriangle (m.getCentreX() - 4, y - 4.f * (float) k, m.getCentreX() + 4, y - 4.f * (float) k, m.getCentreX(), y); g.fillPath (t); } }
-        // pilotos: blanco = señal · rojo = saturación fuerte · verde = activo
-        { const auto la = lightsArea(); const float w = 26, gap = 8, x0 = cx - (3 * w + 2 * gap) / 2; const bool on = isOn();
-          const C cols[3] = { C (0xfff4f4f0), C (0xffff3b2a), C (0xff3ee05a) }; const bool lit[3] = { on && sig, on && lvl > 3.f, on };
+        // botones de frecuencia iluminados (blanco 3k · rojo 5k · verde 10k)
+        { const bool on = isOn(); const int sel = freqSel(); const C cols[3] = { C (0xfff4f4f0), C (0xffff3b2a), C (0xff3ee05a) }; const char* txt[3] = { "3k", "5k", "10k" };
           for (int k = 0; k < 3; ++k)
           {
-            const juce::Rectangle<float> r (x0 + (float) k * (w + gap), la.getY(), w, la.getHeight());
+            const auto r = freqBtn (k); const bool lit = k == sel, glow = lit && on;
             g.setColour (C (0xff0d0d0e)); g.fillRoundedRectangle (r.expanded (2), 3);
-            if (lit[k]) { juce::ColourGradient halo (cols[k].withAlpha (0.45f), r.getCentreX(), r.getCentreY(), cols[k].withAlpha (0.f), r.getCentreX() + 26, r.getCentreY(), true); g.setGradientFill (halo); g.fillEllipse (r.expanded (14)); }
-            juce::ColourGradient lg (lit[k] ? cols[k].brighter (0.5f) : cols[k].darker (2.2f), r.getX(), r.getY(), lit[k] ? cols[k] : cols[k].darker (3.f), r.getX(), r.getBottom(), false); g.setGradientFill (lg); g.fillRoundedRectangle (r, 2);
-            g.setColour (juce::Colours::white.withAlpha (lit[k] ? 0.5f : 0.12f)); g.fillRoundedRectangle (r.reduced (3).withHeight (4), 1);
+            if (glow) { juce::ColourGradient halo (cols[k].withAlpha (0.45f), r.getCentreX(), r.getCentreY(), cols[k].withAlpha (0.f), r.getCentreX() + 34, r.getCentreY(), true); g.setGradientFill (halo); g.fillEllipse (r.expanded (16)); }
+            juce::ColourGradient lg (lit ? cols[k].brighter (on ? 0.5f : -0.6f) : cols[k].darker (2.4f), r.getX(), r.getY(), lit ? (on ? cols[k] : cols[k].darker (1.2f)) : cols[k].darker (3.2f), r.getX(), r.getBottom(), false); g.setGradientFill (lg); g.fillRoundedRectangle (r, 2);
+            g.setColour (juce::Colours::white.withAlpha (lit ? 0.45f : 0.1f)); g.fillRoundedRectangle (r.reduced (3).withHeight (4), 1);
+            g.setColour (lit ? C (0xff151515) : cols[k].withAlpha (0.55f)); g.setFont (font (12, true)); g.drawText (txt[k], r.translated (0, 1), juce::Justification::centred);
           } }
         // escalas impresas
         auto scale = [&] (juce::Rectangle<int> kb, const std::vector<std::pair<double, juce::String>>& marks, float rad)
@@ -874,7 +889,7 @@ public:
         { const double o = knobs[1]->getValue(); g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText ((o > 0.05 ? "+" : "") + juce::String (o, 1) + " dB", juce::Rectangle<float> (p.getX(), 468, p.getWidth(), 14), juce::Justification::centred); }
     }
 private:
-    float lvl = 0; bool sig = false, lastSig = false;
+    float lvl = 0; bool sig = false, lastSig = false; juce::RangedAudioParameter* freqP = nullptr; int shownF = -1;
 };
 
 inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)

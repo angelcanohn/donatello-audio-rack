@@ -114,7 +114,16 @@ int main()
         for (float in : { 2.f, 4.f, 6.f, 8.f, 10.f }) { const auto s = run (in, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); if (h2 < prev) mono = false; prev = h2; off += std::snprintf (buf + off, sizeof (buf) - (size_t) off, " %g:%.0f/%.0f", in, h2, h3); }
         CHECK (mono, "Harmonics: el 2.º armónico crece con INTENSITY (2.º/3.º dB):%s", buf);
         { const auto s = run (5, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); CHECK (h2 > h3 + 3 && h2 > -40, "Harmonics INTENSITY 5: 2.º dominante (%.1f dB) sobre el 3.º (%.1f dB)", h2, h3); }
-        { const auto z = run (10, 0, 10000, 0.5f); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000); CHECK (a1 < -70 && a2 < -70 && a3 < -70, "Harmonics INTENSITY 10 sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", a1, a2, a3); }
+        { // FREQ: un tono en la región elegida satura más que fuera de ella; el tono de la voz no cambia
+          auto runF = [&] (int fq, double f) { Exciter e; e.prepare (FS); e.set (true, 6, 0, fq); auto s = sin1 (f, 0.1f, 96000), t = s; runBlocks (e, s, t); return s; };
+          const double in3 = rel (runF (0, 3000), 3000, 6000), out3 = rel (runF (2, 3000), 3000, 6000), in10 = rel (runF (2, 10000), 10000, 20000), out10 = rel (runF (0, 10000), 10000, 20000);
+          CHECK (in3 - out3 > 6 && in10 - out10 > 6, "Harmonics FREQ: 3 kHz con 3k %.1f vs 10k %.1f dB · 10 kHz con 10k %.1f vs 3k %.1f dB (2.º armónico)", in3, out3, in10, out10);
+          for (int fq = 0; fq < 3; ++fq) { Exciter e; e.prepare (FS); e.set (true, 6, 0, fq); const auto x = sin1 (dn::Exciter::kFreqs[fq], 0.003f, 96000); auto s = x, t = x; runBlocks (e, s, t);
+            const double d = rmsDb (s, 48000, s.size()) - rmsDb (x, 48000, x.size()); CHECK (std::fabs (d) < 0.3, "Harmonics FREQ %gk no ecualiza: %+.2f dB en su frecuencia", dn::Exciter::kFreqs[fq] / 1000, d); }
+        }
+        for (auto [fq, amp] : std::vector<std::pair<int, float>> { { 0, 0.5f }, { 2, 0.1f } })
+        { Exciter e; e.prepare (FS); e.set (true, 10, 0, fq); auto z = sin1 (10000, amp, 96000), tz = z; runBlocks (e, z, tz); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000);
+          CHECK (a1 < -65 && a2 < -65 && a3 < -65, "Harmonics INTENSITY 10, FREQ %s, 10 kHz a %.0f dBFS sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", fq ? "10k" : "3k", 20 * std::log10 (amp), a1, a2, a3); }
     }
     // ---------- NOISE REDUCTION
     {

@@ -1,9 +1,10 @@
 // HARMONICS — saturación armónica en línea, de una sola perilla (INTENSITY) + OUTPUT.
 //
 //  Se trabaja a 4× la frecuencia de muestreo (FIR polifásico de fase lineal, sin aliasing):
-//   1. Antes de saturar se bajan 4 dB los graves (<120 Hz) y 6 dB los agudos extremos (>9 kHz); después se
-//      devuelven con los estantes inversos exactos. Los graves no «embarran», los agudos no se vuelven ásperos
-//      (menos armónicos de orden alto → nada de aliasing) y el tono queda igual.
+//   1. FREQ (3k · 5k · 10k) elige la región que más empuja la saturación: antes de saturar esa región sube
+//      +10 dB (campana ancha) y los graves (<120 Hz) bajan 4 dB; después se aplican los filtros inversos exactos.
+//      El tono de la voz queda igual, pero los armónicos nacen sobre todo de la región elegida
+//      (3k presencia · 5k claridad · 10k aire) y los graves no «embarran».
 //   2. INTENSITY (0–10) empuja la señal de 0 a +18 dB contra dos etapas suaves:
 //        · etapa de válvula: curva asimétrica polarizada → 2.º armónico dominante, cálido;
 //        · etapa de transformador: curva simétrica muy suave → algo de 3.º, densidad.
@@ -60,17 +61,26 @@ public:
         {
             c.lsDown.c = makeBiquad (BqType::LowShelf, 120, f4, 0.6, -4); c.lsUp.c = makeBiquad (BqType::LowShelf, 120, f4, 0.6, 4);
             c.hf.c = makeBiquad (BqType::HighShelf, 16000, f4, 0.6, -1.5);
-            c.hsDown.c = makeBiquad (BqType::HighShelf, std::min (9000.0, 0.3 * fs), f4, 0.6, -6); c.hsUp.c = makeBiquad (BqType::HighShelf, std::min (9000.0, 0.3 * fs), f4, 0.6, 6);
         }
+        { const int k = fSel < 0 ? 0 : fSel; fSel = -1; setFreq (k); }
         reset();
     }
     void reset()
     {
-        for (auto& c : ch) { c.os.reset(); c.lsDown.reset(); c.lsUp.reset(); c.hsDown.reset(); c.hsUp.reset(); c.hf.reset(); c.dc = 0; }
+        for (auto& c : ch) { c.os.reset(); c.lsDown.reset(); c.lsUp.reset(); c.hsDown.reset(); c.hsUp.reset(); c.xDown.reset(); c.xUp.reset(); c.hf.reset(); c.dc = 0; }
         dly.assign ((size_t) (2 * (latency() + 1)), 0.f); dp = 0; iCur = iTgt; oCur = oTgt; wCur = iTgt > 0 ? 1.f : 0.f; satDb = 0; inPk = 0;
     }
     // INTENSITY 0–10, OUTPUT −12…+12 dB
-    void set (bool o, float intensity, float outputDb) { iTgt = o ? clampf (intensity, 0, 10) : 0.f; oTgt = o ? std::pow (10.f, clampf (outputDb, -12, 12) / 20) : 1.f; }
+    void set (bool o, float intensity, float outputDb, int freq = 0) { setFreq (freq); iTgt = o ? clampf (intensity, 0, 10) : 0.f; oTgt = o ? std::pow (10.f, clampf (outputDb, -12, 12) / 20) : 1.f; }
+    static constexpr float kFreqs[3] = { 3000.f, 5000.f, 10000.f };
+    void setFreq (int k)
+    {
+        k = k < 0 ? 0 : k > 2 ? 2 : k; if (k == fSel) return; fSel = k;
+        const double f = std::min ((double) kFreqs[k], 0.42 * fs);
+        const double fx = std::min (k == 2 ? 15000.0 : 9000.0, 0.33 * fs);   // por encima de la región, los agudos extremos empujan menos (sin aliasing)
+        for (auto& c : ch) { c.hsDown.c = makeBiquad (BqType::Peaking, f, f4, 0.7, kEmph); c.hsUp.c = makeBiquad (BqType::Peaking, f, f4, 0.7, -kEmph);
+                             c.xDown.c = makeBiquad (BqType::HighShelf, fx, f4, 0.6, -6); c.xUp.c = makeBiquad (BqType::HighShelf, fx, f4, 0.6, 6); }
+    }
     float getDriveLevel() const { return satDb; }     // dB de «aplastamiento» de la saturación (para el medidor)
     float getInputPeak() const { return inPk; }        // pico de entrada (piloto de señal)
 
@@ -100,15 +110,15 @@ public:
     }
 
 private:
-    struct Ch { Oversampler4 os; Biquad lsDown, lsUp, hsDown, hsUp, hf; float dc = 0; };
+    struct Ch { Oversampler4 os; Biquad lsDown, lsUp, hsDown, hsUp, xDown, xUp, hf; float dc = 0; };
     inline float stage (Ch& c, float x, float g, float b)
     {
         float up[4], y[4]; c.os.up (x, up);
         for (int k = 0; k < 4; ++k)
         {
-            float v = c.hsDown.process (c.lsDown.process (up[k])) * g;   // graves y agudos extremos empujan menos + INTENSITY
+            float v = c.xDown.process (c.hsDown.process (c.lsDown.process (up[k]))) * g;   // región FREQ +10 dB, graves −4 dB, + INTENSITY
             v = xfmr (tube (v, b));                                      // válvula → transformador
-            v = c.hsUp.process (c.lsUp.process (v / g));                 // nivel de vuelta + estantes inversos exactos
+            v = c.xUp.process (c.hsUp.process (c.lsUp.process (v / g)));                 // nivel de vuelta + estantes inversos exactos
             c.dc += (v - c.dc) * dcK; v -= c.dc;
             y[k] = c.hf.process (v);
         }
@@ -116,6 +126,7 @@ private:
     }
     double fs = 48000, f4 = 192000;
     Ch ch[2]; std::vector<float> dly; int dp = 0;
+    static constexpr double kEmph = 10; int fSel = -1;
     float sm = 0.001f, dcK = 0, iTgt = 0, iCur = 0, oTgt = 1, oCur = 1, wCur = 0, satDb = 0, inPk = 0;
 };
 
