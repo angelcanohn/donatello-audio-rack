@@ -5,6 +5,7 @@
 //   Funciona igual subiendo y bajando, siempre llega a la nota correcta, y no es dry/wet ni cambia el RETUNE SPEED.
 #pragma once
 #include "Common.h"
+#include <atomic>
 
 namespace dn {
 
@@ -21,7 +22,7 @@ public:
         ampS.setTime (0.03, fs); reset();
         minLag = (int) (fs / 1000); maxLag = std::min (W / 2 - 2, (int) (fs / 70));
     }
-    void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f); std::fill (yb.begin(), yb.end(), 0.f); w = 0; d = D; d2 = D; xf = 1; hop = 0; ratio = 1; corr = 0; period = 256; voiced = false; yp = 0; }
+    void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f); std::fill (yb.begin(), yb.end(), 0.f); w = 0; d = D; d2 = D; xf = 1; hop = 0; ratio = 1; ratioT = 1; prevTotal = 0; corr = 0; period = 256; voiced = false; yp = 0; rq.fill (1); rqW = 0; wasVoiced = false; gOff0 = 0; gT = 1; curT = -1; }
     // key: 0 = C … 11 = B · scale: 0 cromática, 1 mayor, 2 menor · speed/humanize/amount: 0–100 %
     void set (bool on_, int key_, int scale_, float speedPct, float humanPct, float amountPct, float driftPct = 0)
     { on = on_; key = key_; scale = scale_; speed = clampf (speedPct / 100.f, 0, 1); human = clampf (humanPct / 100.f, 0, 1); amt = clampf (amountPct / 100.f, 0, 1); drift = clampf (driftPct / 100.f, 0, 1); }
@@ -40,6 +41,7 @@ public:
             yb[(size_t) yp] = 0.5f * (xl + xr); yb[(size_t) (yp + W)] = yb[(size_t) yp]; yp = (yp + 1) % W;
             if (++hop >= HOP) { hop = 0; analyse(); }
             // re-muestreo: el retardo d se mueve 1−ratio por muestra; se mantiene dentro de ±1 periodo saltando periodos completos con fundido
+            ratio += (ratioT - ratio) * (1.f / HOP) * 2.f; if (std::fabs (ratioT - ratio) < 1e-7f) ratio = ratioT;   // sin escalones
             const float r = on ? ratio : 1.f;
             d += 1 - r; d2 += 1 - r;
             if (xf >= 1)
@@ -89,6 +91,7 @@ private:
                 run += s; dsum[(size_t) tau] = (float) (s * tau / (run + 1e-12));
             }
             for (int tau = minLag; tau <= maxLag; ++tau) if (dsum[(size_t) tau] < 0.15f) { while (tau + 1 <= maxLag && dsum[(size_t) tau + 1] < dsum[(size_t) tau]) ++tau; best = tau; break; }
+            if (best < 0) { int mi = minLag; for (int tau = minLag; tau <= maxLag; ++tau) if (dsum[(size_t) tau] < dsum[(size_t) mi]) mi = tau; if (dsum[(size_t) mi] < 0.32f) best = mi; }   // voz con aire
             if (best > 0)
             {
                 const float a = dsum[(size_t) best - 1], b = dsum[(size_t) best], c = best + 1 <= maxLag ? dsum[(size_t) best + 1] : b;
@@ -96,36 +99,74 @@ private:
             }
         }
         const float hopSec = (float) HOP / (float) fs;
+        float total = 0;
         if (f0 > 0)
         {
             voiced = true; period = (int) std::lround (fs / f0);
-            const float note = 69 + 12 * std::log2 (f0 / 440.f); int tgt = (int) std::lround (note);
-            if (! allowed (tgt)) { int best = tgt; float bd = 99; for (int k = -6; k <= 6; ++k) if (allowed (tgt + k) && std::fabs (note - (float) (tgt + k)) < bd) { bd = std::fabs (note - (float) (tgt + k)); best = tgt + k; } tgt = best; }   // la nota permitida más cercana
-            // DRIFT: la nota objetivo no salta, se «estira» como un bend de guitarra con curva en S
-            if (! wasVoiced) { gFrom = gTo = gPos = (float) tgt; gT = 1; }                     // inicio de frase (tras >80 ms sin voz): sin bend
-            else if ((float) tgt != gTo) { gFrom = gPos; gTo = (float) tgt; gT = 0; }            // cambio de nota: empieza el bend desde donde esté
+            float raw = 69 + 12 * std::log2 (f0 / 440.f);
+            // protección contra errores de octava: un salto de octava (típico error de detección) solo se acepta si se confirma ~15 ms
+            bool fresh = ! wasVoiced;
+            const float jd = std::fabs (raw - lastNote); const bool octaveLike = std::fabs (jd - 12) < 1.5f || std::fabs (jd - 24) < 1.5f || std::fabs (jd - 19) < 1.f;   // octava, dos octavas u octava+quinta
+            if (wasVoiced && octaveLike) { if (++octCnt < 6) raw = lastNote; else { octCnt = 0; fresh = true; } } else octCnt = 0;   // confirmado: se acepta del todo
+            // mediana de 3 lecturas (quita picos sueltos de la detección)
+            if (fresh) nh[0] = nh[1] = nh[2] = raw; else { nh[2] = nh[1]; nh[1] = nh[0]; nh[0] = raw; }
+            const float note = std::max (std::min (nh[0], nh[1]), std::min (std::max (nh[0], nh[1]), nh[2])); lastNote = note;
+            const int cand = nearestAllowed (note);
+            // nota objetivo con histéresis: solo cambia si la nueva está claramente más cerca y se mantiene ~18 ms
+            // (o de inmediato en saltos grandes). Así el vibrato cerca del límite entre notas no hace saltar la afinación.
+            bool sw = false;
+            if (! wasVoiced) { curT = cand; pendT = 0; corr = 0; gOff = 0; gT = 1; }
+            else if (cand != curT)
+            {
+                const bool clearly = std::fabs (note - (float) cand) + 0.18f < std::fabs (note - (float) curT);
+                if (clearly) { if (cand == pend) pendT += hopSec; else { pend = cand; pendT = hopSec; } if (pendT >= 0.018f || std::fabs (note - (float) curT) > 1.2f) { curT = cand; sw = true; pendT = 0; } }
+                else pendT = 0;
+            }
+            else pendT = 0;
+            // DRIFT = bend: al cambiar de nota, la afinación de salida parte de donde estaba y llega a la nueva con una curva en S.
+            // La parte de corrección normal sigue usando el RETUNE SPEED; el bend se suma aparte (no se suaviza dos veces).
             const float dur = bendSeconds (drift);
-            if (gT < 1) { gT = dur > 1e-4f ? std::min (1.f, gT + hopSec / dur) : 1.f; gPos = gFrom + (gTo - gFrom) * sCurve (gT); }
-            else gPos = gTo;
-            const float dev = note - (float) tgt;
-            const float want = (gPos - note) * amt;
+            if (sw && dur > 1e-4f)
+            {
+                const float outNow = prevOut;                                         // afinación que salía hasta ahora
+                corr = ((float) curT - note) * amt;                                   // la corrección pasa ya a la nota nueva…
+                gOff0 = juce_clampBend (outNow - (note + corr)); gT = 0;              // …y el bend cubre la diferencia (máx. ±2,5 semitonos)
+            }
+            if (gT < 1) gT = std::min (1.f, gT + hopSec / std::max (dur, 1e-4f));
+            gOff = gOff0;
             // HUMANIZE: en notas largas la corrección se relaja un poco
-            if (tgt != lastTgt) { lastTgt = tgt; held = 0; } else held += hopSec;
+            if (curT != lastTgt) { lastTgt = curT; held = 0; } else held += hopSec;
             const float tau = 0.002f + 0.35f * (1 - speed) * (1 - speed) + human * 0.25f * std::min (1.f, held / 0.6f);
-            corr += (want - corr) * (1 - std::exp (-hopSec / tau));
-            ratio = std::pow (2.f, juce_clamp2 (corr) / 12);
-            noteIn = note; noteOut = (float) tgt; centsOff = (note - (float) tgt) * 100;
-            outCents = on ? (dev + juce_clamp2 (corr)) * 100 : dev * 100; wasVoiced = true; silentT = 0;
+            corr += (((float) curT - note) * amt - corr) * (1 - std::exp (-hopSec / tau));
+            total = corr + gOff * (1 - sCurve (gT));
+            const float dev = note - (float) curT;
+            noteIn = note; noteOut = (float) curT; centsOff = dev * 100;
+            outCents = on ? (dev + juce_clamp2 (total)) * 100 : dev * 100; wasVoiced = true; silentT = 0; prevOut = note + total; prevTotal = total;
         }
-        else { voiced = false; silentT += hopSec; if (silentT > 0.08f) wasVoiced = false;   // un tropiezo breve de la detección no corta el bend
-               corr *= std::exp (-hopSec / 0.05f); ratio = std::pow (2.f, corr / 12); if (std::fabs (corr) < 1e-4f) { corr = 0; ratio = 1; } noteIn = -1; }
+        else
+        {
+            voiced = false; silentT += hopSec; if (silentT > 0.08f) wasVoiced = false;   // un tropiezo breve de la detección no corta el bend
+            if (silentT > 0.08f) { corr *= std::exp (-hopSec / 0.05f); gOff0 *= std::exp (-hopSec / 0.05f); if (std::fabs (corr) < 1e-4f) corr = 0; }   // hueco breve: se mantiene la corrección
+            total = silentT > 0.08f ? corr + gOff0 * (1 - sCurve (gT)) : prevTotal; noteIn = -1;
+        }
+        // la corrección se aplica alineada con el audio que sale
+        rq[(size_t) rqW] = std::pow (2.f, juce_clamp2 (total) / 12); rqW = (rqW + 1) % (int) rq.size();
+        ratioT = rq[(size_t) ((rqW - 1 - kAlign + (int) rq.size()) % (int) rq.size())];
     }
+    int nearestAllowed (float note) const
+    {
+        int t = (int) std::lround (note); if (allowed (t)) return t;
+        int best = t; float bd = 99; for (int k = -6; k <= 6; ++k) if (allowed (t + k) && std::fabs (note - (float) (t + k)) < bd) { bd = std::fabs (note - (float) (t + k)); best = t + k; }
+        return best;
+    }
+    static float juce_clampBend (float v) { return v < -2.5f ? -2.5f : v > 2.5f ? 2.5f : v; }
     static float juce_clamp (float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
     static float juce_clamp2 (float v) { return v < -12 ? -12 : v > 12 ? 12 : v; }
 
     double fs = 48000; std::array<std::vector<float>, 2> buf; std::vector<float> yb, dsum;
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, lastTgt = -1; float d = D, d2 = D, xf = 1, ratio = 1, corr = 0, held = 0;
-    bool on = true, voiced = false; int key = 0, scale = Chromatic; float speed = 0.5f, human = 0.2f, amt = 1, drift = 0, gFrom = 0, gTo = 0, gPos = 0, gT = 1, silentT = 1; bool wasVoiced = false; Smooth ampS;
+    bool on = true, voiced = false; int key = 0, scale = Chromatic; float speed = 0.5f, human = 0.2f, amt = 1, drift = 0, prevOut = 0, prevTotal = 0, ratioT = 1, gOff = 0, gOff0 = 0, gT = 1, silentT = 1, lastNote = 0, pendT = 0, nh[3] {}; bool wasVoiced = false;
+    int curT = -1, pend = -1, octCnt = 0, rqW = 0; static constexpr int kAlign = 0; /* medido: la detección ya llega casi justa con el audio que sale */ std::array<float, 16> rq { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 }; Smooth ampS;
 };
 
 } // namespace dn
