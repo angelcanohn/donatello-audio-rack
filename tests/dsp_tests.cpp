@@ -141,15 +141,17 @@ int main()
         Biquad lp; lp.c = makeBiquad (BqType::LowPass, 600, FS, 0.7, 0); std::vector<float> y (T); for (size_t i = 0; i < T; ++i) y[i] = lp.process (L[i]);
         int zc = 0; size_t first = 0, last = 0; for (size_t i = 48001; i < T; ++i) if (y[i - 1] < 0 && y[i] >= 0) { if (! zc) first = i; last = i; ++zc; }
         const double fo = (zc - 1) * FS / (double) (last - first); CHECK (std::fabs (1200 * std::log2 (fo / 440)) < 5, "PitchFix: 447,7 Hz → %.2f Hz (%+.1f cents de A4)", fo, 1200 * std::log2 (fo / 440));
-        // DRIFT: zona de tolerancia alrededor de la nota (no es dry/wet)
-        auto outCents = [&] (double inCents, float drift) {
-            PitchFix q; q.prepare (FS); q.set (true, 9, PitchFix::Major, 80, 0, 100, drift); const size_t TT = 48000 * 3; std::vector<float> a (TT), b; double p2 = 0;
-            for (size_t i = 0; i < TT; ++i) { p2 += 440 * std::pow (2.0, inCents / 1200) / FS; p2 -= std::floor (p2); double v = 0; for (int h = 1; h <= 8; ++h) v += std::sin (2 * kPi * h * p2) / h; a[i] = (float) (0.2 * v); } b = a; runBlocks (q, a, b);
-            Biquad f; f.c = makeBiquad (BqType::LowPass, 600, FS, 0.7, 0); std::vector<float> yy (TT); for (size_t i = 0; i < TT; ++i) yy[i] = f.process (a[i]);
-            int n = 0; size_t f0 = 0, l0 = 0; for (size_t i = 48001; i < TT; ++i) if (yy[i - 1] < 0 && yy[i] >= 0) { if (! n) f0 = i; l0 = i; ++n; }
-            return 1200 * std::log2 (((n - 1) * FS / (double) (l0 - f0)) / 440); };
-        { const double r0 = outCents (20, 0), r1 = outCents (20, 100), r2 = outCents (70, 100);
-          CHECK (std::fabs (r0) < 5 && std::fabs (r1 - 20) < 4 && std::fabs (r2) < 8, "PitchFix DRIFT: +20 ct con DRIFT 0 → %+.1f ct (corrige) · con DRIFT 100 → %+.1f ct (libre) · +70 ct con DRIFT 100 → %+.1f ct (corrige)", r0, r1, r2); }
+        // DRIFT: bend entre notas (A4 → B4 afinadas): con 0 % el salto es inmediato; con 100 % la afinación se desliza con curva en S
+        auto bendAt = [&] (float drift, double msAfter) {
+            PitchFix q; q.prepare (FS); q.set (true, 9, PitchFix::Major, 100, 0, 100, drift); const size_t TT = 48000; const size_t sw = 24000; std::vector<float> a (TT), b; double p2 = 0;
+            for (size_t i = 0; i < TT; ++i) { p2 += (i < sw ? 440.0 : 493.883) / FS; p2 -= std::floor (p2); double v = 0; for (int h = 1; h <= 6; ++h) v += std::sin (2 * kPi * h * p2) / h; a[i] = (float) (0.2 * v); } b = a; runBlocks (q, a, b);
+            Biquad f; f.c = makeBiquad (BqType::LowPass, 700, FS, 0.7, 0); std::vector<float> yy (TT); for (size_t i = 0; i < TT; ++i) yy[i] = f.process (a[i]);
+            const size_t c0 = sw + 1024 + (size_t) (msAfter * 48), c1 = c0 + 960; std::vector<double> zc;   // ventana de 20 ms (salida retrasada 1024 muestras)
+            for (size_t i = c0; i < c1; ++i) if (yy[i - 1] < 0 && yy[i] >= 0) zc.push_back ((double) i - 1 + yy[i - 1] / (yy[i - 1] - yy[i]));
+            if (zc.size() < 3) return -999.0; const double fq = (zc.size() - 1) * FS / (zc.back() - zc.front()); return 1200 * std::log2 (fq / 440); };
+        { const double r0 = bendAt (0, 60), r1 = bendAt (100, 60), e0 = bendAt (0, 450), e1 = bendAt (100, 450);
+          CHECK (r0 > 170 && r1 < 150 && r1 > 0 && std::fabs (e0 - 200) < 8 && std::fabs (e1 - 200) < 8,
+                 "PitchFix DRIFT bend A4→B4 (+200 ct): a 60 ms DRIFT 0 = %+.0f ct (salto) · DRIFT 100 = %+.0f ct (deslizando) · a 450 ms: %+.0f / %+.0f ct (llega)", r0, r1, e0, e1); }
         PitchFix z; z.prepare (FS); z.set (true, 0, 0, 50, 0, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "PitchFix 0%% = retardo exacto (dif %g)", d);
     }
     // ---------- QUAD BLEND

@@ -514,12 +514,11 @@ public:
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
-        const float zone = dn::PitchFix::zoneSemis ((float) knobs[3]->getValue() / 100.f) * 100;   // cents
+        const float dr = (float) knobs[3]->getValue() / 100.f, bendMs = dn::PitchFix::bendSeconds (dr) * 1000;
         // ---- afinador: línea de −50 a +50 cents, zona DRIFT y un círculo con la desviación de la voz
         { const auto r = graph(); g.setColour (juce::Colour (0xff1c1d20)); g.fillRoundedRectangle (r, 8);
           const float x0 = r.getX() + 16, x1 = r.getRight() - 16, cy = r.getY() + 58; auto xOf = [&] (float c) { return x0 + (x1 - x0) * (juce::jlimit (-50.f, 50.f, c) + 50) / 100; };
           g.setColour (ui::dim()); g.setFont (font (10)); g.drawText ("-50", juce::Rectangle<float> (x0 - 4, r.getY() + 8, 30, 12), juce::Justification::centredLeft); g.drawText ("+50", juce::Rectangle<float> (x1 - 26, r.getY() + 8, 30, 12), juce::Justification::centredRight);
-          if (zone > 0.5f) { g.setColour (kDrift.withAlpha (0.55f)); g.fillRoundedRectangle (xOf (-zone), cy - 3, xOf (zone) - xOf (-zone), 6, 3); }
           g.setColour (juce::Colours::white.withAlpha (0.85f)); g.fillRect (x0, cy - 0.75f, x1 - x0, 1.5f); g.fillRect (xOf (0) - 0.75f, cy - 8, 1.5f, 16.f);
           static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
           const int k = (int) std::lround (shownOut);
@@ -529,29 +528,32 @@ public:
             // marca cian: dónde queda la voz corregida
             g.setColour (kOut); g.fillRoundedRectangle (xOf (needleOut) - 1.5f, cy - 12, 3, 24, 1.5f);
             // círculo: la voz original (se rellena en cian cuando está dentro de la zona libre)
-            const float cx = xOf (needleIn), R = 15; const bool inside = std::abs (needleIn) <= std::max (zone, 3.f);
+            const float cx = xOf (needleIn), R = 15; const bool inside = std::abs (needleIn) <= 5.f;   // afinada
             g.setColour (juce::Colour (0xff141416)); g.fillEllipse (cx - R, cy - R, 2 * R, 2 * R);
             if (inside) { g.setColour (kOut.withAlpha (0.25f)); g.fillEllipse (cx - R, cy - R, 2 * R, 2 * R); }
             g.setColour (inside ? kOut : juce::Colours::white); g.drawEllipse (cx - R, cy - R, 2 * R, 2 * R, 1.6f);
             const int ct = juce::roundToInt (needleIn); g.setFont (font (10, true)); g.drawText ((ct > 0 ? "+" : "") + juce::String (ct), juce::Rectangle<float> (cx - R, cy - 6, 2 * R, 12), juce::Justification::centred);
           }
-          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voz   ▮ corregida   ▬ zona DRIFT"), juce::Rectangle<float> (r.getX(), r.getBottom() - 16, r.getWidth(), 12), juce::Justification::centred); }
+          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voz   ▮ corregida"), juce::Rectangle<float> (r.getX(), r.getBottom() - 16, r.getWidth(), 12), juce::Justification::centred); }
         // ---- etiquetas
         label (g, "RETUNE SPEED", { 0, 312, 152, 18 }, 12.5f);
         { const auto d = knobs[3]->getBounds(); label (g, "DRIFT", { d.getX() - 20, d.getBottom() + 2, d.getWidth() + 40, 16 }, 12.5f);
-          g.setColour (kDrift); g.setFont (font (11, true)); g.drawText (juce::String (juce::roundToInt (knobs[3]->getValue())) + "%  ±" + juce::String (juce::roundToInt (zone)) + " ct", juce::Rectangle<int> (d.getX() - 30, d.getBottom() + 18, d.getWidth() + 60, 14), juce::Justification::centred); }
-        // ---- mini indicador DRIFT: nota objetivo al centro, zona de tolerancia y una onda de voz (dentro = libre, fuera = se corrige)
+          g.setColour (kDrift); g.setFont (font (11, true)); g.drawText (juce::String (juce::roundToInt (knobs[3]->getValue())) + (bendMs < 1 ? juce::String ("%  sin bend") : "%  bend " + juce::String (juce::roundToInt (bendMs)) + " ms"), juce::Rectangle<int> (d.getX() - 30, d.getBottom() + 18, d.getWidth() + 60, 14), juce::Justification::centred); }
+        // ---- mini indicador DRIFT: escalones de afinación que se redondean como un bend al subir DRIFT
         { const auto m = mini(); g.setColour (juce::Colour (0xff0a0b0e)); g.fillRoundedRectangle (m, 6); g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (m, 6, 1);
-          const float cy = m.getCentreY(), half = m.getHeight() / 2 - 6, zh = half * zone / 45.f;
-          if (zh > 0.5f) { g.setColour (kDrift.withAlpha (0.22f)); g.fillRect (m.getX() + 3, cy - zh, m.getWidth() - 6, zh * 2); g.setColour (kDrift.withAlpha (0.6f)); g.drawHorizontalLine ((int) (cy - zh), m.getX() + 3, m.getRight() - 3); g.drawHorizontalLine ((int) (cy + zh), m.getX() + 3, m.getRight() - 3); }
-          g.setColour (juce::Colours::white.withAlpha (0.6f)); g.drawHorizontalLine ((int) cy, m.getX() + 3, m.getRight() - 3);
-          for (int i = 0; i < 60; ++i)
+          const auto in = m.reduced (5, 10); const float lv[3] = { 0.f, 1.f, 0.5f };                    // nota baja → alta → media
+          auto yOf = [&] (float l) { return in.getBottom() - l * in.getHeight(); };
+          g.setColour (juce::Colours::white.withAlpha (0.07f)); for (float l : { 0.f, 0.5f, 1.f }) g.drawHorizontalLine ((int) yOf (l), in.getX(), in.getRight());
+          const float edges[2] = { 0.3f, 0.66f }, bw = 0.26f * std::pow (dr, 0.8f);                    // ancho del bend en la curva
+          juce::Path p;
+          for (int i = 0; i <= 80; ++i)
           {
-            const float u0 = (float) i / 60, u1 = (float) (i + 1) / 60; auto yw = [&] (float u) { return cy - half * 0.8f * std::sin (u * 9.4f) * (0.55f + 0.45f * std::sin (u * 2.3f + 1)); };
-            const float y0 = yw (u0), y1 = yw (u1); const bool inside = std::abs (y0 - cy) <= zh + 0.5f;
-            g.setColour (inside ? kOut : kIn.withAlpha (0.55f)); g.drawLine (m.getX() + 4 + u0 * (m.getWidth() - 8), y0, m.getX() + 4 + u1 * (m.getWidth() - 8), y1, inside ? 1.8f : 1.2f);
+            const float u = (float) i / 80; float l = lv[0];
+            for (int e = 0; e < 2; ++e) { const float t = bw < 1e-3f ? (u >= edges[e] ? 1.f : 0.f) : dn::PitchFix::sCurve ((u - edges[e]) / bw + 0.5f); l += (lv[e + 1] - lv[e]) * t; }
+            const auto pt = juce::Point<float> (in.getX() + u * in.getWidth(), yOf (l)); i ? p.lineTo (pt) : p.startNewSubPath (pt);
           }
-          g.setColour (ui::dim()); g.setFont (font (8.5f)); g.drawText ("ZONA LIBRE", m.withY (m.getBottom() + 1).withHeight (11), juce::Justification::centred); }
+          g.setColour (juce::Colour (0xffa0a3aa).interpolatedWith (kDrift, std::min (1.f, dr * 1.4f))); g.strokePath (p, juce::PathStrokeType (2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+          g.setColour (ui::dim()); g.setFont (font (8.5f)); g.drawText (dr < 0.01f ? juce::String::fromUTF8 ("ROBÓTICO") : juce::String ("BEND"), m.withY (m.getBottom() + 1).withHeight (11), juce::Justification::centred); }
         const int w = getWidth() / 2; label (g, "KEY", { 0, 332, w, 16 }, 12); label (g, "SCALE", { w, 332, w, 16 }, 12);
         label (g, "HUMANIZE", { 0, 444, w, 14 }, 11); label (g, "AMOUNT", { w, 444, w, 14 }, 11);
     }
