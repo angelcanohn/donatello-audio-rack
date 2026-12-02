@@ -24,7 +24,8 @@ inline const std::vector<TypeInfo>& catalog()
             { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 2000, 1, 80, 0.3f },
             { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
             { "lcSl", "Low Cut Slope", 0, 2, 1, 0 }, { "hcSl", "High Cut Slope", 0, 2, 1, 0 } } },
-        { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffd9674a, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
+        { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffd9674a, 250, false, false,   // retirado (INPUT cumple esa función)
+            { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
             { "low", "Low", -16, 16, 0.1f, 0 }, { "mid", "Mid", -16, 16, 0.1f, 0 }, { "high", "High", -16, 16, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::PitchFix,"pf", "PITCH FIX", "NOTE TUNE", 0xff5aaee8, 320, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 100 },
             { "speed", "Speed", 0, 100, 0.1f, 60 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 }, { "sens", "Sensitivity", 0, 100, 0.1f, 50 },
@@ -48,9 +49,9 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "en", "Energy", 0, 100, 0.1f, 0 }, { "wa", "Warmth", 0, 100, 0.1f, 0 }, { "bo", "Body", 0, 100, 0.1f, 0 }, { "pu", "Punch", 0, 100, 0.1f, 0 },
             { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "drive", "Drive", 0, 30, 0.1f, 12 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        // sin "out" al final: después del limitador no se añade ganancia (el techo se respeta)
+        // OUT GAIN del limitador solo baja (−24…0 dB): compensa el GAIN sin pasar nunca del techo
         { Type::Limiter, "lm", "LIMITER", "BRICKWALL", 0xffef4444, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
-            { "gain", "Gain", 0, 24, 0.1f, 0 }, { "ceil", "Ceiling", -12, 0, 0.1f, -1 }, { "rel", "Release", 10, 1000, 1, 100, 0.4f } } },
+            { "gain", "Gain", 0, 24, 0.1f, 0 }, { "ceil", "Ceiling", -12, 0, 0.1f, -1 }, { "rel", "Release", 10, 1000, 1, 100, 0.4f }, { "out", "Out Gain", -24, 0, 0.01f, 0 } } },
         { Type::HardTune,"ht", "URBAN TUNE", "HARD TUNE", 0xffd946ef, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "robot", "Robot", 0, 100, 0.1f, 100 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 },
             { "amt", "Amount", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
@@ -59,7 +60,7 @@ inline const std::vector<TypeInfo>& catalog()
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::Preamp, Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Limiter, Type::Output }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Limiter, Type::Output }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {

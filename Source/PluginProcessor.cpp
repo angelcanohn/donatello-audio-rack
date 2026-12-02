@@ -260,7 +260,9 @@ void DonatelloRackProcessor::restoreState (const juce::ValueTree& t)
 {
     if (! t.hasType (apvts.state.getType())) return;
     apvts.state.removeListener (this); apvts.replaceState (t); apvts.state.addListener (this);
-    currentPreset = t.getProperty ("preset", "Default").toString(); chainTree(); publishChain();
+    currentPreset = t.getProperty ("preset", "Default").toString();
+    { auto c = chainTree(); for (int i = c.getNumChildren(); --i >= 0;) { const int ty = (int) c.getChild (i)["type"]; if (ty <= 0 || ty >= kTypes || ! info ((Type) ty).available) c.removeChild (i, nullptr); } }   // módulos retirados
+    publishChain();
     if (auto* ed = dynamic_cast<juce::Component*> (getActiveEditor())) ed->postCommandMessage (1);
 }
 void DonatelloRackProcessor::getStateInformation (juce::MemoryBlock& d) { if (auto x = captureState().createXml()) copyXmlToBinary (*x, d); }

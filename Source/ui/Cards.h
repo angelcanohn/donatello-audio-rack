@@ -714,7 +714,7 @@ public:
         const float r = isOn() ? proc.grLim[slot.inst].exchange (0.f) : 0.f;
         gr = r > gr ? r : std::max (r, gr - 0.5f);
         if (gr >= hold || juce::Time::getMillisecondCounter() - holdT > 1500) { hold = gr; holdT = juce::Time::getMillisecondCounter(); }
-        repaint (0, 250, getWidth(), 76); repaint (0, 440, getWidth(), 30);
+        repaint (0, 250, getWidth(), 76); repaint (0, 424, getWidth(), 28);
     }
     void paint (juce::Graphics& g) override
     {
@@ -730,7 +730,7 @@ public:
         if (hold > 0.3f) { g.setColour (juce::Colours::white); g.fillRect (m.getRight() - juce::jmin (hold, 20.f) * sw - 1, m.getY() - 3, 2.f, m.getHeight() + 6); }
         g.setFont (font (9)); g.setColour (ui::dim()); for (int d : { 0, 5, 10, 15, 20 }) g.drawText (d ? juce::String (-d) : juce::String ("0"), juce::Rectangle<float> (m.getRight() - (float) d * sw - 14, m.getBottom() + 3, 28, 11), juce::Justification::centred);
         label (g, "CEILING", { getWidth() / 4 - 50, 396, 100, 16 }, 11.5f); label (g, "RELEASE", { 3 * getWidth() / 4 - 50, 396, 100, 16 }, 11.5f);
-        label (g, juce::String::fromUTF8 ("−") + juce::String (hold, 1) + " dB  ·  techo " + juce::String (knobs[1]->getValue(), 1) + " dB", { 0, 446, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), true);
+        label (g, juce::String::fromUTF8 ("−") + juce::String (hold, 1) + " dB  ·  techo " + juce::String (knobs[1]->getValue(), 1) + " dB", { 0, 428, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), true);
     }
 private:
     float gr = 0, hold = 0; juce::uint32 holdT = 0;
