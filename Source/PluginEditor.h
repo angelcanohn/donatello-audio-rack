@@ -29,6 +29,14 @@ private:
     void presetMenu();
     void stepPreset (int d);
     juce::Rectangle<int> flowArea() const { return { 16, getHeight() - 74, getWidth() - 32, 58 }; }
+    juce::Rectangle<int> railArea() const { return { getWidth() - 56, 84, 48, getHeight() - 84 - 96 }; }
+    std::array<juce::Rectangle<float>, 3> railButtons() const;
+    void goTo (int pos);
+    void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    std::vector<std::pair<juce::Rectangle<float>, int>> chipHits; float flowScroll = 0, flowMax = 0, downScroll = 0;
+    int animTarget = -1, hoverRail = -1, hoverChip = -9, downView = 0, dragMode = 0; bool dragged = false;
 
     DonatelloRackProcessor& proc; ui::Look look;
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker;
@@ -44,7 +52,7 @@ private:
 class DonatelloRackEditor : public juce::AudioProcessorEditor
 {
 public:
-    static constexpr int kBaseH = 700;
+    static constexpr int kBaseH = 708;
     explicit DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p), root (p)
     {
         addAndMakeVisible (root);

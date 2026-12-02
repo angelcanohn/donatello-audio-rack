@@ -91,13 +91,26 @@ int main()
         const double f = goertzel (A, 24000, 48000, 100), h2 = 20 * std::log10 (goertzel (A, 24000, 48000, 200) / f), h3 = 20 * std::log10 (goertzel (A, 24000, 48000, 300) / f);
         CHECK (h2 > -60 && h2 < -25 && h3 > -60 && h3 < -25, "Preamp +20 dB: armónicos H2 %.1f / H3 %.1f dB (color analógico, sin distorsión dura)", h2, h3);
     }
-    // ---------- HARMONICS (saturador)
+    // ---------- HARMONICS (excitador tipo compander: MIX + FOCUS)
     {
-        Exciter x; x.prepare (FS); x.set (true, 0, 12, true, true, true); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "Harmonics MIX 0%% intacto (dif %g)", d);
-        auto thd = [&] (float drv, bool tube) { Exciter e; e.prepare (FS); e.set (true, 100, drv, tube, false, false); std::vector<float> s (48000), t; for (size_t i = 0; i < s.size(); ++i) s[i] = 0.3f * (float) std::sin (2 * kPi * 200 * i / FS); t = s; runBlocks (e, s, t);
-            const double f = goertzel (s, 24000, 48000, 200); double h = 0; for (int k = 2; k <= 9; ++k) h += std::pow (goertzel (s, 24000, 48000, 200 * k), 2); return 100 * std::sqrt (h) / f; };
-        const double a = thd (0, true), b = thd (8, true), c = thd (16, true), e = thd (24, true);
-        CHECK (a < b && b < c && c < e && e > 20, "Harmonics: THD sube con el DRIVE (0 dB %.1f%% · 8 dB %.1f%% · 16 dB %.1f%% · 24 dB %.1f%%)", a, b, c, e);
+        auto sin1 = [] (double f, float a, size_t n) { std::vector<float> v (n); for (size_t i = 0; i < n; ++i) v[i] = a * (float) std::sin (2 * kPi * f * i / FS); return v; };
+        { Exciter x; x.prepare (FS); x.set (true, 0, 3000); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 48; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i - 48])); CHECK (d == 0, "Harmonics MIX 0%% = original exacta retrasada %d muestras (dif %g)", Exciter::latency(), d); }
+        auto run = [&] (float mix, float focus, double f, float amp) { Exciter e; e.prepare (FS); e.set (true, mix, focus); auto s = sin1 (f, amp, 96000), t = s; runBlocks (e, s, t); return s; };
+        auto rel = [&] (const std::vector<float>& s, double f0, double f) { return 20 * std::log10 (goertzel (s, 48000, 96000, f) / goertzel (s, 48000, 96000, f0)); };
+        const auto a = run (100, 3000, 3000, 0.18f), h = run (50, 3000, 3000, 0.18f);
+        const double h2 = rel (a, 3000, 6000), h3 = rel (a, 3000, 9000), h2m = rel (h, 3000, 6000);
+        CHECK (h2 > -32 && h2 < -12 && h3 < h2 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
+        // FOCUS selecciona de dónde nacen los armónicos (no es un EQ)
+        const double inF = rel (run (100, 1000, 1000, 0.18f), 1000, 2000), outF = rel (run (100, 8000, 1000, 0.18f), 1000, 2000);
+        CHECK (inF - outF > 12, "Harmonics FOCUS: 1 kHz con FOCUS 1k %.1f dB vs FOCUS 8k %.1f dB de 2.º armónico", inF, outF);
+        const double fund = 20 * std::log10 (goertzel (run (100, 8000, 1000, 0.18f), 48000, 96000, 1000) / goertzel (sin1 (1000, 0.18f, 96000), 48000, 96000, 1000));
+        CHECK (std::fabs (fund) < 0.5, "Harmonics FOCUS no ecualiza: fundamental a 1 kHz %+.2f dB", fund);
+        // sin aliasing con FOCUS 12k: 10 kHz → armónicos 20 k (bien), 30 k→18 k y 40 k→8 k (alias, deben ser inaudibles)
+        const auto z = run (100, 12000, 10000, 0.25f); const double al1 = rel (z, 10000, 18000), al2 = rel (z, 10000, 8000);
+        CHECK (al1 < -70 && al2 < -70, "Harmonics FOCUS 12k sin aliasing: 18 kHz %.1f dB, 8 kHz %.1f dB", al1, al2);
+        // compensación de volumen con ruido
+        { Exciter e; e.prepare (FS); e.set (true, 100, 5000); auto L = noise (96000 * 2, .25f), R = L, L0 = L; runBlocks (e, L, R);
+          const double dv = rmsDb (L, 96000, L.size()) - rmsDb (L0, 96000, L0.size()); CHECK (std::fabs (dv) < 0.6, "Harmonics MIX 100%% mantiene el volumen (%+.2f dB)", dv); }
     }
     // ---------- NOISE REDUCTION
     {

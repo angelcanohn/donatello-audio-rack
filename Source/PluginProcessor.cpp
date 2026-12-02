@@ -92,7 +92,7 @@ void DonatelloRackProcessor::publishChain()
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
     published.store (w); notify();
-    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : 0;
+    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
     if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION / QUAD BLEND
 }
 
@@ -166,7 +166,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
     {
         case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 1), v (s.type, i, 4), v (s.type, i, 5)); pf[i].process (L, R, n); break;
-        case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3) > 0.5f, v (s.type, i, 4) > 0.5f, v (s.type, i, 5) > 0.5f); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); break;
+        case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); break;
         case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1), v (s.type, i, 2)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
         case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;

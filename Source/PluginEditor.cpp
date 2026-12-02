@@ -35,7 +35,7 @@ public:
     RackContent (DonatelloRackProcessor& p, RackRoot& e) : proc (p), ed (e) {}
     void rebuild (int h)
     {
-        cards.clear(); gaps.clear(); add.reset(); cardH = h;
+        cards.clear(); gaps.clear(); add.reset(); cardH = h - kTop;
         auto ch = proc.getChain(); std::map<int, int> count; for (auto& s : ch) count[(int) s.type]++;
         cards.push_back (ui::makeCard (proc, { Type::Input, 0 }, -1));
         for (int i = 0; i < (int) ch.size(); ++i) if (auto c = ui::makeCard (proc, ch[(size_t) i], i)) { c->instCount = count[(int) ch[(size_t) i].type]; cards.push_back (std::move (c)); }
@@ -55,13 +55,18 @@ public:
         int x = 12;
         for (size_t i = 0; i < cards.size(); ++i)
         {
-            const int w = info (cards[i]->slot.type).width; cards[i]->setBounds (x, 0, w, cardH); x += w;
-            if (i < gaps.size()) { gaps[i]->setBounds (x, cardH / 2 - 40, 26, 80); x += 26; }
+            const int w = info (cards[i]->slot.type).width; cards[i]->setBounds (x, kTop, w, cardH); x += w;
+            if (i < gaps.size()) { gaps[i]->setBounds (x, kTop + cardH / 2 - 40, 26, 80); x += 26; }
         }
-        add->setBounds (x + 6, 0, 104, cardH); x += 120;
-        setSize (x, cardH);
+        add->setBounds (x + 6, kTop, 104, cardH); x += 120;
+        setSize (x, cardH + kTop);
     }
     void tick() { for (auto& c : cards) c->tick(); }
+    static constexpr int kTop = 16;   // franja libre sobre las tarjetas: la mano arrastra el rack desde ahí
+    // navegación: posición de una tarjeta (−1 = INPUT) y selección
+    juce::Rectangle<int> cardBounds (int pos) const { const size_t i = (size_t) (pos + 1); return i < cards.size() ? cards[i]->getBounds() : juce::Rectangle<int>(); }
+    juce::Rectangle<int> addBounds() const { return add ? add->getBounds() : juce::Rectangle<int>(); }
+    void select (int pos) { ed.selected = pos; for (auto& k : cards) { k->selected = k->position == pos; k->repaint(); } }
     // ---- reordenar arrastrando
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("move:"); }
     int dropIndex (int x) const
@@ -93,7 +98,7 @@ public:
     void paintOverChildren (juce::Graphics& g) override
     {
         if (marker < 0) return; const auto& c = cards[(size_t) marker]; const float x = (float) c->getRight() + 13;
-        g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, 10, 4, (float) cardH - 20, 2);
+        g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, (float) kTop + 10, 4, (float) cardH - 20, 2);
     }
 private:
     DonatelloRackProcessor& proc; RackRoot& ed; std::vector<std::unique_ptr<ui::ModuleCard>> cards; std::vector<std::unique_ptr<AddButton>> gaps; std::unique_ptr<AddButton> add; int cardH = 500, marker = -1, panView = 0, panX = 0; bool dragging = false; juce::Point<int> lastDrag;
@@ -214,8 +219,8 @@ static void art (G& g, Type t, R r, C c, float tm)
     }
 }
 static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Auto-Tune"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturator"; case Type::NoiseRed: return "Denoise"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; default: return ""; } }
-static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffc76bff); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); default: return juce::Colour (info (t).colour); } }
+static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Auto-Tune"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Harmonic Exciter"; case Type::NoiseRed: return "Denoise"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; default: return ""; } }
+static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); default: return juce::Colour (info (t).colour); } }
 }
 
 class ModulePicker : public juce::Component, private juce::Timer
@@ -345,6 +350,61 @@ void RackRoot::timerCallback()
     content->tick();
     if (toastUntil && juce::Time::getMillisecondCounter() > toastUntil) { toastUntil = 0; repaint(); }
     static int k = 0; if (++k % 6 == 0) repaint (flowArea());
+    // desplazamiento suave al saltar a un módulo
+    if (animTarget >= 0)
+    {
+        const int x = view.getViewPositionX(), d = animTarget - x;
+        if (std::abs (d) <= 2) { view.setViewPosition (animTarget, 0); animTarget = -1; } else view.setViewPosition (x + (int) std::round (d * 0.35), 0);
+        repaint (flowArea());
+    }
+}
+
+// salta a un módulo (−1 = INPUT, n = botón de añadir al final) y lo selecciona
+void RackRoot::goTo (int pos)
+{
+    const auto n = (int) proc.getChain().size(); const auto r = pos >= n ? content->addBounds() : content->cardBounds (pos);
+    if (r.isEmpty()) return;
+    animTarget = juce::jlimit (0, juce::jmax (0, content->getWidth() - view.getViewWidth()), r.getCentreX() - view.getViewWidth() / 2);
+    if (pos < n) { content->select (pos); repaint(); }
+}
+std::array<juce::Rectangle<float>, 3> RackRoot::railButtons() const
+{
+    const auto r = railArea().toFloat(); const float s = 38, cx = r.getCentreX(), cy = r.getCentreY();
+    return { juce::Rectangle<float> (s, s).withCentre ({ cx, cy - 70 }), juce::Rectangle<float> (s, s).withCentre ({ cx, cy - 20 }), juce::Rectangle<float> (s + 4, s + 4).withCentre ({ cx, cy + 46 }) };
+}
+void RackRoot::mouseMove (const juce::MouseEvent& e)
+{
+    int h = -1; auto rb = railButtons(); for (int i = 0; i < 3; ++i) if (rb[(size_t) i].contains (e.position)) h = i;
+    int hc = -1; for (auto& c : chipHits) if (c.first.contains (e.position)) hc = c.second;
+    if (h != hoverRail || hc != hoverChip) { hoverRail = h; hoverChip = hc; repaint (railArea()); repaint (flowArea()); }
+    const bool onStrip = e.position.y > 80 && e.position.y < (float) view.getY() + 2;
+    setMouseCursor (h >= 0 || hc != -9 ? juce::MouseCursor::PointingHandCursor : flowArea().contains (e.getPosition()) && flowMax > 0 ? juce::MouseCursor::DraggingHandCursor : onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+}
+void RackRoot::mouseExit (const juce::MouseEvent&) { hoverRail = -1; hoverChip = -9; repaint (railArea()); repaint (flowArea()); }
+void RackRoot::mouseDown (const juce::MouseEvent& e)
+{
+    downScroll = flowScroll; downView = view.getViewPositionX(); dragged = false; animTarget = -1;
+    dragMode = flowArea().contains (e.getPosition()) ? 1 : (e.position.y > 80 && e.position.y < (float) view.getY() + 2) ? 2 : 0;
+}
+void RackRoot::mouseDrag (const juce::MouseEvent& e)
+{
+    if (std::abs (e.getDistanceFromDragStartX()) > 4) dragged = true;
+    if (dragMode == 1 && flowMax > 0) { flowScroll = juce::jlimit (0.f, flowMax, downScroll - (float) e.getDistanceFromDragStartX()); repaint (flowArea()); }
+    else if (dragMode == 1 || dragMode == 2) view.setViewPosition (downView - e.getDistanceFromDragStartX(), 0);
+}
+void RackRoot::mouseUp (const juce::MouseEvent& e)
+{
+    if (dragged) return;
+    auto rb = railButtons();
+    if (rb[0].contains (e.position)) { goTo (-1); return; }
+    if (rb[1].contains (e.position)) { goTo ((int) proc.getChain().size()); return; }
+    if (rb[2].contains (e.position)) { openPicker ((int) proc.getChain().size()); return; }
+    for (auto& c : chipHits) if (c.first.contains (e.position)) { if (c.second == -9) continue; if (c.second == 1000) openPicker ((int) proc.getChain().size()); else goTo (c.second); return; }
+}
+void RackRoot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (flowArea().contains (e.getPosition()) && flowMax > 0) { flowScroll = juce::jlimit (0.f, flowMax, flowScroll - (w.deltaX + w.deltaY) * 220); repaint (flowArea()); return; }
+    if (view.getBounds().contains (e.getPosition())) view.mouseWheelMove (e.getEventRelativeTo (&view), w);
 }
 
 void RackRoot::resized()
@@ -352,7 +412,7 @@ void RackRoot::resized()
     auto top = getLocalBounds().removeFromTop (84).reduced (24, 20);
     more.setBounds (top.removeFromRight (44)); top.removeFromRight (16); ab.setBounds (top.removeFromRight (84)); top.removeFromRight (16);
     next.setBounds (top.removeFromRight (40)); prev.setBounds (top.removeFromRight (40)); top.removeFromRight (12); presets.setBounds (top.removeFromRight (juce::jlimit (150, 280, getWidth() - 780)));
-    view.setBounds (4, 92, getWidth() - 8, getHeight() - 92 - 86);
+    view.setBounds (4, 82, getWidth() - 8 - 58, getHeight() - 82 - 86);
     if (picker) picker->setBounds (getLocalBounds());
     rebuild();
 }
@@ -380,22 +440,58 @@ void RackRoot::paint (juce::Graphics& g)
     g.setOpacity (1.0f); if (logo.isValid()) g.drawImage (logo, { 34, 24, 50, 43 }, juce::RectanglePlacement::centred);
     ui::spacedText (g, "DONATELLO", { 100, 26, 0, 42 }, 30, 2.2f, ui::text(), true);
     { const float dw = ui::font (30, true).getStringWidthFloat ("DONATELLO") + 2.2f * 8; ui::spacedText (g, "/   AUDIO RACK", { 100 + dw + 18, 28, 0, 40 }, 21, 2.4f, ui::dim()); }
-    // flujo de señal
+    // barra lateral: ir al principio · ir al final · añadir al final
+    {
+        const auto ra = railArea().toFloat(); juce::ColourGradient rg (juce::Colour (0xff1d1f24), ra.getX(), ra.getY(), juce::Colour (0xff141518), ra.getX(), ra.getBottom(), false); g.setGradientFill (rg); g.fillRoundedRectangle (ra, 12);
+        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (ra, 12, 1);
+        auto rb = railButtons(); const char* lab[3] = { "INICIO", "FINAL", "" };
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto r = rb[(size_t) i]; const bool h = hoverRail == i; const auto acc = i == 2 ? juce::Colour (0xff8b5cf6) : ui::text();
+            if (i == 2) { juce::Path pp; pp.addEllipse (r); ui::glowStroke (g, pp, acc.withAlpha (h ? 1.f : 0.7f), 1.6f, h ? 12 : 6); g.setColour (acc.withAlpha (h ? 0.3f : 0.15f)); g.fillEllipse (r); }
+            else { g.setColour (juce::Colour (h ? 0xff30333a : 0xff23262c)); g.fillRoundedRectangle (r, 10); g.setColour (juce::Colours::white.withAlpha (h ? 0.3f : 0.12f)); g.drawRoundedRectangle (r, 10, 1); }
+            g.setColour (h ? juce::Colours::white : ui::text().withAlpha (0.85f)); const auto c = r.getCentre();
+            if (i == 2) { g.drawLine (c.x - 9, c.y, c.x + 9, c.y, 2.4f); g.drawLine (c.x, c.y - 9, c.x, c.y + 9, 2.4f); }
+            else { const float d = i == 0 ? -1.f : 1.f; juce::Path ar; ar.startNewSubPath (c.x - 5 * d, c.y - 7); ar.lineTo (c.x + 3 * d, c.y); ar.lineTo (c.x - 5 * d, c.y + 7); g.strokePath (ar, juce::PathStrokeType (2.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)); g.drawLine (c.x + 7 * d, c.y - 8, c.x + 7 * d, c.y + 8, 2.2f); }
+            g.setColour (ui::dim()); g.setFont (ui::font (8.5f, true)); g.drawText (i == 2 ? juce::String::fromUTF8 ("AÑADIR") : juce::String (lab[i]), juce::Rectangle<float> (ra.getX(), r.getBottom() + 2, ra.getWidth(), 12), juce::Justification::centred);
+        }
+    }
+    // flujo de señal: navegación rápida (clic = ir al módulo · arrastrar o rueda = desplazar si no caben)
     const auto fa = flowArea().toFloat(); g.setColour (juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
     ui::spacedText (g, "SIGNAL FLOW", { fa.getX() + 22, fa.getY(), 0, fa.getHeight() }, 15, 1.6f, ui::text().withAlpha (0.8f));
-    float x = fa.getX() + 168; auto ch = proc.getChain(); std::vector<Slot> all { { Type::Input, 0 } }; all.insert (all.end(), ch.begin(), ch.end());
-    for (size_t i = 0; i < all.size(); ++i)
+    chipHits.clear();
     {
-        const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true;
-        if (all[i].type != Type::Input) if (auto* pp = proc.param (all[i].type, all[i].inst, "on")) on = pp->getValue() > 0.5f;
-        juce::String nm (T.name); const float w = ui::font (14).getStringWidthFloat (nm) + 44; if (x + w > fa.getRight() - 10) { g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("…"), (int) x, (int) fa.getY(), 30, (int) fa.getHeight(), juce::Justification::centred); break; }
-        const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 17, w, 34);
-        const bool sel = (int) i - 1 == selected;
-        { juce::ColourGradient cg (juce::Colour (0xff2c2f36), 0, r.getY(), juce::Colour (0xff1e2024), 0, r.getBottom(), false); g.setGradientFill (cg); g.fillRoundedRectangle (r, 9); }
-        if (sel) { juce::Path pp; pp.addRoundedRectangle (r, 9); ui::glowStroke (g, pp, c, 1.6f, 8); g.setColour (c.withAlpha (0.12f)); g.fillRoundedRectangle (r, 9); }
-        else { g.setColour (juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (r, 9, 1); }
-        g.setColour (on ? ui::text() : ui::dim()); g.setFont (ui::font (14)); g.drawText (nm, r, juce::Justification::centred);
-        x += w; if (i + 1 < all.size()) { g.setColour (ui::dim()); g.setFont (ui::font (18)); g.drawText (juce::String::fromUTF8 ("→"), (int) x, (int) fa.getY(), 34, (int) fa.getHeight(), juce::Justification::centred); x += 34; }
+        auto ch = proc.getChain(); std::vector<Slot> all { { Type::Input, 0 } }; all.insert (all.end(), ch.begin(), ch.end());
+        const juce::Rectangle<float> clip (fa.getX() + 160, fa.getY(), fa.getWidth() - 170, fa.getHeight());
+        // ancho total para saber si hace falta desplazar
+        float total = 0; for (size_t i = 0; i < all.size(); ++i) total += ui::font (14).getStringWidthFloat (info (all[i].type).name) + 34 + 28; total += 40;
+        flowMax = juce::jmax (0.f, total - clip.getWidth() + 8); flowScroll = juce::jlimit (0.f, flowMax, flowScroll);
+        const int vx = view.getViewPositionX(), vw = view.getViewWidth();
+        g.saveState(); g.reduceClipRegion (clip.toNearestInt());
+        float x = clip.getX() + 6 - flowScroll;
+        for (size_t i = 0; i < all.size(); ++i)
+        {
+            const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true; const int pos = (int) i - 1;
+            if (all[i].type != Type::Input) if (auto* pp = proc.param (all[i].type, all[i].inst, "on")) on = pp->getValue() > 0.5f;
+            juce::String nm (T.name); const float w = ui::font (14).getStringWidthFloat (nm) + 34;
+            const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 17, w, 34);
+            const auto cb = content->cardBounds (pos); const bool vis = cb.getRight() > vx && cb.getX() < vx + vw;   // la tarjeta se ve ahora mismo
+            const bool sel = pos == selected, hov = pos == hoverChip;
+            { juce::ColourGradient cg (juce::Colour (hov ? 0xff363a42 : vis ? 0xff30333a : 0xff25282d), 0, r.getY(), juce::Colour (hov ? 0xff272a30 : vis ? 0xff222428 : 0xff1b1d21), 0, r.getBottom(), false); g.setGradientFill (cg); g.fillRoundedRectangle (r, 9); }
+            if (sel) { juce::Path pp; pp.addRoundedRectangle (r, 9); ui::glowStroke (g, pp, c, 1.6f, 8); g.setColour (c.withAlpha (0.12f)); g.fillRoundedRectangle (r, 9); }
+            else { g.setColour (juce::Colours::white.withAlpha (vis ? 0.2f : 0.08f)); g.drawRoundedRectangle (r, 9, 1); }
+            if (vis) { g.setColour (c.withAlpha (0.8f)); g.fillRoundedRectangle (r.getCentreX() - 8, r.getBottom() - 4, 16, 2.f, 1); }
+            g.setColour (on ? (vis ? ui::text() : ui::text().withAlpha (0.7f)) : ui::dim()); g.setFont (ui::font (14)); g.drawText (nm, r, juce::Justification::centred);
+            if (r.intersects (clip)) chipHits.push_back ({ r.getIntersection (clip), pos });
+            x += w; g.setColour (ui::dim()); g.setFont (ui::font (16)); g.drawText (juce::String::fromUTF8 ("→"), (int) x, (int) fa.getY(), 28, (int) fa.getHeight(), juce::Justification::centred); x += 28;
+        }
+        // «+» al final de la cadena
+        { const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 15, 30, 30); const bool hov = hoverChip == 1000; g.setColour (juce::Colour (0xff8b5cf6).withAlpha (hov ? 0.35f : 0.18f)); g.fillEllipse (r); g.setColour (juce::Colour (0xffb79cff)); g.drawEllipse (r, 1.2f);
+          const auto c = r.getCentre(); g.drawLine (c.x - 6, c.y, c.x + 6, c.y, 2); g.drawLine (c.x, c.y - 6, c.x, c.y + 6, 2); if (r.intersects (clip)) chipHits.push_back ({ r.getIntersection (clip), 1000 }); }
+        g.restoreState();
+        // bordes difuminados cuando hay más chips fuera de la vista
+        if (flowScroll > 1) { juce::ColourGradient fg (juce::Colour (0xff1a1c20), clip.getX(), 0, juce::Colour (0x001a1c20), clip.getX() + 30, 0, false); g.setGradientFill (fg); g.fillRect (clip.withWidth (30)); }
+        if (flowScroll < flowMax - 1) { juce::ColourGradient fg (juce::Colour (0x001a1c20), clip.getRight() - 30, 0, juce::Colour (0xff1a1c20), clip.getRight(), 0, false); g.setGradientFill (fg); g.fillRect (clip.withTrimmedLeft (clip.getWidth() - 30)); }
     }
     if (toastUntil)
     {
