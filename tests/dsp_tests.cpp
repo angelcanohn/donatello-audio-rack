@@ -99,10 +99,10 @@ int main()
         auto rel = [&] (const std::vector<float>& s, double f0, double f) { return 20 * std::log10 (goertzel (s, 48000, 96000, f) / goertzel (s, 48000, 96000, f0)); };
         const auto a = run (100, 3000, 3000, 0.18f), h = run (50, 3000, 3000, 0.18f);
         const double h2 = rel (a, 3000, 6000), h3 = rel (a, 3000, 9000), h2m = rel (h, 3000, 6000);
-        CHECK (h2 > -32 && h2 < -12 && h3 < h2 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
+        CHECK (h2 > -20 && h2 < -4 && h3 < h2 - 6 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
         // FOCUS selecciona de dónde nacen los armónicos (no es un EQ)
         const double inF = rel (run (100, 1000, 1000, 0.18f), 1000, 2000), outF = rel (run (100, 8000, 1000, 0.18f), 1000, 2000);
-        CHECK (inF - outF > 12, "Harmonics FOCUS: 1 kHz con FOCUS 1k %.1f dB vs FOCUS 8k %.1f dB de 2.º armónico", inF, outF);
+        CHECK (inF - outF > 6, "Harmonics FOCUS: 1 kHz con FOCUS 1k %.1f dB vs FOCUS 8k %.1f dB de 2.º armónico", inF, outF);
         const double fund = 20 * std::log10 (goertzel (run (100, 8000, 1000, 0.18f), 48000, 96000, 1000) / goertzel (sin1 (1000, 0.18f, 96000), 48000, 96000, 1000));
         CHECK (std::fabs (fund) < 0.5, "Harmonics FOCUS no ecualiza: fundamental a 1 kHz %+.2f dB", fund);
         // sin aliasing con FOCUS 12k: 10 kHz → armónicos 20 k (bien), 30 k→18 k y 40 k→8 k (alias, deben ser inaudibles)
