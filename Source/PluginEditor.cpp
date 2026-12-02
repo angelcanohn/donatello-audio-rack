@@ -246,7 +246,7 @@ public:
     juce::Rectangle<float> panel() const { const float w = std::min ((float) getWidth() - 40, 1180.f); return getLocalBounds().toFloat().withSizeKeepingCentre (w, std::min ((float) getHeight() - 30, w * 0.47f)); }
     juce::Rectangle<float> closeBtn() const { const auto p = panel(); return { p.getRight() - 58, p.getY() + 28, 30, 30 }; }
     std::vector<Type> list() const { return pickerOrder(); }
-    juce::Rectangle<float> tile (int i) const { const auto p = panel().reduced (28).withTrimmedTop (76); const float gx = 20, gy = 18, w = (p.getWidth() - 3 * gx) / 4, h = (p.getHeight() - 2 * gy) / 3; return { p.getX() + (float) (i % 4) * (w + gx), p.getY() + (float) (i / 4) * (h + gy), w, h }; }
+    juce::Rectangle<float> tile (int i) const { const auto p = panel().reduced (28).withTrimmedTop (76); const int rows = juce::jmax (1, ((int) list().size() + 3) / 4); const float gx = 20, gy = 18, w = (p.getWidth() - 3 * gx) / 4, h = (p.getHeight() - (float) (rows - 1) * gy) / (float) rows;   // filas según cuántos módulos hay return { p.getX() + (float) (i % 4) * (w + gx), p.getY() + (float) (i / 4) * (h + gy), w, h }; }
     bool can (Type t) const { return info (t).available && proc.freeInstance (t) >= 0; }
     void paint (juce::Graphics& g) override
     {
