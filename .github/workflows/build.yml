@@ -3,6 +3,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -57,6 +60,15 @@ jobs:
         with:
           name: DonatelloAudioRack-windows-instalador
           path: installer/Output/*.exe
+      - name: Publicar el instalador de Windows en la rama dist
+        if: matrix.name == 'windows' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          mkdir -p /tmp/dist && cp installer/Output/*.exe /tmp/dist/
+          cd /tmp/dist && git init -q && git checkout -q -b dist
+          git config user.name "github-actions" && git config user.email "actions@github.com"
+          git add -A && git commit -qm "Donatello Audio Rack Setup.exe (build ${{ github.run_number }})"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" dist
       - name: Firmar, empaquetar y notarizar (Mac, solo si están los certificados de Apple)
         if: matrix.name == 'mac'
         env:
