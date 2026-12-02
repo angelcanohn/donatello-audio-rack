@@ -123,6 +123,18 @@ public:
     // fader horizontal OUT GAIN: línea fina, puntos de escala y tirador con línea blanca
     void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle st, juce::Slider& s) override
     {
+        if (st == juce::Slider::LinearVertical)   // fader de consola (supresor de ruido)
+        {
+            const float cx = (float) x + (float) w * 0.5f; const auto acc = s.findColour (juce::Slider::trackColourId);
+            g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (cx - 4, (float) y, 8, (float) h, 4);
+            g.setColour (acc.withAlpha (0.85f)); g.fillRoundedRectangle (cx - 2, pos, 4, (float) (y + h) - pos, 2);
+            g.setColour (juce::Colours::white.withAlpha (0.25f)); for (int k = 0; k <= 10; ++k) { const float yy = (float) y + (float) h * (float) k / 10; g.drawHorizontalLine ((int) yy, cx - 22, cx - 12); g.drawHorizontalLine ((int) yy, cx + 12, cx + 22); }
+            const float ty = juce::jlimit ((float) y + 14, (float) (y + h) - 14, pos);
+            juce::ColourGradient tb (juce::Colour (0xff5a5e66), cx, ty - 14, juce::Colour (0xff17181b), cx, ty + 14, false); g.setGradientFill (tb); g.fillRoundedRectangle (cx - 20, ty - 14, 40, 28, 4);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (cx - 20, ty - 14, 40, 28, 4, 1);
+            g.setColour (juce::Colours::white.withAlpha (0.95f)); g.fillRect (cx - 16, ty - 0.75f, 32.f, 1.5f);
+            return;
+        }
         if (st != juce::Slider::LinearHorizontal) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, 0, 0, st, s); return; }
         const float cy = (float) y + (float) h * 0.42f;
         g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle ((float) x, cy - 2.5f, (float) w, 5, 2.5f);

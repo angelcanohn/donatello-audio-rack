@@ -167,7 +167,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
-        case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); nrLvl[i] = nr[i].getLevelDb(); break;
+        case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
         case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:

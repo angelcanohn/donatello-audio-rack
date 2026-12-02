@@ -126,29 +126,23 @@ int main()
         { const auto z = run (10, 0, fq, 100, 10000, amp); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000);
           CHECK (a1 < -65 && a2 < -65 && a3 < -65, "Harmonics INTENSITY 10, FOCUS %s, 10 kHz a -18 dBFS sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", fq ? "10k" : "3k", a1, a2, a3); }
     }
-    // ---------- NOISE GATE (umbral en dB, lookahead, rechaza clics)
+    // ---------- NOISE SUPPRESSOR (una perilla: baja el ruido de fondo, no toca la voz)
     {
         const int D = NoiseReduction::latency();
         auto rms = [] (const std::vector<float>& v, size_t a, size_t b) { double e = 0; for (size_t i = a; i < b; ++i) e += (double) v[i] * v[i]; return 10 * std::log10 (e / (double) (b - a) + 1e-30); };
-        // ruido de fondo a −60 dBFS, voz (tono 220 Hz con armónicos) a −20 dBFS de 1,0 s a 2,0 s
-        std::normal_distribution<float> Gs (0, 1); const size_t T = 48000 * 3; std::vector<float> L (T), R;
-        for (size_t i = 0; i < T; ++i) { const bool v = i >= 48000 && i < 96000; double tone = 0; for (int h = 1; h <= 4; ++h) tone += std::sin (2 * kPi * 220 * h * i / FS) / h; L[i] = Gs (rng) * 0.001f + (v ? 0.07f * (float) tone : 0.f); }
-        R = L; auto L0 = L; NoiseReduction gt; gt.prepare (FS); gt.set (true, -45, 40, 150); runBlocks (gt, L, R);
-        const double nIn = rms (L0, 10000, 40000), nOut = rms (L, 10000 + D, 40000 + D);
-        const double sIn = rms (L0, 49000, 95000), sOut = rms (L, 49000 + D, 95000 + D);
-        const double onIn = rms (L0, 48000, 48000 + 96), onOut = rms (L, 48000 + D, 48000 + D + 96);   // los primeros 2 ms de la palabra
-        CHECK (nOut - nIn < -35 && std::fabs (sOut - sIn) < 0.05 && std::fabs (onOut - onIn) < 0.5,
-               "NoiseGate: ruido %.1f dB · voz %+.2f dB · inicio de palabra (2 ms) %+.2f dB", nOut - nIn, sOut - sIn, onOut - onIn);
-        // cola: tras el final de la voz el HOLD mantiene abierto ~80 ms y luego baja (RELEASE 150 ms)
-        const double tail = rms (L, 96000 + D + 16000, 96000 + D + 20000) - rms (L0, 96000 + 16000, 96000 + 20000);
-        CHECK (tail < -20, "NoiseGate: cierra después de la voz (%.1f dB)", tail);
-        // clic de teclado: 3 ms de ruido agudo con pico a −12 dBFS sobre el ruido de fondo → la puerta no se abre
-        std::vector<float> K (48000), KR; for (size_t i = 0; i < K.size(); ++i) K[i] = Gs (rng) * 0.001f;
-        Biquad hpk; hpk.c = makeBiquad (BqType::HighPass, 3000, FS, 0.707, 0); for (size_t i = 24000; i < 24144; ++i) K[i] += 0.12f * hpk.process (Gs (rng)) * (float) std::exp (-(double) (i - 24000) / 50.0);
-        KR = K; auto K0 = K; NoiseReduction gk; gk.prepare (FS); gk.set (true, -45, 40, 150); runBlocks (gk, K, KR);
-        const double ck = rms (K, 24000 + D, 24144 + D) - rms (K0, 24000, 24144);
-        CHECK (ck < -20, "NoiseGate: clic de teclado atenuado %.1f dB", ck);
-        NoiseReduction z; z.prepare (FS); z.set (false, -45, 40, 150); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = (size_t) D; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - (size_t) D])); CHECK (d == 0, "NoiseGate apagado = retardo exacto (dif %g)", d);
+        // ruido blanco a −50 dBFS de fondo; "voz" (220 Hz con armónicos, −20 dBFS) 0,5 s sí / 0,5 s no
+        std::normal_distribution<float> Gs (0, 1); const size_t T = 48000 * 8; std::vector<float> L (T), Nz (T), R;
+        for (size_t i = 0; i < T; ++i) { Nz[i] = Gs (rng) * 0.00316f; const bool v = (i / 24000) % 2 == 1; double tone = 0; for (int h = 1; h <= 6; ++h) tone += std::sin (2 * kPi * 220 * h * i / FS) / h; L[i] = Nz[i] + (v ? 0.06f * (float) tone : 0.f); }
+        R = L; auto L0 = L; NoiseReduction ns; ns.prepare (FS); ns.set (true, 70); runBlocks (ns, L, R);
+        // pausas (solo ruido) después de adaptarse
+        double nIn = 0, nOut = 0; int cnt = 0; for (size_t s0 = 48000 * 4; s0 + 24000 <= T; s0 += 48000) { nIn += rms (L0, s0 + 4000, s0 + 22000); nOut += rms (L, s0 + 4000 + D, s0 + 22000 + D); ++cnt; }
+        const double red = (nOut - nIn) / cnt;
+        // la voz: tono con ruido dentro (la parte del tono no debe cambiar más de 1 dB)
+        const size_t v0 = 24000 * 13 + 3000; const double tg = 20 * std::log10 (goertzel (L, v0 + D, v0 + D + 18000, 220) / goertzel (L0, v0, v0 + 18000, 220));
+        const double tg3 = 20 * std::log10 (goertzel (L, v0 + D, v0 + D + 18000, 660) / goertzel (L0, v0, v0 + 18000, 660));
+        const double on2 = rms (L, 24000 * 13 + D, 24000 * 13 + D + 480) - rms (L0, 24000 * 13, 24000 * 13 + 480);   // primeros 10 ms de la palabra
+        CHECK (red < -15 && std::fabs (tg) < 1 && std::fabs (tg3) < 1 && on2 > -3, "NS: ruido en pausas %.1f dB · voz 220 Hz %+.2f dB · 660 Hz %+.2f dB · inicio de palabra %+.1f dB", red, tg, tg3, on2);
+        NoiseReduction z; z.prepare (FS); z.set (true, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = (size_t) D; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - (size_t) D])); CHECK (d == 0, "NS 0%% = retardo exacto (dif %g)", d);
     }
     // ---------- PITCH FIX (solo afina notas asentadas; entre notas no hace nada)
     {

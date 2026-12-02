@@ -65,7 +65,7 @@ public:
     bool abIsB = false;
 
     // ---- medidores para la interfaz
-    std::atomic<float> hxIn[rack::kInstances] {}; std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, nrLvl[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
+    std::atomic<float> hxIn[rack::kInstances] {}; std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
     // medidor de INPUT: pico exacto desde la última lectura de la interfaz (se lee con exchange) y RMS (300 ms)
     std::atomic<float> inPkL { 0 }, inPkR { 0 }, inRmsL { 0 }, inRmsR { 0 }; float rmsAccL = 0, rmsAccR = 0;
     std::atomic<float> grQuad[rack::kInstances][4] {};   // reducción de ENERGY · WARMTH · BODY · PUNCH
@@ -94,7 +94,6 @@ private:
     dn::InputStage input; dn::OutputStage output;
     dn::Preamp1073 pre[rack::kInstances]; dn::Exciter hx[rack::kInstances]; dn::NoiseReduction nr[rack::kInstances];
 public:
-    const dn::NoiseReduction& gate (int i) const { return nr[i]; }
     dn::PitchFix pf[rack::kInstances];
 private:
     dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances];

@@ -1,92 +1,111 @@
-// NOISE GATE — puerta clásica por umbral en dB, pensada para voz.
-//  · detector RMS rápido (2 ms) sobre la banda de la voz (100 Hz – 3,5 kHz)
-//  · para ABRIR, el nivel tiene que pasar el umbral de forma sostenida 12 ms: un clic de teclado (2–6 ms) no la abre
-//  · lookahead de 1024 muestras (21 ms a 48 kHz): aun con esa espera, la puerta ya está abierta cuando llega la palabra
-//  · histéresis de 4 dB + HOLD de 80 ms: no "tartamudea" en las colas ni entre sílabas
-//  · RELEASE lineal en dB hasta RANGE (la profundidad del cierre)
-// Latencia fija de 1024 muestras (se informa al DAW, que la compensa). Apagado = señal retrasada exacta.
+// NOISE SUPPRESSOR — supresor de ruido de una sola perilla (estilo "NS"):
+//  · mide solo el ruido de fondo en 32 bandas (estadística de mínimos, se adapta en ~1–2 s, sin "aprender" a mano)
+//  · cada banda actúa como un expansor suave: si en esa banda hay poco más que ruido, baja; si hay voz, queda intacta
+//  · no hay compuerta de banda ancha: nunca silencia la voz, solo baja el ruido que queda entre y debajo de ella
+//  · ganancias suavizadas en tiempo (abre al instante, cierra en ~120 ms) y en frecuencia: sin "ruido musical"
+//  · AMOUNT 0–100 %: profundidad (0–30 dB) y cuánto margen sobre el ruido exige para dejar pasar
+// Latencia fija de 1024 muestras (se informa al DAW, que la compensa). AMOUNT 0 / apagado = señal retrasada exacta.
 #pragma once
 #include "Common.h"
-#include <atomic>
+#include "FFT.h"
 #include <array>
+#include <algorithm>
 
 namespace dn {
 
 class NoiseReduction
 {
 public:
-    static constexpr int LA = 1024;
-    static int latency() { return LA; }
+    static constexpr int N = 1024, H = 256, B = N / 2 + 1, NB = 32, U = 8;
+    static int latency() { return N; }
 
     void prepare (double sampleRate)
     {
-        fs = sampleRate;
-        hp.c = makeBiquad (BqType::HighPass, 100, fs, 0.707, 0); lp.c = makeBiquad (BqType::LowPass, std::min (3500.0, fs * 0.45), fs, 0.707, 0);
-        chunkN = std::max (64, (int) std::lround (0.0117 * fs));   // historial de ~3 s para la pantalla
-        rmsK = onePoleCoef (0.002, fs); minRun = (int) std::min (0.012 * fs, LA * 0.6); attK = onePoleCoef (0.0006, fs); holdN = (int) std::lround (0.08 * fs);
-        reset();
+        fs = sampleRate; fft.init (N); win.resize (N);
+        for (int i = 0; i < N; ++i) win[(size_t) i] = std::sqrt (0.5f - 0.5f * std::cos (2 * (float) kPi * (float) i / (float) N));
+        // bandas logarítmicas de 60 Hz a 18 kHz (la primera recoge todo lo de abajo, la última todo lo de arriba)
+        for (int b = 0; b <= NB; ++b) { const double f = 60.0 * std::pow (18000.0 / 60.0, (double) b / NB); edge[(size_t) b] = std::clamp ((int) std::lround (f / fs * N), 1, B - 1); }
+        edge[0] = 0;
+        for (int b = 1; b <= NB; ++b) edge[(size_t) b] = std::max (edge[(size_t) b], edge[(size_t) b - 1] + 1);
+        edge[NB] = B;
+        for (int k = 0; k < B; ++k) { int b = 0; while (b < NB - 1 && k >= edge[(size_t) b + 1]) ++b; bandOf[(size_t) k] = b; }
+        subLen = std::max (4, (int) std::lround (0.2 * fs / H));
+        relK = 1.f - std::exp (-(float) H / (0.12f * (float) fs));
+        mixS.setTime (0.05, fs); reset();
     }
     void reset()
     {
-        for (auto& d : dl) std::fill (d.begin(), d.end(), 0.f);
-        pos = 0; ms = 0; run = 0; gDb = -range; open = false; holdLeft = 0; hp.reset(); lp.reset();
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) in[c][i] = out[c][i] = dl[c][i] = 0;
+        pos = dpos = hop = 0; frames = 0; subCount = ru = 0; mixS.v = 0;
+        for (int b = 0; b < NB; ++b) { smooth[b] = 0; curMin[b] = 1e30f; noise[b] = 0; gB[b] = 1; for (int u = 0; u < U; ++u) ring[u][b] = 1e30f; }
     }
-    // thrDb −80…0 · rangeDb 0…80 (cuánto baja al cerrar) · releaseMs 20…1000
-    void set (bool on_, float thrDb, float rangeDb, float releaseMs)
-    {
-        on = on_; thr = clampf (thrDb, -90, 0); range = clampf (rangeDb, 0, 90);
-        relStep = range / (float) (clampf (releaseMs, 5, 3000) * 0.001 * fs);
-    }
-    float getReductionDb() const { return gDbOut; }     // atenuación actual (≤ 0)
-    float getLevelDb() const { return lvlDb; }          // nivel del detector
-    bool isOpen() const { return open; }
+    void set (bool on_, float amountPct) { on = on_; amt = clampf (amountPct / 100.f, 0, 1); }
+    float getReductionDb() const { return redDb; }   // reducción media aplicada ahora (≤ 0)
 
     void process (float* L, float* R, int n)
     {
-        float lvlMax = -120;
+        const float tgt = on && amt > 0 ? 1.f : 0.f;
         for (int i = 0; i < n; ++i)
         {
-            const float xl = L[i], xr = R ? R[i] : xl;
-            // detector en la banda de la voz
-            const float sc = lp.process (hp.process (0.5f * (xl + xr)));
-            ms += (sc * sc - ms) * rmsK;
-            const float lv = 10.f * std::log10 (ms + 1e-14f) + 3.01f;     // RMS → equivalente de pico de un seno (como lee un medidor)
-            lvlMax = std::max (lvlMax, lv);
-            run = lv > thr ? run + 1 : 0;
-            if (run >= minRun || (open && lv > thr)) { open = true; holdLeft = holdN; }
-            else if (! open) {}
-            else if (lv < thr - 4) { if (holdLeft > 0) --holdLeft; else open = false; }
-            else if (holdLeft > 0) --holdLeft;
-
-            if (open) gDb += (0.f - gDb) * attK;
-            else gDb = std::max (-range, gDb - relStep);
-            if (gDb < -range) gDb = -range;
-
-            const float g = on ? (gDb > -89.f ? std::pow (10.f, gDb / 20.f) : 0.f) : 1.f;
-            const float dLv = dl[0][(size_t) pos], dRv = dl[1][(size_t) pos];
-            dl[0][(size_t) pos] = xl; dl[1][(size_t) pos] = xr; pos = (pos + 1) % LA;
-            L[i] = dLv * g; if (R) R[i] = dRv * g;
-            // historial para la pantalla: nivel de lo que entra (alineado con la salida) y cuánto se baja
-            chPk = std::max (chPk, std::max (std::abs (dLv), std::abs (dRv))); chG = std::min (chG, on ? gDb : 0.f);
-            if (++chCount >= chunkN)
+            const float mv = mixS.next (tgt);
+            for (int c = 0; c < 2; ++c)
             {
-                const int w = hW.load (std::memory_order_relaxed) % HN;
-                hLvl[(size_t) w].store (20.f * std::log10 (chPk + 1e-9f), std::memory_order_relaxed); hGain[(size_t) w].store (chG, std::memory_order_relaxed);
-                hW.store (w + 1, std::memory_order_release); chCount = 0; chPk = 0; chG = 0;
+                float* Xp = c ? R : L; if (! Xp) continue; const float x = Xp[i];
+                in[c][pos] = x;
+                const float delayed = dl[c][dpos]; dl[c][dpos] = x;
+                const float wet = out[c][pos]; out[c][pos] = 0;
+                Xp[i] = mv <= 0 ? delayed : mv >= 1 ? wet : delayed + (wet - delayed) * mv;
             }
+            dpos = (dpos + 1) % N; pos = (pos + 1) % N;
+            if (++hop >= H) { hop = 0; frame (R != nullptr); }
         }
-        lvlDb = lvlMax; gDbOut = on ? gDb : 0.f;
+        if (tgt <= 0) redDb = 0;
     }
 
-    // historial (lo lee la interfaz): HN columnas, la última escrita es hW−1
-    static constexpr int HN = 256;
-    std::array<std::atomic<float>, HN> hLvl {}, hGain {}; std::atomic<int> hW { 0 };
-
 private:
-    int chunkN = 562, chCount = 0; float chPk = 0, chG = 0;
-    double fs = 48000; Biquad hp, lp; std::array<std::vector<float>, 2> dl { std::vector<float> (LA, 0.f), std::vector<float> (LA, 0.f) };
-    int pos = 0, holdN = 3840, holdLeft = 0, run = 0, minRun = 576; bool on = true, open = false;
-    float ms = 0, rmsK = 0.003f, attK = 0.03f, thr = -45, range = 40, relStep = 0.005f, gDb = -40, gDbOut = 0, lvlDb = -120;
+    void frame (bool stereo)
+    {
+        const int chs = stereo ? 2 : 1;
+        for (int c = 0; c < chs; ++c) { for (int i = 0; i < N; ++i) X[c][i] = in[c][(pos + i) % N] * win[(size_t) i]; fft.forward (X[c]); }
+        ++frames;
+        float P[NB] {};
+        for (int k = 0; k < B; ++k) { float p = 0; for (int c = 0; c < chs; ++c) p += std::norm (X[c][k]); P[bandOf[(size_t) k]] += p / (float) chs; }
+        const float depthDb = 30.f * amt, floorG = std::pow (10.f, -depthDb / 20.f);
+        const float openDb = 8.f + 5.f * amt, closeDb = 3.f;              // margen sobre el ruido para abrir del todo / cerrar del todo
+        for (int b = 0; b < NB; ++b)
+        {
+            const float w = (float) (edge[(size_t) b + 1] - edge[(size_t) b]), p = P[b] / w;
+            smooth[b] = frames < 3 ? p : 0.7f * smooth[b] + 0.3f * p;
+            if (smooth[b] > 1e-14f) curMin[b] = std::min (curMin[b], smooth[b]);     // el silencio digital no cuenta como ruido
+            float mn = curMin[b]; for (int u = 0; u < U; ++u) mn = std::min (mn, ring[u][b]);
+            noise[b] = mn > 1e29f ? 0.f : mn * 2.f;
+            float g = 1;
+            if (noise[b] > 0)
+            {
+                const float m = 10.f * std::log10 ((smooth[b] + 1e-20f) / noise[b]);
+                const float t = clampf ((m - closeDb) / (openDb - closeDb), 0, 1), e = t * t * (3 - 2 * t);
+                g = floorG + (1 - floorG) * e;
+            }
+            gB[b] = g > gB[b] ? g : gB[b] + (g - gB[b]) * relK;                     // abre al instante, cierra suave
+        }
+        if (++subCount >= subLen) { subCount = 0; for (int b = 0; b < NB; ++b) { ring[ru][b] = curMin[b]; curMin[b] = 1e30f; } ru = (ru + 1) % U; }
+        float gs[NB];
+        for (int b = 0; b < NB; ++b) { const float l = gB[std::max (0, b - 1)], r = gB[std::min (NB - 1, b + 1)]; gs[b] = std::max (gB[b], 0.25f * l + 0.5f * gB[b] + 0.25f * r); }
+        { float a = 0; for (int b = 2; b < NB; ++b) a += 20.f * std::log10 (gs[b] + 1e-9f); redDb = a / (float) (NB - 2); }
+        for (int c = 0; c < chs; ++c)
+        {
+            for (int k = 0; k < B; ++k) { X[c][k] *= gs[bandOf[(size_t) k]]; if (k > 0 && k < N / 2) X[c][N - k] = std::conj (X[c][k]); }
+            fft.inverse (X[c]);
+            for (int i = 0; i < N; ++i) out[c][(pos + i) % N] += X[c][i].real() * win[(size_t) i] * 0.5f;
+        }
+    }
+
+    double fs = 48000; FFT fft; std::vector<float> win; std::complex<float> X[2][N];
+    std::array<int, NB + 1> edge {}; std::array<int, B> bandOf {};
+    float smooth[NB] {}, curMin[NB] {}, noise[NB] {}, gB[NB] {}, ring[U][NB] {};
+    float in[2][N] {}, out[2][N] {}, dl[2][N] {};
+    int pos = 0, dpos = 0, hop = 0, subLen = 37, subCount = 0, ru = 0; long frames = 0;
+    bool on = true; float amt = 0.5f, relK = 0.1f, redDb = 0; Smooth mixS;
 };
 
 } // namespace dn
