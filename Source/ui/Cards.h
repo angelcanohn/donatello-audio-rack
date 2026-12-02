@@ -132,6 +132,16 @@ protected:
 };
 
 // ---------------------------------------------------------------- INPUT
+// curva real de LOW CUT / HIGH CUT del módulo INPUT (la usan INPUT y SWEET TRICK)
+inline std::vector<dn::BiquadCoefs> inputCutCoefs (DonatelloRackProcessor& proc, double fs)
+{
+    auto val = [&] (const char* id) { auto* q = proc.param (Type::Input, 0, id); return (double) q->convertFrom0to1 (q->getValue()); };
+    std::vector<dn::BiquadCoefs> v; int n = 0;
+    if (val ("lcOn") > 0.5) { const auto c = dn::InputStage::cut (true, val ("lc"), juce::roundToInt (val ("lcSl")), fs, n); for (int k = 0; k < n; ++k) v.push_back (c[(size_t) k]); }
+    if (val ("hcOn") > 0.5) { const auto c = dn::InputStage::cut (false, std::min (val ("hc"), fs * 0.45), juce::roundToInt (val ("hcSl")), fs, n); for (int k = 0; k < n; ++k) v.push_back (c[(size_t) k]); }
+    return v;
+}
+
 class InputCard : public ModuleCard
 {
 public:
@@ -142,22 +152,55 @@ public:
         for (auto* b : { &lcB, &hcB }) { addAndMakeVisible (b); b->onStateChange = [this] { repaint(); }; }
         bAtt[0] = std::make_unique<BA> (proc.apvts, pid (s.type, 0, "lcOn"), lcB); bAtt[1] = std::make_unique<BA> (proc.apvts, pid (s.type, 0, "hcOn"), hcB);
         for (int i : { 1, 2 }) knobs[i]->onValueChange = [this] { repaint(); };
+        lcSl = proc.param (Type::Input, 0, "lcSl"); hcSl = proc.param (Type::Input, 0, "hcSl");
     }
     void layout() override
     {
-        knobs[0]->setBounds (getWidth() / 2 - 70, 46, 140, 140);
-        lcB.setBounds (16, 252, 26, 26); hcB.setBounds (16, 366, 26, 26);
-        knobs[1]->setBounds (18, 280, 74, 74); knobs[2]->setBounds (18, 394, 74, 74);
+        knobs[0]->setBounds (getWidth() / 2 - 56, 40, 112, 112);
+        lcB.setBounds (16, 270, 24, 24); hcB.setBounds (16, 384, 24, 24);
+        knobs[1]->setBounds (18, 298, 64, 64); knobs[2]->setBounds (18, 412, 64, 64);
+    }
+    juce::Rectangle<float> curveArea() const { return { 14, 182, (float) getWidth() - 28, 70 }; }
+    // botones de pendiente: 6 · 12 · 24 dB/oct
+    juce::Rectangle<float> slopeBtn (int which, int k) const { const float y = which ? 452.f : 338.f, w = 30; return { 88 + (float) k * (w + 4), y, w, 18 }; }
+    int slopeOf (int which) const { auto* q = which ? hcSl : lcSl; return juce::roundToInt (q->convertFrom0to1 (q->getValue())); }
+    void tick() override { const int a = slopeOf (0), b = slopeOf (1); if (a != sA || b != sB) { sA = a; sB = b; repaint(); } }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        for (int w = 0; w < 2; ++w) for (int k = 0; k < 3; ++k) if (slopeBtn (w, k).contains (e.position))
+        { auto* q = w ? hcSl : lcSl; q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 ((float) k)); q->endChangeGesture(); repaint(); return; }
+        ModuleCard::mouseUp (e);
     }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "GAIN", { 0, 188, getWidth(), 22 }, 16);
-        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (232, 20, (float) getWidth() - 20); g.drawHorizontalLine (348, 20, (float) getWidth() - 20);
-        label (g, "LOW CUT", { 46, 252, 140, 26 }, 15, lcB.getToggleState() ? ui::text() : ui::dim()); label (g, "HIGH CUT", { 46, 366, 140, 26 }, 15, hcB.getToggleState() ? ui::text() : ui::dim());
-        g.setFont (font (15, true)); g.setColour (lcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[1]->getValue()), juce::Rectangle<int> (96, 300, getWidth() - 100, 30), juce::Justification::centredLeft);
-        g.setColour (hcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[2]->getValue()), juce::Rectangle<int> (96, 414, getWidth() - 100, 30), juce::Justification::centredLeft);
+        ModuleCard::paint (g); label (g, "GAIN", { 0, 152, getWidth(), 20 }, 15);
+        // curva resultante (como un ecualizador): campana ancha con 6 dB/oct, cortes más secos con 12 / 24
+        { const auto r = curveArea(); g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle (r, 8); g.setColour (juce::Colours::white.withAlpha (0.06f));
+          for (double f : { 100.0, 1000.0, 10000.0 }) { const float x = r.getX() + r.getWidth() * (float) (std::log (f / 20) / std::log (1000.0)); g.drawVerticalLine ((int) x, r.getY() + 3, r.getBottom() - 3); }
+          const float y0 = r.getY() + 16; g.drawHorizontalLine ((int) y0, r.getX() + 3, r.getRight() - 3);
+          const auto cs = inputCutCoefs (proc, 48000); juce::Path p, fill;
+          for (int i = 0; i <= 120; ++i) { const double f = 20 * std::pow (1000.0, i / 120.0); double db = 0; for (auto& c : cs) db += dn::biquadMagDb (c, f, 48000);
+              const float x = r.getX() + r.getWidth() * (float) i / 120, y = juce::jlimit (r.getY() + 2, r.getBottom() - 2, y0 - (float) db / 24 * (r.getHeight() - 20)); i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
+          fill = p; fill.lineTo (r.getRight(), r.getBottom()); fill.lineTo (r.getX(), r.getBottom()); fill.closeSubPath();
+          g.setColour (col.withAlpha (0.10f)); g.fillPath (fill); glowStroke (g, p, col, 2.f, 8);
+          g.setColour (ui::dim()); g.setFont (font (9)); for (auto [f, t] : std::vector<std::pair<double, const char*>> { { 100, "100" }, { 1000, "1k" }, { 10000, "10k" } }) { const float x = r.getX() + r.getWidth() * (float) (std::log (f / 20) / std::log (1000.0)); g.drawText (t, juce::Rectangle<float> (x - 14, r.getBottom() - 12, 28, 10), juce::Justification::centred); } }
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (262, 20, (float) getWidth() - 20); g.drawHorizontalLine (376, 20, (float) getWidth() - 20);
+        label (g, "LOW CUT", { 44, 270, 140, 24 }, 14, lcB.getToggleState() ? ui::text() : ui::dim()); label (g, "HIGH CUT", { 44, 384, 140, 24 }, 14, hcB.getToggleState() ? ui::text() : ui::dim());
+        g.setFont (font (15, true)); g.setColour (lcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[1]->getValue()), juce::Rectangle<int> (88, 306, getWidth() - 92, 26), juce::Justification::centredLeft);
+        g.setColour (hcB.getToggleState() ? ui::text() : ui::dim()); g.drawText (hzFmt (knobs[2]->getValue()), juce::Rectangle<int> (88, 420, getWidth() - 92, 26), juce::Justification::centredLeft);
+        for (int w = 0; w < 2; ++w)
+        {
+            const bool en = (w ? hcB : lcB).getToggleState(); const int cur = slopeOf (w);
+            for (int k = 0; k < 3; ++k)
+            {
+                const auto r = slopeBtn (w, k); const bool sel = k == cur;
+                g.setColour (sel ? col.withAlpha (en ? 0.9f : 0.35f) : juce::Colour (0xff23262c)); g.fillRoundedRectangle (r, 5);
+                g.setColour (sel ? juce::Colour (0xff0e1012) : (en ? ui::text().withAlpha (0.8f) : ui::dim())); g.setFont (font (11, true)); g.drawText (juce::String (dn::InputStage::kSlopeDb[k]), r, juce::Justification::centred);
+            }
+            g.setColour (ui::dim()); g.setFont (font (9)); g.drawText ("dB/oct", juce::Rectangle<float> (88, slopeBtn (w, 0).getBottom() + 1, 100, 11), juce::Justification::centredLeft);
+        }
     }
-    PowerButton lcB, hcB; std::unique_ptr<BA> bAtt[2];
+    PowerButton lcB, hcB; std::unique_ptr<BA> bAtt[2]; juce::RangedAudioParameter *lcSl = nullptr, *hcSl = nullptr; int sA = -1, sB = -1;
 };
 
 // ---------------------------------------------------------------- OUTPUT
@@ -192,13 +235,9 @@ class SweetCard : public ModuleCard
 {
 public:
     SweetCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knobs[0]->onValueChange = [this] { repaint(); }; }
-    std::array<double, 2> inputCut() const
-    {
-        auto val = [&] (const char* id) { auto* q = proc.param (Type::Input, 0, id); return q->convertFrom0to1 (q->getValue()); };
-        return { val ("lcOn") > 0.5f ? (double) val ("lc") : 0.0, val ("hcOn") > 0.5f ? (double) val ("hc") : 0.0 };
-    }
-    void tick() override { const auto c = inputCut(); if (c != lastCut) { lastCut = c; repaint(); } }
-    std::array<double, 2> lastCut { -1, -1 };
+    juce::String inputSig() const { juce::String k; for (const char* id : { "lcOn", "lc", "lcSl", "hcOn", "hc", "hcSl" }) k << proc.param (Type::Input, 0, id)->getValue() << ";"; return k; }
+    void tick() override { const auto c = inputSig(); if (c != lastCut) { lastCut = c; repaint(); } }
+    juce::String lastCut;
     void layout() override { knobs[0]->setBounds (getWidth() / 2 - 86, 104, 172, 172); }
     void paint (juce::Graphics& g) override
     {
@@ -206,10 +245,7 @@ public:
         // curva de respuesta real (Pultec trick) con brillo
         const auto r = juce::Rectangle<float> (14, (float) getHeight() - 200, (float) getWidth() - 28, 130); const float a = isOn() ? (float) knobs[0]->getValue() / 100.f : 0.f;
         // curva total: truco Pultec + LOW CUT / HIGH CUT del módulo INPUT (si están activos)
-        const double fsd = 48000; const auto lc = inputCut();
-        std::array<dn::BiquadCoefs, 4> cuts; int nc = 0;
-        if (lc[0] > 0) { cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::HighPass, lc[0], fsd, 0.5412, 0); cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::HighPass, lc[0], fsd, 1.3066, 0); }
-        if (lc[1] > 0) { cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::LowPass, std::min (lc[1], fsd * 0.45), fsd, 0.5412, 0); cuts[(size_t) nc++] = dn::makeBiquad (dn::BqType::LowPass, std::min (lc[1], fsd * 0.45), fsd, 1.3066, 0); }
+        const double fsd = 48000; const auto cuts = inputCutCoefs (proc, fsd); const int nc = (int) cuts.size();
         juce::Path p; for (int i = 0; i <= 160; ++i) { const double f = 20 * std::pow (1000.0, i / 160.0); double db = dn::SweetTrick::responseDb (a, f); for (int k = 0; k < nc; ++k) db += dn::biquadMagDb (cuts[(size_t) k], f, fsd);
             const float x = r.getX() + r.getWidth() * (float) i / 160, y = juce::jlimit (r.getY(), r.getBottom(), r.getCentreY() - (float) db / 12 * r.getHeight() * 0.5f); i ? p.lineTo (x, y) : p.startNewSubPath (x, y); }
         glowStroke (g, p, col, 2.2f, 14);

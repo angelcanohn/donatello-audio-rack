@@ -21,8 +21,9 @@ inline const std::vector<TypeInfo>& catalog()
 {
     static const std::vector<TypeInfo> C {
         { Type::Input,   "in", "INPUT", "", 0xff3ddbb4, 200, true, true, {
-            { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 500, 1, 80, 0.4f },
-            { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 2000, 20000, 10, 20000, 0.4f } } },
+            { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 2000, 1, 80, 0.3f },
+            { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
+            { "lcSl", "Low Cut Slope", 0, 2, 1, 0 }, { "hcSl", "High Cut Slope", 0, 2, 1, 0 } } },
         { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffd9674a, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
             { "low", "Low", -16, 16, 0.1f, 0 }, { "mid", "Mid", -16, 16, 0.1f, 0 }, { "high", "High", -16, 16, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::PitchFix,"pf", "PITCH FIX", "AUTO-TUNE", 0xff5aaee8, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "speed", "Retune Speed", 0, 100, 0.1f, 60 },

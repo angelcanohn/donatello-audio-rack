@@ -4,6 +4,7 @@
 #include "../Source/dsp/DualComp.h"
 #include "../Source/dsp/Silk.h"
 #include "../Source/dsp/QuadBlend.h"
+#include "../Source/dsp/InputOutput.h"
 #include "../Source/dsp/Echology.h"
 #include "../Source/dsp/TripleSpace.h"
 #include "../Source/dsp/Preamp1073.h"
@@ -91,6 +92,14 @@ int main()
         Preamp1073 q; q.prepare (FS); q.set (true, 60, 0, 0, 0); std::vector<float> A (48000), B; for (size_t i = 0; i < A.size(); ++i) A[i] = 0.05f * (float) std::sin (2 * kPi * 100 * i / FS); B = A; runBlocks (q, A, B);
         const double f = goertzel (A, 24000, 48000, 100), h2 = 20 * std::log10 (goertzel (A, 24000, 48000, 200) / f), h3 = 20 * std::log10 (goertzel (A, 24000, 48000, 300) / f);
         CHECK (h2 > -60 && h2 < -25 && h3 > -60 && h3 < -25, "Preamp +20 dB: armónicos H2 %.1f / H3 %.1f dB (color analógico, sin distorsión dura)", h2, h3);
+    }
+    // ---------- INPUT: pendientes de LOW CUT / HIGH CUT
+    {
+        for (int sl = 0; sl < 3; ++sl)
+        {
+            double d[2]; for (int k = 0; k < 2; ++k) { InputStage in; in.prepare (FS); in.set (0, true, 1000, false, 20000, sl, sl); std::vector<float> x (48000); for (size_t i = 0; i < x.size(); ++i) x[i] = 0.1f * (float) std::sin (2 * kPi * (k ? 250 : 125) * i / FS); auto L = x, R = x; runBlocks (in, L, R); d[k] = rmsDb (L, 24000, L.size()) - rmsDb (x, 24000, x.size()); }
+            const double perOct = d[1] - d[0]; CHECK (std::fabs (perOct - dn::InputStage::kSlopeDb[sl]) < 1.5, "INPUT LOW CUT %d dB/oct: pendiente medida %.1f dB/oct", dn::InputStage::kSlopeDb[sl], perOct);
+        }
     }
     // ---------- HARMONICS (saturación en línea: INTENSITY + OUTPUT)
     {

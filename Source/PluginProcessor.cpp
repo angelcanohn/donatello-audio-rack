@@ -215,7 +215,7 @@ void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         float* L = buffer.getWritePointer (0) + off; float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) + off : nullptr;
 
         // INPUT (siempre primero)
-        input.set (v (Type::Input, 0, 0), v (Type::Input, 0, 1) > 0.5f, v (Type::Input, 0, 2), v (Type::Input, 0, 3) > 0.5f, v (Type::Input, 0, 4)); input.process (L, R, n);
+        input.set (v (Type::Input, 0, 0), v (Type::Input, 0, 1) > 0.5f, v (Type::Input, 0, 2), v (Type::Input, 0, 3) > 0.5f, v (Type::Input, 0, 4), juce::roundToInt (v (Type::Input, 0, 5)), juce::roundToInt (v (Type::Input, 0, 6))); input.process (L, R, n);
         float il = 0, ir = 0; for (int k = 0; k < n; ++k) { il = std::max (il, std::abs (L[k])); if (R) ir = std::max (ir, std::abs (R[k])); }
         inL = std::max (il, inL.load() * 0.92f); inR = std::max (R ? ir : il, inR.load() * 0.92f);
 
