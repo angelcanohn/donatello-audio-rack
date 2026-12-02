@@ -101,7 +101,7 @@ public:
         { spacedText (g, I.name, r.withHeight (30).withTrimmedLeft (I.type == Type::Input ? -40 : 30).withTrimmedRight (I.type == Type::Input ? 60 : 66).toFloat(), I.type == Type::Input ? 18 : 14, 1.f, ui::text()); }
         else
         {
-            g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.105f))); g.drawFittedText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred, 1, 0.6f);
+            ui::skinTitle (g, I.name, r.withY (r.getY() + 34).withHeight (32).toFloat(), juce::jmin (25.f, (float) getWidth() * 0.105f));
             if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 13.f, 2.4f, ui::text().withAlpha (0.6f));
             if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedLeft (34).withRight (dupB.getX() - 4), juce::Justification::centredRight); }
         }
@@ -111,12 +111,65 @@ public:
         delB.setBounds (getWidth() - 76, 13, 28, 28); dupB.setBounds (getWidth() - 104, 13, 28, 28); if (outAtt) outF.setBounds (outArea().withTrimmedLeft (68).withTrimmedRight (58)); layout(); }
     void paintOverChildren (juce::Graphics& g) override
     {
+        paintStickers (g);
         if (! outAtt) return; const auto a = outArea();
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawHorizontalLine (a.getY() - 6, (float) a.getX() + 8, (float) a.getRight() - 8);
         g.setColour (ui::text().withAlpha (0.85f)); g.setFont (font (11.5f)); g.drawText ("OUT GAIN", a.withWidth (68), juce::Justification::centredLeft);
         const double v = std::abs (outF.getValue()) < 0.005 ? 0.0 : outF.getValue(); g.drawText ((v > 0 ? "+" : "") + juce::String (v, 2) + "dB", a.withTrimmedLeft (a.getWidth() - 58), juce::Justification::centredRight);
     }
     virtual void layout() {}
+    // stickers del skin: solo decoración, en huecos libres de cada módulo (no tapan controles ni reciben clics)
+    std::vector<juce::Rectangle<float>> stickerSlots() const
+    {
+        const float w = (float) getWidth();
+        switch (I.type)
+        {
+            case Type::Input:    return { { w - 58, 280, 52, 52 }, { w - 58, 394, 52, 52 } };
+            case Type::Preamp:   return { { 2, 82, 42, 42 } };
+            case Type::PitchFix: return { { w - 76, 46, 50, 50 } };
+            case Type::Dual:     return { { 8, 286, 56, 56 }, { w - 64, 286, 56, 56 } };
+            case Type::Silk:     return { { w - 58, 158, 52, 52 } };
+            case Type::Quad:     return { { 10, 332, 132, 100 }, { w - 182, 26, 64, 64 } };
+            case Type::Triple:   return { { w - 68, 234, 58, 58 } };
+            case Type::Echo:     return { { w - 64, 44, 54, 54 } };
+            case Type::Sweet:    return { { w / 2 - 52, 300, 104, 92 } };
+            case Type::Output:   return { { 6, 174, 46, 46 } };
+            default:             return {};
+        }
+    }
+    std::vector<const char*> stickerNames (int sk) const
+    {
+        using V = std::vector<const char*>;
+        switch (I.type)
+        {
+            case Type::Input:    return sk == 1 ? V { "panda", "shibasun" } : sk == 2 ? V { "fire", "smiley" } : V { "skulls", "helmet" };
+            case Type::Preamp:   return sk == 1 ? V { "cat" } : sk == 2 ? V { "star" } : V { "helmet" };
+            case Type::PitchFix: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "cassette" } : V { "skulls" };
+            case Type::Dual:     return sk == 1 ? V { "cat", "shibasun" } : sk == 2 ? V { "skull", "bolt" } : V { "skulls", "helmet" };
+            case Type::Silk:     return sk == 1 ? V { "maneki" } : sk == 2 ? V { "bolt2" } : V { "skulls" };
+            case Type::Quad:     return sk == 1 ? V { "graycat", "maneki" } : sk == 2 ? V { "skullhp", "skullcrown" } : V { "helmet", "skulls" };
+            case Type::Triple:   return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "skulls" };
+            case Type::Echo:     return sk == 1 ? V { "panda" } : sk == 2 ? V { "crown" } : V { "helmet" };
+            case Type::Sweet:    return sk == 1 ? V { "redpanda" } : sk == 2 ? V { "tiger" } : V { "panther" };
+            case Type::Output:   return sk == 1 ? V { "cat" } : sk == 2 ? V { "bolt" } : V { "skulls" };
+            default:             return {};
+        }
+    }
+    void paintStickers (juce::Graphics& g)
+    {
+        const int sk = ui::uiSkin(); if (! sk) return;
+        const auto slots = stickerSlots(); const auto names = stickerNames (sk);
+        for (size_t i = 0; i < slots.size() && i < names.size(); ++i)
+        {
+            const auto im = ui::sticker (sk, names[i]); if (! im.isValid()) continue;
+            const auto box = slots[i]; const float sc = juce::jmin (box.getWidth() / (float) im.getWidth(), box.getHeight() / (float) im.getHeight());
+            const float dw = (float) im.getWidth() * sc, dh = (float) im.getHeight() * sc;
+            const juce::Rectangle<float> d (box.getCentreX() - dw / 2, box.getBottom() - dh, dw, dh);
+            // sombra suave + sticker
+            g.setColour (juce::Colours::black.withAlpha (0.4f)); g.drawImage (im, d.translated (2, 3), juce::RectanglePlacement::stretchToFit, true);
+            g.setOpacity (1.f); g.drawImage (im, d, juce::RectanglePlacement::stretchToFit, false);
+        }
+    }
     // arriba (nombre): arrastrar para reordenar · resto de la tarjeta sin controles: la mano desplaza el rack
     void mouseDown (const juce::MouseEvent& e) override
     {

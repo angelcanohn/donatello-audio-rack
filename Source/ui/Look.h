@@ -1,6 +1,8 @@
 // Estética DONATELLO: fondo oscuro, bordes redondeados, iluminación de color, knobs modernos
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <BinaryData.h>
+#include <map>
 
 namespace ui {
 
@@ -31,6 +33,37 @@ inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, 
 // tarjeta de módulo: grafito translúcido con borde fino (o panel de cobre cepillado para el PREAMP 1073)
 // skin global de la interfaz (0 clásico · 1 kawaii · 2 rock · 3 épico): tiñe el fondo y el borde de las tarjetas
 inline int& uiSkin() { static int s = 0; return s; }
+inline const char* skinName (int sk) { return sk == 1 ? "kawaii" : sk == 2 ? "rock" : sk == 3 ? "epic" : ""; }
+// arte de los skins (stickers y textura de tarjeta), cargado una vez desde BinaryData
+inline juce::Image skinArt (const juce::String& resource)
+{
+    static std::map<juce::String, juce::Image> cache;
+    auto it = cache.find (resource); if (it != cache.end()) return it->second;
+    int sz = 0; const auto* d = BinaryData::getNamedResource (resource.toRawUTF8(), sz);
+    auto im = d ? juce::ImageCache::getFromMemory (d, sz) : juce::Image(); cache[resource] = im; return im;
+}
+inline juce::Image sticker (int sk, const char* name) { return skinArt (juce::String ("stk_") + skinName (sk) + "_" + name + "_png"); }
+// título de módulo con la letra de cada skin
+inline void skinTitle (juce::Graphics& g, const juce::String& s, juce::Rectangle<float> r, float h)
+{
+    const int sk = uiSkin();
+    if (sk == 0) { g.setColour (text()); g.setFont (font (h)); g.drawFittedText (s, r.toNearestInt(), juce::Justification::centred, 1, 0.6f); return; }
+    // letra de sistema del skin solo si existe en este equipo (si no, la normal)
+    static const juce::StringArray installed = juce::Font::findAllTypefaceNames();
+    const char* want = sk == 1 ? "Arial Rounded MT Bold" : sk == 2 ? "Marker Felt" : "Baskerville";
+    juce::Font f = installed.contains (want) ? juce::Font (juce::FontOptions (want, h * (sk == 1 ? 1.05f : 1.15f), juce::Font::bold)) : font (h * 1.05f, true);
+    if (sk == 2) f = f.italicised();
+    float fw = juce::GlyphArrangement::getStringWidth (f, s); if (fw > r.getWidth() * 0.98f) { f = f.withHeight (f.getHeight() * r.getWidth() * 0.98f / fw); fw = juce::GlyphArrangement::getStringWidth (f, s); }
+    juce::GlyphArrangement ga; ga.addLineOfText (f, s, r.getCentreX() - fw / 2, r.getCentreY() + f.getAscent() * 0.38f);
+    juce::Path p; ga.createPath (p);
+    if (sk == 2)   // brochazo rojo detrás
+    { juce::Path b; const float y = r.getCentreY() + f.getAscent() * 0.32f, x0 = r.getCentreX() - fw / 2 - 6, x1 = r.getCentreX() + fw / 2 + 4;
+      b.startNewSubPath (x0, y); b.quadraticTo ((x0 + x1) / 2, y - 3, x1, y + 2); g.setColour (juce::Colour (0xffd8231c)); g.strokePath (b, juce::PathStrokeType (5.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+    g.setColour (juce::Colours::black.withAlpha (sk == 3 ? 0.6f : 0.85f)); g.strokePath (p, juce::PathStrokeType (sk == 1 ? 4.f : 3.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (sk == 3) { juce::ColourGradient gg (juce::Colour (0xfff3e0b0), 0, r.getY(), juce::Colour (0xffb98a4a), 0, r.getBottom(), false); g.setGradientFill (gg); }
+    else g.setColour (juce::Colours::white);
+    g.fillPath (p);
+}
 inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false, int skin = 0)
 {
     const float rad = 14;
@@ -54,6 +87,8 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
                        edge[4] = { juce::Colours::white, juce::Colour (0xfff29ad0), juce::Colour (0xffc65cf2), juce::Colour (0xffd2a05a) };
     juce::ColourGradient gr (top[sk], r.getCentreX(), r.getY(), bot[sk], r.getCentreX(), r.getBottom(), false);
     g.setGradientFill (gr); g.fillRoundedRectangle (r, rad);
+    if (sk) if (auto tex = skinArt (juce::String ("tex_") + skinName (sk) + "_jpg"); tex.isValid())
+    { juce::FillType ft (tex, juce::AffineTransform::translation (r.getX(), r.getY())); ft.setOpacity (sk == 1 ? 0.22f : 0.30f); g.setFillType (ft); g.fillRoundedRectangle (r, rad); }
     // reflejo superior y tinte muy sutil del color del módulo
     juce::ColourGradient tint (c.withAlpha (on ? 0.07f : 0.0f), r.getCentreX(), r.getY(), c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.5f, false);
     g.setGradientFill (tint); g.fillRoundedRectangle (r, rad);
