@@ -488,77 +488,64 @@ class PitchCard : public ModuleCard
 public:
     PitchCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
-        knob (knobs, atts, "speed", col, pctFmt); knob (knobs, atts, "human", col, pctFmt); knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "drift", kDrift, pctFmt);
-        knobs[3]->onValueChange = [this] { repaint(); };
+        knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "speed", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt);
         for (int i = 0; i < 2; ++i) { auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (3 + i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, i ? "scale" : "key"), *c)); }
     }
-    static inline const juce::Colour kIn { 0xff9b5cff }, kOut { 0xff2fe6ff }, kDrift { 0xffa56bff };
-    juce::Rectangle<float> graph() const { return { 14, 100, (float) getWidth() - 28, 96 }; }
-    juce::Rectangle<float> mini() const { return { (float) getWidth() - 78, 214, 62, 70 }; }
+    static inline const juce::Colour kOut { 0xff2fe6ff }, kFree { 0xffa56bff };
+    juce::Rectangle<float> tuner() const { return { 14, 100, (float) getWidth() - 28, 90 }; }
+    juce::Rectangle<float> status() const { return { 14, 198, (float) getWidth() - 28, 26 }; }
     void layout() override
     {
-        knobs[0]->setBounds (24, 206, 104, 104);                     // RETUNE SPEED
-        knobs[3]->setBounds (getWidth() - 160, 214, 68, 68);         // DRIFT
-        const int w = getWidth() / 2; combos[0]->setBounds (14, 350, w - 22, 28); combos[1]->setBounds (w + 8, 350, w - 22, 28);
-        knobs[1]->setBounds (w / 2 - 30, 384, 60, 60); knobs[2]->setBounds (w + w / 2 - 30, 384, 60, 60);
+        knobs[0]->setBounds (20, 236, 108, 108);                                     // AMOUNT
+        knobs[1]->setBounds (getWidth() - 160, 242, 62, 62); knobs[2]->setBounds (getWidth() - 84, 242, 62, 62);   // SPEED · SENSITIVITY
+        const int w = getWidth() / 2; combos[0]->setBounds (14, 394, w - 22, 28); combos[1]->setBounds (w + 8, 394, w - 22, 28);
     }
     void tick() override
     {
-        // afinador: aguja suavizada; solo se repinta si se mueve al menos ~1 cent
         auto& pf = proc.pf[slot.inst]; const float a = pf.noteIn.load(), b = pf.noteOut.load(); const bool v = a >= 0 && isOn();
-        const float tIn = v ? (a - b) * 100 : 0.f, tOut = v ? pf.outCents.load() : 0.f;
+        const float tIn = v ? (a - b) * 100 : 0.f, tOut = v ? pf.outCents.load() : 0.f, lk = v ? pf.lockAmt.load() : 0.f;
         const float nIn = needleIn + (tIn - needleIn) * 0.35f, nOut = needleOut + (tOut - needleOut) * 0.35f;
-        if (std::abs (nIn - needleIn) > 0.8f || std::abs (nOut - needleOut) > 0.8f || v != shownV || b != shownOut)
-        { needleIn = nIn; needleOut = nOut; shownV = v; shownOut = b; shownIn = a; repaint (graph().toNearestInt().expanded (2)); }
+        const bool locked = lk > 0.5f;
+        if (std::abs (nIn - needleIn) > 0.8f || std::abs (nOut - needleOut) > 0.8f || v != shownV || b != shownOut || locked != shownLock || std::abs (lk - shownLk) > 0.05f)
+        { needleIn = nIn; needleOut = nOut; shownV = v; shownOut = b; shownLock = locked; shownLk = lk; repaint (tuner().getUnion (status()).toNearestInt().expanded (2)); }
     }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
-        const float dr = (float) knobs[3]->getValue() / 100.f, bendMs = dn::PitchFix::bendSeconds (dr) * 1000;
-        // ---- afinador: línea de −50 a +50 cents, zona DRIFT y un círculo con la desviación de la voz
-        { const auto r = graph(); g.setColour (juce::Colour (0xff1c1d20)); g.fillRoundedRectangle (r, 8);
-          const float x0 = r.getX() + 16, x1 = r.getRight() - 16, cy = r.getY() + 58; auto xOf = [&] (float c) { return x0 + (x1 - x0) * (juce::jlimit (-50.f, 50.f, c) + 50) / 100; };
+        // ---- afinador: −50 … +50 cents, círculo = voz, marca cian = salida
+        { const auto r = tuner(); g.setColour (juce::Colour (0xff1c1d20)); g.fillRoundedRectangle (r, 8);
+          const float x0 = r.getX() + 16, x1 = r.getRight() - 16, cy = r.getY() + 56; auto xOf = [&] (float c) { return x0 + (x1 - x0) * (juce::jlimit (-50.f, 50.f, c) + 50) / 100; };
           g.setColour (ui::dim()); g.setFont (font (10)); g.drawText ("-50", juce::Rectangle<float> (x0 - 4, r.getY() + 8, 30, 12), juce::Justification::centredLeft); g.drawText ("+50", juce::Rectangle<float> (x1 - 26, r.getY() + 8, 30, 12), juce::Justification::centredRight);
           g.setColour (juce::Colours::white.withAlpha (0.85f)); g.fillRect (x0, cy - 0.75f, x1 - x0, 1.5f); g.fillRect (xOf (0) - 0.75f, cy - 8, 1.5f, 16.f);
-          static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-          const int k = (int) std::lround (shownOut);
+          static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }; const int k = (int) std::lround (shownOut);
           g.setFont (font (15, true)); g.setColour (shownV ? ui::text() : ui::dim()); g.drawText (shownV ? juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1) : juce::String::fromUTF8 ("—"), juce::Rectangle<float> (r.getCentreX() - 40, r.getY() + 6, 80, 18), juce::Justification::centred);
           if (shownV)
           {
-            // marca cian: dónde queda la voz corregida
             g.setColour (kOut); g.fillRoundedRectangle (xOf (needleOut) - 1.5f, cy - 12, 3, 24, 1.5f);
-            // círculo: la voz original (se rellena en cian cuando está dentro de la zona libre)
-            const float cx = xOf (needleIn), R = 15; const bool inside = std::abs (needleIn) <= 5.f;   // afinada
+            const float cx = xOf (needleIn), R = 15; const bool inTune = std::abs (needleIn) <= 5.f;
             g.setColour (juce::Colour (0xff141416)); g.fillEllipse (cx - R, cy - R, 2 * R, 2 * R);
-            if (inside) { g.setColour (kOut.withAlpha (0.25f)); g.fillEllipse (cx - R, cy - R, 2 * R, 2 * R); }
-            g.setColour (inside ? kOut : juce::Colours::white); g.drawEllipse (cx - R, cy - R, 2 * R, 2 * R, 1.6f);
+            if (inTune) { g.setColour (kOut.withAlpha (0.25f)); g.fillEllipse (cx - R, cy - R, 2 * R, 2 * R); }
+            g.setColour (inTune ? kOut : juce::Colours::white); g.drawEllipse (cx - R, cy - R, 2 * R, 2 * R, 1.6f);
             const int ct = juce::roundToInt (needleIn); g.setFont (font (10, true)); g.drawText ((ct > 0 ? "+" : "") + juce::String (ct), juce::Rectangle<float> (cx - R, cy - 6, 2 * R, 12), juce::Justification::centred);
           }
-          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voz   ▮ corregida"), juce::Rectangle<float> (r.getX(), r.getBottom() - 16, r.getWidth(), 12), juce::Justification::centred); }
+          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voz   ▮ salida"), juce::Rectangle<float> (r.getX(), r.getBottom() - 15, r.getWidth(), 12), juce::Justification::centred); }
+        // ---- estado: AFINANDO (nota asentada) · LIBRE (cambio de nota: no toca la voz)
+        { const auto st = status(); const bool v = shownV; const juce::Colour c = ! v ? ui::dim() : shownLock ? kOut : kFree;
+          g.setColour (juce::Colour (0xff121316)); g.fillRoundedRectangle (st, 13); g.setColour (c.withAlpha (v ? 0.6f : 0.2f)); g.drawRoundedRectangle (st.reduced (0.5f), 13, 1);
+          const auto dot = juce::Rectangle<float> (st.getX() + 12, st.getCentreY() - 5, 10, 10); if (v) { g.setColour (c.withAlpha (0.35f)); g.fillEllipse (dot.expanded (4)); } g.setColour (c); g.fillEllipse (dot);
+          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? juce::String ("AFINANDO") : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA"), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
+          const auto bar = juce::Rectangle<float> (st.getRight() - 64, st.getCentreY() - 3, 50, 6); g.setColour (juce::Colour (0xff23262c)); g.fillRoundedRectangle (bar, 3);
+          g.setColour (kOut); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, shownLk)), 3); }
         // ---- etiquetas
-        label (g, "RETUNE SPEED", { 0, 312, 152, 18 }, 12.5f);
-        { const auto d = knobs[3]->getBounds(); label (g, "DRIFT", { d.getX() - 20, d.getBottom() + 2, d.getWidth() + 40, 16 }, 12.5f);
-          g.setColour (kDrift); g.setFont (font (11, true)); g.drawText (juce::String (juce::roundToInt (knobs[3]->getValue())) + (bendMs < 1 ? juce::String ("%  sin bend") : "%  bend " + juce::String (juce::roundToInt (bendMs)) + " ms"), juce::Rectangle<int> (d.getX() - 30, d.getBottom() + 18, d.getWidth() + 60, 14), juce::Justification::centred); }
-        // ---- mini indicador DRIFT: escalones de afinación que se redondean como un bend al subir DRIFT
-        { const auto m = mini(); g.setColour (juce::Colour (0xff0a0b0e)); g.fillRoundedRectangle (m, 6); g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (m, 6, 1);
-          const auto in = m.reduced (5, 10); const float lv[3] = { 0.f, 1.f, 0.5f };                    // nota baja → alta → media
-          auto yOf = [&] (float l) { return in.getBottom() - l * in.getHeight(); };
-          g.setColour (juce::Colours::white.withAlpha (0.07f)); for (float l : { 0.f, 0.5f, 1.f }) g.drawHorizontalLine ((int) yOf (l), in.getX(), in.getRight());
-          const float edges[2] = { 0.3f, 0.66f }, bw = 0.26f * std::pow (dr, 0.8f);                    // ancho del bend en la curva
-          juce::Path p;
-          for (int i = 0; i <= 80; ++i)
-          {
-            const float u = (float) i / 80; float l = lv[0];
-            for (int e = 0; e < 2; ++e) { const float t = bw < 1e-3f ? (u >= edges[e] ? 1.f : 0.f) : dn::PitchFix::sCurve ((u - edges[e]) / bw + 0.5f); l += (lv[e + 1] - lv[e]) * t; }
-            const auto pt = juce::Point<float> (in.getX() + u * in.getWidth(), yOf (l)); i ? p.lineTo (pt) : p.startNewSubPath (pt);
-          }
-          g.setColour (juce::Colour (0xffa0a3aa).interpolatedWith (kDrift, std::min (1.f, dr * 1.4f))); g.strokePath (p, juce::PathStrokeType (2.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-          g.setColour (ui::dim()); g.setFont (font (8.5f)); g.drawText (dr < 0.01f ? juce::String::fromUTF8 ("ROBÓTICO") : juce::String ("BEND"), m.withY (m.getBottom() + 1).withHeight (11), juce::Justification::centred); }
-        const int w = getWidth() / 2; label (g, "KEY", { 0, 332, w, 16 }, 12); label (g, "SCALE", { w, 332, w, 16 }, 12);
-        label (g, "HUMANIZE", { 0, 444, w, 14 }, 11); label (g, "AMOUNT", { w, 444, w, 14 }, 11);
+        label (g, "AMOUNT", { 0, 346, 148, 18 }, 13);
+        { const int sx[2] = { knobs[1]->getBounds().getCentreX(), knobs[2]->getBounds().getCentreX() }; const char* nm[2] = { "SPEED", "SENSITIVITY" };
+          for (int i = 0; i < 2; ++i) label (g, nm[i], { sx[i] - 45, 306, 90, 16 }, 11); }
+        g.setColour (ui::dim()); g.setFont (font (9.5f));
+        g.drawFittedText (juce::String::fromUTF8 ("SPEED: rapidez al afinar la nota\nSENSITIVITY: detección de cambios"), juce::Rectangle<int> (getWidth() - 172, 326, 160, 30), juce::Justification::centred, 2, 0.8f);
+        const int w = getWidth() / 2; label (g, "KEY", { 0, 374, w, 16 }, 12); label (g, "SCALE", { w, 374, w, 16 }, 12);
     }
 private:
-    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; float shownIn = -1, shownOut = -1, needleIn = 0, needleOut = 0; bool shownV = false;
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; float shownOut = -1, needleIn = 0, needleOut = 0, shownLk = 0; bool shownV = false, shownLock = false;
 };
 
 // ---------------------------------------------------------------- HARMONIC EXCITER
