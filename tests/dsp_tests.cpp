@@ -152,6 +152,8 @@ int main()
         { std::vector<std::pair<double, double>> o, in; runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o, &in);   // ligado A4 → B4 en 400 ms
           double mo, so, mi, si; stats (o, 1.15, 1.25, mo, so); stats (in, 1.15, 1.25, mi, si); double me, se; stats (o, 2.0, 2.45, me, se);
           CHECK (std::fabs (mo - mi) < 15 && std::fabs (me - 200) < 6, "PitchFix: en la transición no corrige (entrada %+.0f ct, salida %+.0f ct) y luego afina B4 (%+.0f ct)", mi, mo, me); }
+        { std::vector<std::pair<double, double>> o; runTrack ([] (double t) { return -45 + 12 * std::sin (2 * kPi * 4.5 * t); }, 100, 3, o); double m, sd; stats (o, 1.2, 2.9, m, sd);
+          CHECK (std::fabs (m) < 6, "PitchFix: nota 45 ct baja (con movimiento) → %+.1f ct (a la nota de arriba)", m); }
         { std::vector<std::pair<double, double>> o; runTrack ([] (double) { return 100.0; }, 100, 3, o); double m, sd; stats (o, 1.0, 2.9, m, sd);   // A#4, fuera de La mayor → A4 o B4
           CHECK (std::fabs (m) < 6 || std::fabs (m - 200) < 6, "PitchFix: nota fuera de la escala (A#, en La mayor) → %+.0f ct (dentro de la escala)", m); }
         { std::vector<std::pair<double, double>> o0, o1, in; runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o0, &in, 0); runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o1, nullptr, 100);

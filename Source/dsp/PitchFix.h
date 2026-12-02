@@ -131,15 +131,21 @@ private:
             const float note = std::max (std::min (nh[0], nh[1]), std::min (std::max (nh[0], nh[1]), nh[2])); last = note;
             // afinación media (sin vibrato) y su pendiente
             const int N = std::max (8, std::min (kAvg, (int) std::lround (0.15f / hopSec)));
-            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; offR = 0; }
+            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; offR = 0; lastT = -1; }
             else
             {
                 avgSum += note - avg[(size_t) ((avgW - N + kAvg * 2) % kAvg)]; avg[(size_t) avgW] = note; avgW = (avgW + 1) % kAvg;
                 const float prev = slow; slow = avgSum / (float) N; slope += ((slow - prev) / hopSec - slope) * (1 - std::exp (-hopSec / 0.02f));
             }
-            const int tgt = nearestAllowed (slow); const float off = (float) tgt - slow;   // lo que le falta a la nota media (hasta la nota de la escala)
-            // ¿nota asentada o transición? (estable y cerca de algún semitono, esté o no en la escala)
-            const bool settled = std::fabs (slope) < slopeLimit (sens) && std::fabs (slow - std::round (slow)) < 0.42f;
+            // nota objetivo: la más cercana de la escala, con un poco de histéresis para que una nota cantada justo
+            // a medio camino entre dos no salte de una a otra
+            // (las voces suelen quedarse bajas: una nota hasta ~60 cents baja se lleva a la nota de arriba)
+            int tgt = nearestAllowed (slow + kFlatBias);
+            if (lastT >= 0 && tgt != lastT && std::fabs (slow - (float) lastT) < 0.8f && std::fabs (slow + kFlatBias - (float) lastT) < std::fabs (slow + kFlatBias - (float) tgt) + 0.2f) tgt = lastT;
+            lastT = tgt;
+            const float off = (float) tgt - slow;   // lo que le falta a la nota media (hasta la nota de la escala)
+            // ¿nota asentada o transición? Solo cuenta la estabilidad: cualquier nota quieta se afina, aunque esté muy baja o muy alta
+            const bool settled = std::fabs (slope) < slopeLimit (sens);
             // TRANSITION: corrección instantánea hacia la nota de la escala más cercana mientras la voz se mueve
             const float offI = (float) nearestAllowed (note) - note; inst += (offI - inst) * (1 - std::exp (-hopSec / transitionSeconds (speed)));
             const float tA = attackSeconds (speed), tR = 0.025f;
@@ -167,7 +173,7 @@ private:
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, octCnt = 0;
     static constexpr int kAvg = 128; std::array<float, kAvg> avg {}; float avgSum = 0; int avgW = 0;
     float d = D, d2 = D, xf = 1, ratio = 1, ratioT = 1, corr = 0, held = 0, lock = 0, slow = 0, slope = 0, last = 0, silentT = 1, nh[3] {};
-    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0, offR = 0;
+    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0, offR = 0; int lastT = -1; static constexpr float kFlatBias = 0.1f;
 };
 
 } // namespace dn
