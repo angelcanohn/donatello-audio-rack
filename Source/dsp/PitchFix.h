@@ -28,10 +28,7 @@ public:
     static float zoneSemis (float drift01) { return 0.45f * drift01; }   // semiancho de la zona de tolerancia
     // información para la interfaz
     std::atomic<float> noteIn { -1 }, noteOut { -1 }, centsOff { 0 }, zoneCents { 0 };
-    // historial para la vista en vivo: desviación respecto a la nota objetivo (cents) de la voz original y de la corregida
-    static constexpr int HN = 1024; static constexpr float kUnvoiced = -9999.f;
-    std::array<std::atomic<float>, HN> hIn {}, hOut {}; std::atomic<int> hW { 0 };
-    void push (float a, float b) { const int k = hW.load (std::memory_order_relaxed); hIn[(size_t) k].store (a, std::memory_order_relaxed); hOut[(size_t) k].store (b, std::memory_order_relaxed); hW.store ((k + 1) % HN, std::memory_order_release); }
+    std::atomic<float> outCents { 0 };   // desviación de la voz ya corregida (para el afinador)
 
     void process (float* L, float* R, int n)
     {
@@ -113,9 +110,9 @@ private:
             corr += (want - corr) * (1 - std::exp (-hopSec / tau));
             ratio = std::pow (2.f, juce_clamp2 (corr) / 12);
             noteIn = note; noteOut = (float) tgt; centsOff = (note - (float) tgt) * 100;
-            push (dev * 100, on ? (dev + juce_clamp2 (corr)) * 100 : dev * 100);
+            outCents = on ? (dev + juce_clamp2 (corr)) * 100 : dev * 100;
         }
-        else { push (kUnvoiced, kUnvoiced); voiced = false; corr *= std::exp (-hopSec / 0.05f); ratio = std::pow (2.f, corr / 12); if (std::fabs (corr) < 1e-4f) { corr = 0; ratio = 1; } noteIn = -1; }
+        else { voiced = false; corr *= std::exp (-hopSec / 0.05f); ratio = std::pow (2.f, corr / 12); if (std::fabs (corr) < 1e-4f) { corr = 0; ratio = 1; } noteIn = -1; }
     }
     static float juce_clamp (float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
     static float juce_clamp2 (float v) { return v < -12 ? -12 : v > 12 ? 12 : v; }
