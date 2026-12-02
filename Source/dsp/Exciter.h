@@ -2,9 +2,10 @@
 //
 //  Por cada canal, a 4× la frecuencia de muestreo:
 //   1. FOCUS elige la región que alimenta al excitador (paso-alto + paso-bajo de 2.º orden alrededor de la frecuencia).
-//   2. Compander: la banda se comprime 2:1 con un detector RMS rápido, entra en una saturación asimétrica
-//      (sobre todo 2.º armónico, algo de 3.º) y luego se expande con la misma ganancia inversa.
-//      Así los armónicos acompañan la dinámica de la voz sin «ensuciarse» en los picos.
+//   2. Compander: la banda se lleva a un nivel fijo (compresión), entra en una saturación asimétrica
+//      (sobre todo 2.º armónico, algo de 3.º) y después se expande con la envolvente de la voz completa.
+//      Así los armónicos tienen siempre la misma proporción respecto a la voz, siguen su dinámica
+//      y no dependen de cuánta energía haya en la región elegida.
 //   3. Se extrae solo la parte no lineal (lo que la saturación añade) y se limita en banda según la frecuencia
 //      de muestreo antes de volver a la frecuencia original (filtro FIR de fase lineal: sin aliasing).
 //   4. Salida = voz original (retrasada lo mismo que el sobremuestreo) + MIX · armónicos, con compensación de volumen.
@@ -64,7 +65,7 @@ public:
     }
     void reset()
     {
-        for (auto& c : ch) { c.os.reset(); c.hp.reset(); c.lp.reset(); c.lp1.reset(); c.lp2.reset(); c.env = 0; c.dc = 0; }
+        for (auto& c : ch) { c.os.reset(); c.hp.reset(); c.lp.reset(); c.hh.reset(); c.lp1.reset(); c.lp2.reset(); c.env = c.fe = 0; c.dc = 0; }
         dly.assign ((size_t) (2 * (latency() + 1)), 0.f); dp = 0; mCur = mTgt; msD = msO = 1e-9f; comp = 1; lvl = 0;
     }
     // on, MIX 0–100 %, FOCUS 1–12 kHz
@@ -78,7 +79,7 @@ public:
     {
         // FOCUS: deslizamiento logarítmico suave, coeficientes por bloque
         const float fN = fCur < 0 ? fTgt : std::exp (std::log (fCur) + (std::log (fTgt) - std::log (fCur)) * 0.3f);
-        if (std::fabs (fN - fCur) > 0.5f) { fCur = fN; for (auto& c : ch) { c.hp.c = makeBiquad (BqType::HighPass, fN * 0.6, f4, 0.707, 0); c.lp.c = makeBiquad (BqType::LowPass, std::min ((double) fN * 1.9, 0.45 * fs), f4, 0.707, 0); } }
+        if (std::fabs (fN - fCur) > 0.5f) { fCur = fN; for (auto& c : ch) { c.hp.c = makeBiquad (BqType::HighPass, fN * 0.6, f4, 0.707, 0); c.lp.c = makeBiquad (BqType::LowPass, std::min ((double) fN * 1.9, 0.45 * fs), f4, 0.707, 0); c.hh.c = makeBiquad (BqType::HighPass, fN * 1.15, f4, 0.6, 0); } }
         const int DL = (int) dly.size() / 2, D = latency(); float act = 0;
         for (int i = 0; i < n; ++i)
         {
@@ -98,8 +99,8 @@ public:
     }
 
 private:
-    struct Ch { Oversampler4 os; Biquad hp, lp, lp1, lp2; float env = 0, dc = 0; };
-    static constexpr float kGain = 1.6f, kRef = 0.12f, kDrive = 2.2f;
+    struct Ch { Oversampler4 os; Biquad hp, lp, hh, lp1, lp2; float env = 0, fe = 0, dc = 0; };
+    static constexpr float kGain = 2.6f, kRef = 0.35f, kDrive = 2.6f;
 
     // genera los armónicos de una muestra (trabaja a 4× internamente)
     inline float harmonics (Ch& c, float x)
@@ -107,11 +108,15 @@ private:
         float up[4], hs[4]; c.os.up (x, up);
         for (int k = 0; k < 4; ++k)
         {
-            const float b = c.lp.process (c.hp.process (up[k]));
+            const float x4 = up[k], b = c.lp.process (c.hp.process (x4));
             c.env += (b * b - c.env) * (b * b > c.env ? envA : envR);
-            const float e = std::sqrt (c.env) + 1e-6f, g = clampf (std::sqrt (kRef / e), 0.25f, 16.f);   // compresión 2:1 alrededor de kRef
+            c.fe += (x4 * x4 - c.fe) * (x4 * x4 > c.fe ? envA : envR);
+            const float e = std::sqrt (c.env) + 1e-7f, fe = std::sqrt (c.fe);
+            const float g = clampf (kRef / e, 0.05f, 60.f);                         // compresión: la banda a nivel fijo
             const float u = b * g * kDrive;
-            float r = (sat (u) - u) / (g * kDrive);                                                         // solo lo añadido, y expandido de vuelta
+            float r = (sat (u) - u) / kDrive;                                       // solo lo que la saturación añade
+            r = c.hh.process (r);                                                   // fuera la parte correlada con la banda original
+            r *= fe / kRef;                                                         // expansión con la envolvente de la voz completa
             c.dc += (r - c.dc) * dcK; r -= c.dc;
             hs[k] = c.lp2.process (c.lp1.process (r));
         }
