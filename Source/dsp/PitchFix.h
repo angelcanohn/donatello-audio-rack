@@ -11,6 +11,7 @@
 //   · Notas fuera de la escala (KEY/SCALE): una nota asentada fuera de la escala se lleva a la nota de la escala más cercana.
 //   · TRANSITION (0–100 %): en 0 los cambios de nota quedan libres; al subirlo, la corrección también actúa en ellos
 //     (lleva la voz hacia la nota más cercana mientras se mueve), hasta la afinación dura en 100 %.
+//     Por encima del 80 % también aplana el vibrato de las notas sostenidas: en 100 % la nota queda recta (efecto robot).
 //   · Corrección: re-muestreo síncrono al periodo (sin «chipmunk» en correcciones pequeñas), relación en rampa.
 //  Latencia fija de 1024 muestras (se informa al DAW).
 #pragma once
@@ -130,7 +131,7 @@ private:
             const float note = std::max (std::min (nh[0], nh[1]), std::min (std::max (nh[0], nh[1]), nh[2])); last = note;
             // afinación media (sin vibrato) y su pendiente
             const int N = std::max (8, std::min (kAvg, (int) std::lround (0.15f / hopSec)));
-            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; }
+            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; offR = 0; }
             else
             {
                 avgSum += note - avg[(size_t) ((avgW - N + kAvg * 2) % kAvg)]; avg[(size_t) avgW] = note; avgW = (avgW + 1) % kAvg;
@@ -144,8 +145,12 @@ private:
             const float tA = attackSeconds (speed), tR = 0.025f;
             lock += ((settled ? 1.f : 0.f) - lock) * (1 - std::exp (-hopSec / (settled ? tA : tR)));
             // la nota objetivo se elige con la afinación media; al cambiar de nota la corrección ya está suelta
-            const float want = (off * lock + trans * (1 - lock) * inst) * amt;
-            corr += (want - corr) * (1 - std::exp (-hopSec / (settled ? 0.04f : 0.008f)));   // suavizado final (rápido al soltar en una transición)
+            // efecto robot (TRANSITION > 80 %): en la nota sostenida se corrige la afinación instantánea, no solo la media
+            const float robot = clampf ((trans - 0.8f) / 0.2f, 0, 1);
+            offR += (((float) tgt - note) - offR) * (1 - std::exp (-hopSec / transitionSeconds (speed)));
+            const float want = (((1 - robot) * off + robot * offR) * lock + trans * (1 - lock) * inst) * amt;
+            const float tauF = settled ? 0.04f * (1 - robot) + 0.003f * robot : 0.008f;
+            corr += (want - corr) * (1 - std::exp (-hopSec / tauF));   // suavizado final (rápido al soltar en una transición y en modo robot)
             noteIn = note; noteOut = (float) tgt; outCents = (note - (float) tgt + (on ? corr : 0.f)) * 100; lockAmt = on ? lock : 0.f;
             wasVoiced = true; silentT = 0; held = corr;
         }
@@ -162,7 +167,7 @@ private:
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, octCnt = 0;
     static constexpr int kAvg = 128; std::array<float, kAvg> avg {}; float avgSum = 0; int avgW = 0;
     float d = D, d2 = D, xf = 1, ratio = 1, ratioT = 1, corr = 0, held = 0, lock = 0, slow = 0, slope = 0, last = 0, silentT = 1, nh[3] {};
-    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0;
+    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0, offR = 0;
 };
 
 } // namespace dn

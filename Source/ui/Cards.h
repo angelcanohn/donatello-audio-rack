@@ -536,7 +536,7 @@ public:
           g.setColour (juce::Colour (0xff121316)); g.fillRoundedRectangle (st, 13); g.setColour (c.withAlpha (v ? 0.6f : 0.2f)); g.drawRoundedRectangle (st.reduced (0.5f), 13, 1);
           const auto dot = juce::Rectangle<float> (st.getX() + 12, st.getCentreY() - 5, 10, 10); if (v) { g.setColour (c.withAlpha (0.35f)); g.fillEllipse (dot.expanded (4)); } g.setColour (c); g.fillEllipse (dot);
           const int tr = juce::roundToInt (knobs[3]->getValue());
-          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? juce::String ("AFINANDO") : (tr > 0 ? juce::String::fromUTF8 ("CAMBIO DE NOTA · ") + juce::String (tr) + "%" : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA")), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
+          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? (tr >= 80 ? juce::String ("ROBOT · ") + juce::String (juce::jmin (100, (tr - 80) * 5)) + "%" : juce::String ("AFINANDO")) : (tr > 0 ? juce::String::fromUTF8 ("CAMBIO DE NOTA · ") + juce::String (tr) + "%" : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA")), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
           const auto bar = juce::Rectangle<float> (st.getRight() - 64, st.getCentreY() - 3, 50, 6); g.setColour (juce::Colour (0xff23262c)); g.fillRoundedRectangle (bar, 3);
           g.setColour (kOut); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, shownLk)), 3); }
         // ---- etiquetas
@@ -544,7 +544,7 @@ public:
         { const int sx[2] = { knobs[1]->getBounds().getCentreX(), knobs[2]->getBounds().getCentreX() }; const char* nm[2] = { "SPEED", "SENSITIVITY" };
           for (int i = 0; i < 2; ++i) label (g, nm[i], { sx[i] - 45, 290, 90, 16 }, 11);
           const auto t = knobs[3]->getBounds(); label (g, "TRANSITION", { t.getCentreX() - 60, t.getBottom() + 1, 120, 16 }, 11, kFree);
-          g.setColour (ui::dim()); g.setFont (font (9)); g.drawText (juce::String::fromUTF8 ("0 = libre · 100 = afina también los cambios"), juce::Rectangle<int> (t.getCentreX() - 90, t.getBottom() + 16, 180, 12), juce::Justification::centred); }
+          g.setColour (ui::dim()); g.setFont (font (9)); g.drawText (juce::String::fromUTF8 ("0 = libre · 80+ = aplana · 100 = robot"), juce::Rectangle<int> (t.getCentreX() - 90, t.getBottom() + 16, 180, 12), juce::Justification::centred); }
         const int w = getWidth() / 2; label (g, "KEY", { 0, 402, w, 16 }, 12); label (g, "SCALE", { w, 402, w, 16 }, 12);
     }
 private:
