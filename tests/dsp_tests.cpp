@@ -138,8 +138,8 @@ int main()
     // ---------- PITCH FIX (solo afina notas asentadas; entre notas no hace nada)
     {
         // genera una voz armónica con afinación c(t) en cents respecto a A4 y devuelve la afinación de salida por ciclo
-        auto runTrack = [&] (std::function<double (double)> cents, float amount, double secs, std::vector<std::pair<double, double>>& outTrack, std::vector<std::pair<double, double>>* inTrack = nullptr) {
-            PitchFix q; q.prepare (FS); q.set (true, 9, PitchFix::Major, amount, 60, 50); const size_t TT = (size_t) (FS * secs); std::vector<float> a (TT), b; double p2 = 0;
+        auto runTrack = [&] (std::function<double (double)> cents, float amount, double secs, std::vector<std::pair<double, double>>& outTrack, std::vector<std::pair<double, double>>* inTrack = nullptr, float trans = 0) {
+            PitchFix q; q.prepare (FS); q.set (true, 9, PitchFix::Major, amount, 60, 50, trans); const size_t TT = (size_t) (FS * secs); std::vector<float> a (TT), b; double p2 = 0;
             for (size_t i = 0; i < TT; ++i) { p2 += 440 * std::pow (2.0, cents (i / FS) / 1200) / FS; p2 -= std::floor (p2); double v = 0; for (int h = 1; h <= 8; ++h) v += std::sin (2 * kPi * h * p2) / h; a[i] = (float) (0.2 * v); }
             auto meas = [&] (const std::vector<float>& sig, double lat, std::vector<std::pair<double, double>>& tr) { Biquad f; f.c = makeBiquad (BqType::LowPass, 700, FS, 0.7, 0); double pz = -1, prevY = 0;
                 for (size_t i = 0; i < sig.size(); ++i) { const double y = f.process (sig[i]); if (prevY < 0 && y >= 0) { const double z = (double) i - 1 + prevY / (prevY - y); if (pz > 0) tr.push_back ({ (z - lat) / FS, 1200 * std::log2 (FS / (z - pz) / 440) }); pz = z; } prevY = y; } };
@@ -152,6 +152,14 @@ int main()
         { std::vector<std::pair<double, double>> o, in; runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o, &in);   // ligado A4 → B4 en 400 ms
           double mo, so, mi, si; stats (o, 1.15, 1.25, mo, so); stats (in, 1.15, 1.25, mi, si); double me, se; stats (o, 2.0, 2.45, me, se);
           CHECK (std::fabs (mo - mi) < 15 && std::fabs (me - 200) < 6, "PitchFix: en la transición no corrige (entrada %+.0f ct, salida %+.0f ct) y luego afina B4 (%+.0f ct)", mi, mo, me); }
+        { std::vector<std::pair<double, double>> o; runTrack ([] (double) { return 100.0; }, 100, 3, o); double m, sd; stats (o, 1.0, 2.9, m, sd);   // A#4, fuera de La mayor → A4 o B4
+          CHECK (std::fabs (m) < 6 || std::fabs (m - 200) < 6, "PitchFix: nota fuera de la escala (A#, en La mayor) → %+.0f ct (dentro de la escala)", m); }
+        { std::vector<std::pair<double, double>> o0, o1, in; runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o0, &in, 0); runTrack ([] (double t) { return t < 1 ? 0.0 : t < 1.4 ? 200 * (t - 1) / 0.4 : 200.0; }, 100, 2.5, o1, nullptr, 100);
+          double a, sa, b, sb, mi, si; stats (o0, 1.12, 1.28, a, sa); stats (o1, 1.12, 1.28, b, sb); stats (in, 1.12, 1.28, mi, si);
+          // con TRANSITION 100 % la voz en el ligado se lleva hacia las notas (se aleja de la entrada); con 0 % queda libre
+          double d0 = 0, d1 = 0; int n0 = 0; for (auto& p : o0) if (p.first > 1.12 && p.first < 1.28) { d0 += std::fabs (p.second - 200 * (p.first - 1) / 0.4); ++n0; } int n1 = 0; for (auto& p : o1) if (p.first > 1.12 && p.first < 1.28) { d1 += std::fabs (p.second - 200 * (p.first - 1) / 0.4); ++n1; }
+          d0 /= std::max (1, n0); d1 /= std::max (1, n1);
+          CHECK (d1 > d0 + 15, "PitchFix TRANSITION: en el ligado la salida se aparta de la voz %.0f ct con 0%% y %.0f ct con 100%% (afecta los cambios de nota)", d0, d1); }
         PitchFix z; z.prepare (FS); z.set (true, 0, 0, 0, 50, 50); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "PitchFix AMOUNT 0%% = retardo exacto (dif %g)", d);
     }
     // ---------- QUAD BLEND

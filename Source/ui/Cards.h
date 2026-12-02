@@ -488,7 +488,8 @@ class PitchCard : public ModuleCard
 public:
     PitchCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
-        knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "speed", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt);
+        knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "speed", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt); knob (knobs, atts, "trans", kFree, pctFmt);
+        knobs[3]->onValueChange = [this] { repaint (status().toNearestInt()); };
         for (int i = 0; i < 2; ++i) { auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (3 + i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, i ? "scale" : "key"), *c)); }
     }
     static inline const juce::Colour kOut { 0xff2fe6ff }, kFree { 0xffa56bff };
@@ -497,8 +498,9 @@ public:
     void layout() override
     {
         knobs[0]->setBounds (20, 236, 108, 108);                                     // AMOUNT
-        knobs[1]->setBounds (getWidth() - 160, 242, 62, 62); knobs[2]->setBounds (getWidth() - 84, 242, 62, 62);   // SPEED · SENSITIVITY
-        const int w = getWidth() / 2; combos[0]->setBounds (14, 394, w - 22, 28); combos[1]->setBounds (w + 8, 394, w - 22, 28);
+        knobs[1]->setBounds (getWidth() - 168, 232, 58, 58); knobs[2]->setBounds (getWidth() - 86, 232, 58, 58);   // SPEED · SENSITIVITY
+        knobs[3]->setBounds (getWidth() - 127, 310, 58, 58);                                                         // TRANSITION
+        const int w = getWidth() / 2; combos[0]->setBounds (14, 420, w - 22, 28); combos[1]->setBounds (w + 8, 420, w - 22, 28);
     }
     void tick() override
     {
@@ -533,16 +535,17 @@ public:
         { const auto st = status(); const bool v = shownV; const juce::Colour c = ! v ? ui::dim() : shownLock ? kOut : kFree;
           g.setColour (juce::Colour (0xff121316)); g.fillRoundedRectangle (st, 13); g.setColour (c.withAlpha (v ? 0.6f : 0.2f)); g.drawRoundedRectangle (st.reduced (0.5f), 13, 1);
           const auto dot = juce::Rectangle<float> (st.getX() + 12, st.getCentreY() - 5, 10, 10); if (v) { g.setColour (c.withAlpha (0.35f)); g.fillEllipse (dot.expanded (4)); } g.setColour (c); g.fillEllipse (dot);
-          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? juce::String ("AFINANDO") : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA"), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
+          const int tr = juce::roundToInt (knobs[3]->getValue());
+          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? juce::String ("AFINANDO") : (tr > 0 ? juce::String::fromUTF8 ("CAMBIO DE NOTA · ") + juce::String (tr) + "%" : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA")), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
           const auto bar = juce::Rectangle<float> (st.getRight() - 64, st.getCentreY() - 3, 50, 6); g.setColour (juce::Colour (0xff23262c)); g.fillRoundedRectangle (bar, 3);
           g.setColour (kOut); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, shownLk)), 3); }
         // ---- etiquetas
         label (g, "AMOUNT", { 0, 346, 148, 18 }, 13);
         { const int sx[2] = { knobs[1]->getBounds().getCentreX(), knobs[2]->getBounds().getCentreX() }; const char* nm[2] = { "SPEED", "SENSITIVITY" };
-          for (int i = 0; i < 2; ++i) label (g, nm[i], { sx[i] - 45, 306, 90, 16 }, 11); }
-        g.setColour (ui::dim()); g.setFont (font (9.5f));
-        g.drawFittedText (juce::String::fromUTF8 ("SPEED: rapidez al afinar la nota\nSENSITIVITY: detección de cambios"), juce::Rectangle<int> (getWidth() - 172, 326, 160, 30), juce::Justification::centred, 2, 0.8f);
-        const int w = getWidth() / 2; label (g, "KEY", { 0, 374, w, 16 }, 12); label (g, "SCALE", { w, 374, w, 16 }, 12);
+          for (int i = 0; i < 2; ++i) label (g, nm[i], { sx[i] - 45, 290, 90, 16 }, 11);
+          const auto t = knobs[3]->getBounds(); label (g, "TRANSITION", { t.getCentreX() - 60, t.getBottom() + 1, 120, 16 }, 11, kFree);
+          g.setColour (ui::dim()); g.setFont (font (9)); g.drawText (juce::String::fromUTF8 ("0 = libre · 100 = afina también los cambios"), juce::Rectangle<int> (t.getCentreX() - 90, t.getBottom() + 16, 180, 12), juce::Justification::centred); }
+        const int w = getWidth() / 2; label (g, "KEY", { 0, 402, w, 16 }, 12); label (g, "SCALE", { w, 402, w, 16 }, 12);
     }
 private:
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; float shownOut = -1, needleIn = 0, needleOut = 0, shownLk = 0; bool shownV = false, shownLock = false;

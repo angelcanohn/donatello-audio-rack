@@ -8,6 +8,9 @@
 //   · Afinación media: promedio de los últimos ~150 ms (un ciclo de vibrato) → quita el vibrato sin retrasar mucho.
 //   · Transición: si esa afinación media se mueve rápido (pendiente) o está lejos de cualquier nota, es un cambio
 //     de nota → la corrección se suelta en ~25 ms. Cuando vuelve a estar estable, entra con la velocidad SPEED.
+//   · Notas fuera de la escala (KEY/SCALE): una nota asentada fuera de la escala se lleva a la nota de la escala más cercana.
+//   · TRANSITION (0–100 %): en 0 los cambios de nota quedan libres; al subirlo, la corrección también actúa en ellos
+//     (lleva la voz hacia la nota más cercana mientras se mueve), hasta la afinación dura en 100 %.
 //   · Corrección: re-muestreo síncrono al periodo (sin «chipmunk» en correcciones pequeñas), relación en rampa.
 //  Latencia fija de 1024 muestras (se informa al DAW).
 #pragma once
@@ -35,8 +38,9 @@ public:
         corr = 0; lock = 0; slow = 0; slope = 0; octCnt = 0;
     }
     // key 0 = C … 11 = B · scale 0 cromática, 1 mayor, 2 menor · amount 0–100 % · speed 0–100 % · sens 0–100 %
-    void set (bool on_, int key_, int scale_, float amountPct, float speedPct, float sensPct)
-    { on = on_; key = key_; scale = scale_; amt = clampf (amountPct / 100.f, 0, 1); speed = clampf (speedPct / 100.f, 0, 1); sens = clampf (sensPct / 100.f, 0, 1); }
+    void set (bool on_, int key_, int scale_, float amountPct, float speedPct, float sensPct, float transPct = 0)
+    { on = on_; key = key_; scale = scale_; amt = clampf (amountPct / 100.f, 0, 1); speed = clampf (speedPct / 100.f, 0, 1); sens = clampf (sensPct / 100.f, 0, 1); trans = clampf (transPct / 100.f, 0, 1); }
+    static float transitionSeconds (float speed01) { return 0.12f * std::pow (1 - speed01, 1.5f) + 0.004f; }   // rapidez en las transiciones
 
     // información para la interfaz
     std::atomic<float> noteIn { -1 }, noteOut { -1 }, outCents { 0 }, lockAmt { 0 };
@@ -126,19 +130,22 @@ private:
             const float note = std::max (std::min (nh[0], nh[1]), std::min (std::max (nh[0], nh[1]), nh[2])); last = note;
             // afinación media (sin vibrato) y su pendiente
             const int N = std::max (8, std::min (kAvg, (int) std::lround (0.15f / hopSec)));
-            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; }
+            if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; }
             else
             {
                 avgSum += note - avg[(size_t) ((avgW - N + kAvg * 2) % kAvg)]; avg[(size_t) avgW] = note; avgW = (avgW + 1) % kAvg;
                 const float prev = slow; slow = avgSum / (float) N; slope += ((slow - prev) / hopSec - slope) * (1 - std::exp (-hopSec / 0.02f));
             }
-            const int tgt = nearestAllowed (slow); const float off = (float) tgt - slow;   // lo que le falta a la nota media
-            // ¿nota asentada o transición?
-            const bool settled = std::fabs (slope) < slopeLimit (sens) && std::fabs (off) < 0.42f;
+            const int tgt = nearestAllowed (slow); const float off = (float) tgt - slow;   // lo que le falta a la nota media (hasta la nota de la escala)
+            // ¿nota asentada o transición? (estable y cerca de algún semitono, esté o no en la escala)
+            const bool settled = std::fabs (slope) < slopeLimit (sens) && std::fabs (slow - std::round (slow)) < 0.42f;
+            // TRANSITION: corrección instantánea hacia la nota de la escala más cercana mientras la voz se mueve
+            const float offI = (float) nearestAllowed (note) - note; inst += (offI - inst) * (1 - std::exp (-hopSec / transitionSeconds (speed)));
             const float tA = attackSeconds (speed), tR = 0.025f;
             lock += ((settled ? 1.f : 0.f) - lock) * (1 - std::exp (-hopSec / (settled ? tA : tR)));
             // la nota objetivo se elige con la afinación media; al cambiar de nota la corrección ya está suelta
-            corr += (off * lock * amt - corr) * (1 - std::exp (-hopSec / (settled ? 0.04f : 0.008f)));   // suavizado final (rápido al soltar en una transición)
+            const float want = (off * lock + trans * (1 - lock) * inst) * amt;
+            corr += (want - corr) * (1 - std::exp (-hopSec / (settled ? 0.04f : 0.008f)));   // suavizado final (rápido al soltar en una transición)
             noteIn = note; noteOut = (float) tgt; outCents = (note - (float) tgt + (on ? corr : 0.f)) * 100; lockAmt = on ? lock : 0.f;
             wasVoiced = true; silentT = 0; held = corr;
         }
@@ -148,14 +155,14 @@ private:
             if (silentT > 0.08f) { wasVoiced = false; lock *= std::exp (-hopSec / 0.03f); corr = held * lock; noteIn = -1; lockAmt = 0; }   // silencio real: se suelta
             else corr = held;                                                                                                            // hueco breve: se mantiene
         }
-        ratioT = std::pow (2.f, clampf (corr, -1.f, 1.f) / 12);
+        ratioT = std::pow (2.f, clampf (corr, -2.f, 2.f) / 12);
     }
 
     double fs = 48000; std::array<std::vector<float>, 2> buf; std::vector<float> yb, dsum;
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, octCnt = 0;
     static constexpr int kAvg = 128; std::array<float, kAvg> avg {}; float avgSum = 0; int avgW = 0;
     float d = D, d2 = D, xf = 1, ratio = 1, ratioT = 1, corr = 0, held = 0, lock = 0, slow = 0, slope = 0, last = 0, silentT = 1, nh[3] {};
-    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f;
+    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0;
 };
 
 } // namespace dn
