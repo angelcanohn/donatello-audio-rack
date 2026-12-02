@@ -1,4 +1,5 @@
 // Pruebas del motor (se compilan sin JUCE): mismas mediciones que en Donatello
+#include <complex>
 #include "../Source/dsp/SweetTrick.h"
 #include "../Source/dsp/DualComp.h"
 #include "../Source/dsp/Silk.h"
@@ -99,7 +100,7 @@ int main()
         auto rel = [&] (const std::vector<float>& s, double f0, double f) { return 20 * std::log10 (goertzel (s, 48000, 96000, f) / goertzel (s, 48000, 96000, f0)); };
         const auto a = run (100, 3000, 3000, 0.18f), h = run (50, 3000, 3000, 0.18f);
         const double h2 = rel (a, 3000, 6000), h3 = rel (a, 3000, 9000), h2m = rel (h, 3000, 6000);
-        CHECK (h2 > -20 && h2 < -4 && h3 < h2 - 6 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
+        CHECK (h2 > -20 && h2 < -4 && h3 < h2 - 20 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
         // FOCUS selecciona de dónde nacen los armónicos (no es un EQ)
         const double inF = rel (run (100, 1000, 1000, 0.18f), 1000, 2000), outF = rel (run (100, 8000, 1000, 0.18f), 1000, 2000);
         CHECK (inF - outF > 6, "Harmonics FOCUS: 1 kHz con FOCUS 1k %.1f dB vs FOCUS 8k %.1f dB de 2.º armónico", inF, outF);
@@ -108,6 +109,12 @@ int main()
         // sin aliasing con FOCUS 12k: 10 kHz → armónicos 20 k (bien), 30 k→18 k y 40 k→8 k (alias, deben ser inaudibles)
         const auto z = run (100, 12000, 10000, 0.25f); const double al1 = rel (z, 10000, 18000), al2 = rel (z, 10000, 8000);
         CHECK (al1 < -70 && al2 < -70, "Harmonics FOCUS 12k sin aliasing: 18 kHz %.1f dB, 8 kHz %.1f dB", al1, al2);
+        // sin phasing: la respuesta lineal (voz original + armónicos) queda plana con ruido a MIX 100 %
+        { Exciter e; e.prepare (FS); e.set (true, 100, 3000); const int N = 1 << 19; auto x = noise (N, .2f), L = x, R = x; runBlocks (e, L, R); double lo = 99, hi = -99;
+          for (double f : { 500.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 8000.0, 12000.0 })
+          { std::complex<double> xy = 0; double xx = 0; const int B = 4096; for (int s0 = 8192; s0 + B < N; s0 += B) { std::complex<double> a = 0, b = 0; for (int i = 0; i < B; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * kPi * i / B); const auto ph = std::polar (1.0, -2 * kPi * f * i / FS); a += w * (double) x[(size_t) (s0 + i - 48)] * ph; b += w * (double) L[(size_t) (s0 + i)] * ph; } xy += b * std::conj (a); xx += std::norm (a); }
+            const double d = 20 * std::log10 (std::abs (xy) / xx); lo = std::min (lo, d); hi = std::max (hi, d); }
+          CHECK (hi - lo < 0.4, "Harmonics sin phasing: respuesta lineal plana (variación %.2f dB entre 500 Hz y 12 kHz)", hi - lo); }
         // compensación de volumen con ruido
         { Exciter e; e.prepare (FS); e.set (true, 100, 5000); auto L = noise (96000 * 2, .25f), R = L, L0 = L; runBlocks (e, L, R);
           const double dv = rmsDb (L, 96000, L.size()) - rmsDb (L0, 96000, L0.size()); CHECK (std::fabs (dv) < 0.6, "Harmonics MIX 100%% mantiene el volumen (%+.2f dB)", dv); }

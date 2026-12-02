@@ -1,13 +1,16 @@
-// HARMONICS — excitador armónico de carácter brillante y sedoso (procesado tipo «compander» con énfasis).
+// HARMONICS — excitador armónico de carácter brillante y sedoso (procesado tipo «compander»).
 //
 //  Por cada canal, a 4× la frecuencia de muestreo:
-//   1. Pre-énfasis: una campana ancha (+10 dB) en FOCUS hace que esa región empuje más la saturación.
-//   2. Compander: compresión 2:1 (RMS, 3 ms / 120 ms) → saturación asimétrica suave de TODA la señal
-//      (sobre todo 2.º armónico, algo de 3.º, como un paso de transistor y transformador) → expansión inversa.
-//   3. Des-énfasis: la campana exactamente inversa. La parte lineal queda plana (FOCUS no ecualiza),
-//      y los productos de saturación que caerían sobre la zona enfatizada se suavizan: brillo sin aspereza.
-//   4. Solo se suma lo que añade la saturación, limitado en banda según la frecuencia de muestreo, y se vuelve
-//      a la frecuencia original con un FIR de fase lineal (sin aliasing).
+//   1. FOCUS elige la región que alimenta al excitador (banda de ~0,7× a 1,6× la frecuencia).
+//   2. Compander: la banda se normaliza con su propia envolvente (compresión), pasa por una curva asimétrica
+//      par de orden bajo (2.º armónico dominante + un poco de 4.º, polinomios de Chebyshev) y se vuelve a llevar
+//      al nivel de la voz (expansión). Una curva par no contiene ninguna copia de la señal original:
+//      solo armónicos nuevos (y diferencias graves, que se eliminan).
+//   3. Solo se conserva lo que queda por encima de la región elegida (paso-alto de 4.º orden a 1,2× FOCUS):
+//      no hay nada en contrafase con la voz original, así que no hay phasing ni cambios de tono,
+//      y los productos graves de intermodulación (lo que suena sucio) se eliminan.
+//   4. Orden ≤ 4 + sobremuestreo 4× = sin aliasing; además los armónicos se limitan según la frecuencia
+//      de muestreo y se vuelve con un FIR de fase lineal.
 //  Salida = voz original (retrasada lo mismo que el sobremuestreo) + MIX · armónicos, con compensación de volumen.
 //  MIX 0 % → la señal original exacta (retrasada 48 muestras, latencia que se informa al DAW).
 #pragma once
@@ -55,16 +58,13 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate; f4 = 4 * fs;
-        envA = onePoleCoef (0.003, f4); envR = onePoleCoef (0.120, f4); dcK = (float) (1 - std::exp (-2 * kPi * 12 / f4));
+        envA = onePoleCoef (0.002, f4); envR = onePoleCoef (0.060, f4); dcK = (float) (1 - std::exp (-2 * kPi * 12 / f4));
         mixK = onePoleCoef (0.02, fs); lK = onePoleCoef (0.4, fs);
-        // límite de los armónicos generados: nunca por encima de ~0,42·fs (ni de 18 kHz)
-        const double lim = std::min (18000.0, 0.42 * fs);
-        for (auto& c : ch) { c.lp1.c = makeBiquad (BqType::LowPass, lim, f4, 0.54, 0); c.lp2.c = makeBiquad (BqType::LowPass, lim, f4, 1.31, 0); }
         fCur = -1; reset();
     }
     void reset()
     {
-        for (auto& c : ch) { c.os.reset(); c.pre.reset(); c.de.reset(); c.lp1.reset(); c.lp2.reset(); c.env = 0; c.dc = 0; }
+        for (auto& c : ch) { c.os.reset(); c.hp.reset(); c.lp.reset(); c.hh1.reset(); c.hh2.reset(); c.lp1.reset(); c.lp2.reset(); c.envB = c.envF = 0; }
         dly.assign ((size_t) (2 * (latency() + 1)), 0.f); dp = 0; mCur = mTgt; msD = msO = 1e-9f; comp = 1; lvl = 0;
     }
     // on, MIX 0–100 %, FOCUS 1–12 kHz
@@ -79,7 +79,10 @@ public:
         // FOCUS: deslizamiento logarítmico suave, coeficientes por bloque
         const float fN = fCur < 0 ? fTgt : std::exp (std::log (fCur) + (std::log (fTgt) - std::log (fCur)) * 0.3f);
         if (std::fabs (fN - fCur) > 0.5f) { fCur = fN; fGain = std::pow (fN / 1000.f, 0.3f);   // las regiones altas tienen menos energía: se compensa un poco
-            for (auto& c : ch) { c.pre.c = makeBiquad (BqType::Peaking, fN, f4, 0.6, kEmph); c.de.c = makeBiquad (BqType::Peaking, fN, f4, 0.6, -kEmph); } }
+            const double lim = std::min ({ 18000.0, 0.42 * fs, (double) fN * 5 });   // armónicos limitados según FOCUS y la frecuencia de muestreo
+            for (auto& c : ch) { c.hp.c = makeBiquad (BqType::HighPass, fN * 0.7, f4, 0.707, 0); c.lp.c = makeBiquad (BqType::LowPass, std::min ((double) fN * 1.6, 0.45 * fs), f4, 0.707, 0);
+                                 c.hh1.c = makeBiquad (BqType::HighPass, std::min ((double) fN * 1.2, 0.44 * fs), f4, 0.54, 0); c.hh2.c = makeBiquad (BqType::HighPass, std::min ((double) fN * 1.2, 0.44 * fs), f4, 1.31, 0);
+                                 c.lp1.c = makeBiquad (BqType::LowPass, lim, f4, 0.54, 0); c.lp2.c = makeBiquad (BqType::LowPass, lim, f4, 1.31, 0); } }
         const int DL = (int) dly.size() / 2, D = latency(); float act = 0;
         for (int i = 0; i < n; ++i)
         {
@@ -99,8 +102,8 @@ public:
     }
 
 private:
-    struct Ch { Oversampler4 os; Biquad pre, de, lp1, lp2; float env = 0, dc = 0; };
-    static constexpr float kGain = 1.2f, kRef = 0.30f, kDrive = 1.0f, kEmph = 10.f;
+    struct Ch { Oversampler4 os; Biquad hp, lp, hh1, hh2, lp1, lp2; float envB = 0, envF = 0; };
+    static constexpr float kGain = 1.75f, kFourth = 0.3f;
 
     // genera los armónicos de una muestra (trabaja a 4× internamente)
     inline float harmonics (Ch& c, float x)
@@ -108,14 +111,16 @@ private:
         float up[4], hs[4]; c.os.up (x, up);
         for (int k = 0; k < 4; ++k)
         {
-            const float x4 = up[k], p = c.pre.process (x4);                         // pre-énfasis en FOCUS
-            c.env += (x4 * x4 - c.env) * (x4 * x4 > c.env ? envA : envR);           // el compander mide la voz sin énfasis: FOCUS empuja +10 dB más
-            const float g = clampf (std::sqrt (kRef / (std::sqrt (c.env) + 1e-7f)), 0.1f, 30.f) * kDrive;   // compresión 2:1 + empuje
-            const float u = p * g;
-            float r = (sat (u) - u) / g;                                            // solo lo añadido, expandido de vuelta
-            r = c.de.process (r);                                                   // des-énfasis (inverso exacto)
-            c.dc += (r - c.dc) * dcK; r -= c.dc;
-            hs[k] = c.lp2.process (c.lp1.process (r));
+            const float x4 = up[k], b = c.lp.process (c.hp.process (x4));
+            c.envB += (b * b - c.envB) * (b * b > c.envB ? envA : envR);
+            c.envF += (x4 * x4 - c.envF) * (x4 * x4 > c.envF ? envA : envR);
+            const float rb = std::sqrt (c.envB) + 1e-7f;
+            const float xn = std::tanh (b / (1.41421356f * rb));                     // compresión: banda a pico ≈ 1
+            const float x2 = xn * xn;
+            float h = (2 * x2 - 1) + kFourth * (8 * x2 * x2 - 8 * x2 + 1);             // solo armónicos pares: 2.º (sedoso) + algo de 4.º (riqueza)
+            h = c.hh2.process (c.hh1.process (h));                                  // solo por encima de la región elegida
+            h *= std::sqrt (rb * std::sqrt (c.envF));                               // expansión: sigue la dinámica de la banda y de la voz
+            hs[k] = c.lp2.process (c.lp1.process (h));
         }
         return c.os.down (hs);
     }
