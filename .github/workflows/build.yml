@@ -42,3 +42,20 @@ jobs:
         with:
           name: DonatelloAudioRack-${{ matrix.name }}
           path: out
+      - name: Firmar, empaquetar y notarizar (Mac, solo si están los certificados de Apple)
+        if: matrix.name == 'mac'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_INSTALLER_P12: ${{ secrets.MACOS_INSTALLER_P12 }}
+          MACOS_INSTALLER_PASSWORD: ${{ secrets.MACOS_INSTALLER_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: scripts/mac_sign_and_package.sh 0.1.${{ github.run_number }}
+      - name: Subir instalador firmado
+        if: matrix.name == 'mac' && hashFiles('installer/*.pkg') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: DonatelloAudioRack-mac-instalador
+          path: installer
