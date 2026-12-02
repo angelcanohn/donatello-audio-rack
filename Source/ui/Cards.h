@@ -482,97 +482,6 @@ private:
 };
 
 // ---------------------------------------------------------------- HARMONIC EXCITER
-// perilla de acero oscuro cepillado con aro moleteado y arco champán (HARMONICS)
-class HxKnob : public juce::Slider
-{
-public:
-    explicit HxKnob (bool big) : large (big)
-    {
-        setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true); setMouseDragSensitivity (large ? 260 : 200); setVelocityBasedMode (false);
-    }
-    static juce::Colour champ() { return juce::Colour (0xffd8c3a0); }
-    void paint (juce::Graphics& g) override
-    {
-        using C = juce::Colour; const auto b = getLocalBounds().toFloat(); const auto c = b.getCentre(); const float R = std::min (b.getWidth(), b.getHeight()) / 2;
-        const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f, u = (float) valueToProportionOfLength (getValue()), av = A0 + (A1 - A0) * u;
-        auto pol = [&] (float r, float a) { return juce::Point<float> (c.x + r * std::sin (a), c.y - r * std::cos (a)); };
-        const float ar = R - (large ? 6 : 4), aw = large ? 7.f : 4.f;
-        { juce::Path t; t.addCentredArc (c.x, c.y, ar, ar, 0, A0, A1, true); g.setColour (C (0xff0d0d0f)); g.strokePath (t, juce::PathStrokeType (aw + 3, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-          g.setColour (C (0xff2a2a2e)); g.strokePath (t, juce::PathStrokeType (aw, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
-        if (u > 0.002f) { juce::Path v; v.addCentredArc (c.x, c.y, ar, ar, 0, A0, av, true); ui::glowStroke (g, v, isEnabled() ? champ() : champ().withSaturation (0), aw, large ? 14 : 8); }
-        const float rk = R - (large ? 22 : 13);
-        { juce::Path sh; sh.addEllipse (c.x - rk, c.y - rk + 5, rk * 2, rk * 2); juce::DropShadow (juce::Colours::black.withAlpha (0.85f), large ? 22 : 12, {}).drawForPath (g, sh); }
-        // aro moleteado
-        { juce::ColourGradient rg (C (0xff5b5852), c.x, c.y - rk, C (0xff141313), c.x, c.y + rk, false); g.setGradientFill (rg); g.fillEllipse (c.x - rk, c.y - rk, rk * 2, rk * 2);
-          g.setColour (juce::Colours::black.withAlpha (0.55f)); const int K = large ? 120 : 64; for (int k = 0; k < K; ++k) { const float a = (float) k / (float) K * juce::MathConstants<float>::twoPi; g.drawLine ({ pol (rk - 0.5f, a), pol (rk * 0.9f, a) }, 0.9f); }
-          g.setColour (champ().withAlpha (0.35f)); g.drawEllipse (c.x - rk, c.y - rk, rk * 2, rk * 2, 1); }
-        // tapa de acero oscuro cepillado
-        const float rc = rk * 0.86f;
-        { juce::ColourGradient cg (C (0xff57575b), c.x - rc * 0.55f, c.y - rc * 0.7f, C (0xff0e0e10), c.x + rc * 0.6f, c.y + rc, true); cg.addColour (0.5, C (0xff2b2b2f)); g.setGradientFill (cg); g.fillEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2);
-          for (int k = 0; k < 36; ++k) { const float a = (float) k / 36.f * juce::MathConstants<float>::twoPi; g.setColour (juce::Colours::white.withAlpha (k % 2 ? 0.025f : 0.05f)); juce::Path w; w.addPieSegment (c.x - rc, c.y - rc, rc * 2, rc * 2, a, a + 0.09f, 0); g.fillPath (w); }
-          g.setColour (juce::Colours::black.withAlpha (0.12f)); for (float rr = rc * 0.1f; rr < rc; rr += 1.8f) g.drawEllipse (c.x - rr, c.y - rr, rr * 2, rr * 2, 0.5f);
-          g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2, 1); }
-        g.setColour (champ().brighter (0.3f)); g.drawLine ({ pol (rc * (large ? 0.55f : 0.35f), av), pol (rc * 0.94f, av) }, large ? 3.5f : 2.6f);
-    }
-    bool large;
-};
-
-class ExciterCard : public ModuleCard
-{
-public:
-    ExciterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
-    {
-        for (int i = 0; i < 2; ++i)
-        {
-            auto* k = new HxKnob (i == 0); knobs.add (k); addAndMakeVisible (k);
-            atts.add (new SA (proc.apvts, pid (s.type, s.inst, i == 0 ? "amt" : "focus"), *k));
-            k->setDoubleClickReturnValue (true, i == 0 ? 50.0 : 3000.0); k->onValueChange = [this] { repaint(); };
-        }
-        knobs[0]->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v)) + "%"; };
-        knobs[1]->textFromValueFunction = [] (double v) { return hzFmt (v); };
-    }
-    void layout() override
-    {
-        knobs[0]->setBounds (juce::Rectangle<int> (164, 164).withCentre ({ getWidth() / 2, 180 }));
-        knobs[1]->setBounds (juce::Rectangle<int> (70, 70).withCentre ({ getWidth() / 2, 380 }));
-    }
-    void tick() override { const float d = isOn() ? proc.hxDrive[slot.inst].load() : 0.f; const float nv = lvl + (d - lvl) * 0.3f; if (std::abs (nv - lvl) > 0.005f) { lvl = nv; repaint (lampArea().toNearestInt().expanded (14)); } }
-    juce::Rectangle<float> lampArea() const { return { (float) getWidth() - 66, 21, 12, 12 }; }
-    void paint (juce::Graphics& g) override
-    {
-        ModuleCard::paint (g);
-        const auto ch = HxKnob::champ(); const float W = (float) getWidth(), cx = W / 2;
-        // piloto ámbar: brilla con la actividad armónica
-        { const auto l = lampArea(); const auto c = l.getCentre(); const float on = isOn() ? 0.35f + 0.65f * lvl : 0.f;
-          if (on > 0) { juce::ColourGradient halo (juce::Colour (0xffffb340).withAlpha (0.5f * on), c.x, c.y, juce::Colour (0xffffb340).withAlpha (0.f), c.x + 16, c.y, true); g.setGradientFill (halo); g.fillEllipse (l.expanded (12)); }
-          g.setColour (juce::Colour (0xff0b0b0c)); g.fillEllipse (l.expanded (2)); juce::ColourGradient lg (juce::Colour (0xffffe0a0).interpolatedWith (juce::Colour (0xff3a2a10), 1 - on), c.x - 2, c.y - 2, juce::Colour (0xffc26a10).interpolatedWith (juce::Colour (0xff1a1208), 1 - on), c.x + 5, c.y + 5, true); g.setGradientFill (lg); g.fillEllipse (l); }
-        // MIX
-        const auto mk = knobs[0]->getBounds().toFloat();
-        g.setColour (ch.withAlpha (0.85f)); g.setFont (font (13, true));
-        g.drawText ("0%", juce::Rectangle<float> (mk.getX() - 14, mk.getBottom() - 16, 40, 16), juce::Justification::centred);
-        g.drawText ("100%", juce::Rectangle<float> (mk.getRight() - 26, mk.getBottom() - 16, 44, 16), juce::Justification::centred);
-        spacedText (g, "MIX", { 0, 266, W, 24 }, 21, 4.f, juce::Colour (0xffece3d2));
-        g.setColour (ch); g.setFont (font (15, true)); g.drawText (juce::String (juce::roundToInt (knobs[0]->getValue())) + "%", juce::Rectangle<float> (0, 290, W, 18), juce::Justification::centred);
-        { juce::ColourGradient dv (ch.withAlpha (0.f), 16, 0, ch.withAlpha (0.f), W - 16, 0, false); dv.addColour (0.5, ch.withAlpha (0.45f)); g.setGradientFill (dv); g.fillRect (16.f, 318.f, W - 32, 1.f); }
-        // FOCUS: escala en sus posiciones reales (logarítmica)
-        const auto fk = knobs[1]->getBounds().toFloat(); const auto c = fk.getCentre();
-        const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f;
-        for (auto [f, t] : std::vector<std::pair<double, const char*>> { { 1000, "1k" }, { 2000, "2k" }, { 3000, "3k" }, { 5000, "5k" }, { 8000, "8k" }, { 10000, "10k" }, { 12000, "12k" } })
-        {
-            const float a = A0 + (A1 - A0) * (float) knobs[1]->valueToProportionOfLength (f); const float sx = std::sin (a), sy = -std::cos (a);
-            const bool cur = std::abs (std::log (knobs[1]->getValue() / f)) < 0.12;
-            g.setColour (ch.withAlpha (cur ? 1.f : 0.6f)); g.drawLine (c.x + 38 * sx, c.y + 38 * sy, c.x + 44 * sx, c.y + 44 * sy, 1.4f);
-            g.setColour (cur ? ch.brighter (0.4f) : juce::Colour (0xffd9d2c4).withAlpha (0.85f)); g.setFont (font (12, cur));
-            g.drawText (t, juce::Rectangle<float> (c.x + 58 * sx - 16, c.y + 56 * sy - 8, 32, 16), juce::Justification::centred);
-        }
-        spacedText (g, "FOCUS", { 0, 428, W * 0.5f + 12, 20 }, 15, 3.f, juce::Colour (0xffece3d2));
-        g.setColour (ch); g.setFont (font (14, true)); g.drawText (hzFmt (knobs[1]->getValue()), juce::Rectangle<float> (W * 0.5f + 16, 428, W * 0.5f - 30, 20), juce::Justification::centredLeft);
-    }
-private:
-    float lvl = 0;
-};
-
 // ---------------------------------------------------------------- NOISE REDUCTION
 class NoiseCard : public ModuleCard
 {
@@ -819,6 +728,117 @@ public:
     }
 private:
     float needle[4] {}, tgt[4] {};
+};
+
+// perilla negra moleteada con puntero blanco (HARMONICS)
+class HxKnob : public juce::Slider
+{
+public:
+    HxKnob()
+    {
+        setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag); setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true); setMouseDragSensitivity (240); setVelocityBasedMode (false);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        using C = juce::Colour; const auto b = getLocalBounds().toFloat(); const auto c = b.getCentre(); const float R = std::min (b.getWidth(), b.getHeight()) / 2 - 2;
+        const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f, av = A0 + (A1 - A0) * (float) valueToProportionOfLength (getValue());
+        auto pol = [&] (float r, float a) { return juce::Point<float> (c.x + r * std::sin (a), c.y - r * std::cos (a)); };
+        { juce::Path sh; sh.addEllipse (c.x - R, c.y - R + 4, R * 2, R * 2); juce::DropShadow (juce::Colours::black.withAlpha (0.75f), 12, {}).drawForPath (g, sh); }
+        // falda moleteada
+        juce::Path k; const int T = 24; for (int i = 0; i <= 480; ++i) { const float a = (float) i / 480.f * juce::MathConstants<float>::twoPi, w = std::fmod (a * (float) T / juce::MathConstants<float>::twoPi, 1.f), rr = R * (w < 0.5f ? 1.f : 0.93f); const auto p = pol (rr, a); i ? k.lineTo (p) : k.startNewSubPath (p); } k.closeSubPath();
+        juce::ColourGradient sg (C (0xff4a4b4f), c.x - R * 0.5f, c.y - R * 0.7f, C (0xff050506), c.x + R * 0.6f, c.y + R, true); g.setGradientFill (sg); g.fillPath (k);
+        g.setColour (juce::Colours::white.withAlpha (0.12f)); g.strokePath (k, juce::PathStrokeType (0.8f));
+        // tapa
+        const float rc = R * 0.66f; juce::ColourGradient cg (C (0xff3c3d41), c.x - rc * 0.4f, c.y - rc * 0.6f, C (0xff0b0b0c), c.x + rc * 0.5f, c.y + rc, true); g.setGradientFill (cg); g.fillEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2);
+        g.setColour (juce::Colours::white.withAlpha (0.16f)); g.drawEllipse (c.x - rc, c.y - rc, rc * 2, rc * 2, 1);
+        g.setColour (juce::Colours::white); g.drawLine ({ pol (rc * 0.2f, av), pol (R * 0.97f, av) }, 2.6f);
+    }
+};
+
+class ExciterCard : public ModuleCard
+{
+public:
+    ExciterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* k = new HxKnob(); knobs.add (k); addAndMakeVisible (k);
+            atts.add (new SA (proc.apvts, pid (s.type, s.inst, i == 0 ? "int" : "output"), *k));
+            k->setDoubleClickReturnValue (true, i == 0 ? 3.0 : 0.0); k->onValueChange = [this] { repaint(); };
+            k->setPopupDisplayEnabled (true, true, nullptr);
+        }
+        knobs[0]->textFromValueFunction = [] (double v) { return juce::String (v, 1); };
+        knobs[1]->textFromValueFunction = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; };
+    }
+    juce::Rectangle<float> plate() const { return { 14, 102, (float) getWidth() - 28, (float) getHeight() - 112 }; }
+    juce::Rectangle<float> meterArea() const { const auto p = plate(); return { p.getX() + 18, p.getY() + 16, p.getWidth() - 36, 66 }; }
+    juce::Rectangle<float> lightsArea() const { const auto p = plate(); return { p.getX(), p.getY() + 92, p.getWidth(), 22 }; }
+    void layout() override
+    {
+        const int cx = getWidth() / 2;
+        knobs[0]->setBounds (juce::Rectangle<int> (74, 74).withCentre ({ cx, 278 }));
+        knobs[1]->setBounds (juce::Rectangle<int> (64, 64).withCentre ({ cx, 410 }));
+    }
+    void tick() override
+    {
+        const float d = isOn() ? proc.hxDrive[slot.inst].load() : 0.f, in = isOn() ? proc.hxIn[slot.inst].load() : 0.f;
+        const float nv = lvl + (d - lvl) * (d > lvl ? 0.5f : 0.2f); sig = in > 0.003f;
+        if (std::abs (nv - lvl) > 0.01f || sig != lastSig) { lvl = nv; lastSig = sig; repaint (meterArea().getUnion (lightsArea()).toNearestInt().expanded (6)); }
+    }
+    void paint (juce::Graphics& g) override
+    {
+        using C = juce::Colour; ModuleCard::paint (g);
+        const auto p = plate(); const float cx = p.getCentreX();
+        // placa de aluminio cepillado con tornillos y filete negro
+        { juce::Path pl; pl.addRoundedRectangle (p, 10); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, pl);
+          g.saveState(); g.reduceClipRegion (pl); qb::brushed (g, p, C (0xffd5d7da), C (0xff8f9297), 77, 0.08f); g.restoreState();
+          g.setColour (juce::Colours::white.withAlpha (0.55f)); g.drawRoundedRectangle (p.reduced (0.5f), 10, 1);
+          g.setColour (C (0xff1b1c1f).withAlpha (0.8f)); g.drawRoundedRectangle (p.reduced (8), 6, 1.6f);
+          for (auto q : { p.getTopLeft() + juce::Point<float> (14, 14), p.getTopRight() + juce::Point<float> (-14, 14), p.getBottomLeft() + juce::Point<float> (14, -14), p.getBottomRight() + juce::Point<float> (-14, -14) }) qb::screw (g, q, 5); }
+        // medidor: cuánto «aprieta» la saturación (0–6 dB), barra verde → ámbar → roja con aguja
+        { const auto m = meterArea(); g.setColour (C (0xff111214)); g.fillRoundedRectangle (m.expanded (4), 6);
+          juce::ColourGradient fg (C (0xfff7efd9), m.getCentreX(), m.getY(), C (0xffd8ccae), m.getCentreX(), m.getBottom(), false); g.setGradientFill (fg); g.fillRoundedRectangle (m, 3);
+          const auto bar = juce::Rectangle<float> (m.getX() + 12, m.getCentreY() - 2, m.getWidth() - 24, 9);
+          juce::ColourGradient bg (C (0xff5fbf3a), bar.getX(), 0, C (0xffe94b2c), bar.getRight(), 0, false); bg.addColour (0.55, C (0xffe9d43a)); bg.addColour (0.75, C (0xfff09a2c)); g.setGradientFill (bg); g.fillRect (bar);
+          g.setColour (C (0xff2a2418)); g.setFont (font (9, true));
+          for (int k = 0; k <= 6; ++k) { const float x = bar.getX() + bar.getWidth() * (float) k / 6.f; g.drawLine (x, bar.getY() - 6, x, bar.getY() - 1, 1); g.drawText (juce::String (k), juce::Rectangle<float> (x - 8, m.getY() + 4, 16, 10), juce::Justification::centred); }
+          g.drawText ("dB", juce::Rectangle<float> (m.getRight() - 28, m.getBottom() - 16, 24, 12), juce::Justification::centredRight);
+          const float u = juce::jlimit (0.f, 1.f, lvl / 6.f), nx = bar.getX() + bar.getWidth() * u;
+          g.setColour (C (0xff111111)); g.drawLine (nx, m.getY() + 14, nx, bar.getBottom() + 10, 1.8f);
+          { juce::ColourGradient gl (juce::Colours::white.withAlpha (0.25f), m.getX(), m.getY(), juce::Colours::white.withAlpha (0.f), m.getX(), m.getCentreY(), false); g.setGradientFill (gl); g.fillRect (m.withHeight (m.getHeight() * 0.45f)); }
+          g.setColour (C (0xff1b1c1f)); for (int k = -1; k <= 1; k += 2) { juce::Path t; const float y = k < 0 ? m.getY() - 1 : m.getBottom() + 1; t.addTriangle (m.getCentreX() - 4, y - 4.f * (float) k, m.getCentreX() + 4, y - 4.f * (float) k, m.getCentreX(), y); g.fillPath (t); } }
+        // pilotos: blanco = señal · rojo = saturación fuerte · verde = activo
+        { const auto la = lightsArea(); const float w = 26, gap = 8, x0 = cx - (3 * w + 2 * gap) / 2; const bool on = isOn();
+          const C cols[3] = { C (0xfff4f4f0), C (0xffff3b2a), C (0xff3ee05a) }; const bool lit[3] = { on && sig, on && lvl > 3.f, on };
+          for (int k = 0; k < 3; ++k)
+          {
+            const juce::Rectangle<float> r (x0 + (float) k * (w + gap), la.getY(), w, la.getHeight());
+            g.setColour (C (0xff0d0d0e)); g.fillRoundedRectangle (r.expanded (2), 3);
+            if (lit[k]) { juce::ColourGradient halo (cols[k].withAlpha (0.45f), r.getCentreX(), r.getCentreY(), cols[k].withAlpha (0.f), r.getCentreX() + 26, r.getCentreY(), true); g.setGradientFill (halo); g.fillEllipse (r.expanded (14)); }
+            juce::ColourGradient lg (lit[k] ? cols[k].brighter (0.5f) : cols[k].darker (2.2f), r.getX(), r.getY(), lit[k] ? cols[k] : cols[k].darker (3.f), r.getX(), r.getBottom(), false); g.setGradientFill (lg); g.fillRoundedRectangle (r, 2);
+            g.setColour (juce::Colours::white.withAlpha (lit[k] ? 0.5f : 0.12f)); g.fillRoundedRectangle (r.reduced (3).withHeight (4), 1);
+          } }
+        // escalas impresas
+        auto scale = [&] (juce::Rectangle<int> kb, const std::vector<std::pair<double, juce::String>>& marks, float rad)
+        {
+            const auto c = kb.toFloat().getCentre(); const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f; auto* kn = kb == knobs[0]->getBounds() ? knobs[0] : knobs[1];
+            for (auto& [v, t] : marks)
+            {
+                const float a = A0 + (A1 - A0) * (float) kn->valueToProportionOfLength (v), sx = std::sin (a), sy = -std::cos (a);
+                g.setColour (C (0xff1d1e21)); g.drawLine (c.x + (rad - 13) * sx, c.y + (rad - 13) * sy, c.x + (rad - 7) * sx, c.y + (rad - 7) * sy, 1.3f);
+                g.setFont (font (11.5f, true)); g.drawText (t, juce::Rectangle<float> (c.x + rad * sx - 13, c.y + rad * sy - 7, 26, 14), juce::Justification::centred);
+            }
+        };
+        scale (knobs[0]->getBounds(), { { 0, "0" }, { 1, "1" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" }, { 6, "6" }, { 7, "7" }, { 8, "8" }, { 9, "9" }, { 10, "10" } }, 52);
+        scale (knobs[1]->getBounds(), { { -12, "-12" }, { -9, "-9" }, { -6, "-6" }, { -3, "-3" }, { 0, "0" }, { 3, "3" }, { 6, "6" }, { 9, "9" }, { 12, "12" } }, 50);
+        spacedText (g, "INTENSITY", { p.getX(), 326, p.getWidth(), 16 }, 12.5f, 2.4f, C (0xff1d1e21), true);
+        g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText (juce::String (knobs[0]->getValue(), 1), juce::Rectangle<float> (p.getX(), 342, p.getWidth(), 14), juce::Justification::centred);
+        spacedText (g, "OUTPUT", { p.getX(), 452, p.getWidth(), 16 }, 12.5f, 2.4f, C (0xff1d1e21), true);
+        { const double o = knobs[1]->getValue(); g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText ((o > 0.05 ? "+" : "") + juce::String (o, 1) + " dB", juce::Rectangle<float> (p.getX(), 468, p.getWidth(), 14), juce::Justification::centred); }
+    }
+private:
+    float lvl = 0; bool sig = false, lastSig = false;
 };
 
 inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, int pos)

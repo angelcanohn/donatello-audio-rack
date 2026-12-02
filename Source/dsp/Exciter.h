@@ -1,18 +1,17 @@
-// HARMONICS — excitador armónico de carácter brillante y sedoso (procesado tipo «compander»).
+// HARMONICS — saturación armónica en línea, de una sola perilla (INTENSITY) + OUTPUT.
 //
-//  Por cada canal, a 4× la frecuencia de muestreo:
-//   1. FOCUS elige la región que alimenta al excitador (banda de ~0,7× a 1,6× la frecuencia).
-//   2. Compander: la banda se normaliza con su propia envolvente (compresión), pasa por una curva asimétrica
-//      par de orden bajo (2.º armónico dominante + un poco de 4.º, polinomios de Chebyshev) y se vuelve a llevar
-//      al nivel de la voz (expansión). Una curva par no contiene ninguna copia de la señal original:
-//      solo armónicos nuevos (y diferencias graves, que se eliminan).
-//   3. Solo se conserva lo que queda por encima de la región elegida (paso-alto de 4.º orden a 1,2× FOCUS):
-//      no hay nada en contrafase con la voz original, así que no hay phasing ni cambios de tono,
-//      y los productos graves de intermodulación (lo que suena sucio) se eliminan.
-//   4. Orden ≤ 4 + sobremuestreo 4× = sin aliasing; además los armónicos se limitan según la frecuencia
-//      de muestreo y se vuelve con un FIR de fase lineal.
-//  Salida = voz original (retrasada lo mismo que el sobremuestreo) + MIX · armónicos, con compensación de volumen.
-//  MIX 0 % → la señal original exacta (retrasada 48 muestras, latencia que se informa al DAW).
+//  Se trabaja a 4× la frecuencia de muestreo (FIR polifásico de fase lineal, sin aliasing):
+//   1. Antes de saturar se bajan 4 dB los graves (<120 Hz) y 6 dB los agudos extremos (>9 kHz); después se
+//      devuelven con los estantes inversos exactos. Los graves no «embarran», los agudos no se vuelven ásperos
+//      (menos armónicos de orden alto → nada de aliasing) y el tono queda igual.
+//   2. INTENSITY (0–10) empuja la señal de 0 a +18 dB contra dos etapas suaves:
+//        · etapa de válvula: curva asimétrica polarizada → 2.º armónico dominante, cálido;
+//        · etapa de transformador: curva simétrica muy suave → algo de 3.º, densidad.
+//      La polarización crece un poco con la intensidad (más «color» al apretar).
+//   3. La salida se divide por el mismo empuje: con señal baja el nivel no cambia; con señal fuerte la
+//      saturación comprime de forma natural (como el hardware al apretarlo).
+//   4. Un suavizado de agudos de transformador por encima de ~16 kHz evita el brillo áspero.
+//  INTENSITY 0 → la señal original exacta (retrasada 48 muestras, latencia que se informa al DAW).
 #pragma once
 #include "Common.h"
 
@@ -26,19 +25,17 @@ public:
     Oversampler4()
     {
         auto i0 = [] (double x) { double s = 1, t = 1; for (int k = 1; k < 40; ++k) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; } return s; };
-        const double fc = 0.112, beta = 10.0, M = (N - 1) / 2.0; double sum = 0;
+        const double fc = 0.117, beta = 10.0, M = (N - 1) / 2.0; double sum = 0;
         for (int n = 0; n < N; ++n) { const double m = n - M, r = m / M, sinc = m == 0 ? 2 * fc : std::sin (2 * kPi * fc * m) / (kPi * m); h[n] = sinc * i0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / i0 (beta); sum += h[n]; }
         for (auto& c : h) c /= sum;
         reset();
     }
     void reset() { std::fill (std::begin (xb), std::end (xb), 0.0); std::fill (std::begin (zb), std::end (zb), 0.0); px = pz = 0; }
-    // una muestra → cuatro
     inline void up (float x, float* y)
     {
         px = (px + K - 1) % K; xb[px] = x; xb[px + K] = x;
         for (int p = 0; p < F; ++p) { double s = 0; for (int k = 0, j = p; j < N; ++k, j += F) s += h[j] * xb[px + k]; y[p] = (float) (F * s); }
     }
-    // cuatro → una (se calcula al recibir la primera sub-muestra: así la latencia total es un número entero de muestras)
     inline float down (const float* y)
     {
         push (y[0]); double s = 0; for (int j = 0; j < N; ++j) s += h[j] * zb[pz + j];
@@ -57,78 +54,69 @@ public:
 
     void prepare (double sampleRate)
     {
-        fs = sampleRate; f4 = 4 * fs;
-        envA = onePoleCoef (0.002, f4); envR = onePoleCoef (0.060, f4); dcK = (float) (1 - std::exp (-2 * kPi * 12 / f4));
-        mixK = onePoleCoef (0.02, fs); lK = onePoleCoef (0.4, fs);
-        fCur = -1; reset();
+        fs = sampleRate; f4 = 4 * fs; sm = onePoleCoef (0.03, fs);
+        dcK = (float) (1 - std::exp (-2 * kPi * 8 / f4));
+        for (auto& c : ch)
+        {
+            c.lsDown.c = makeBiquad (BqType::LowShelf, 120, f4, 0.6, -4); c.lsUp.c = makeBiquad (BqType::LowShelf, 120, f4, 0.6, 4);
+            c.hf.c = makeBiquad (BqType::HighShelf, 16000, f4, 0.6, -1.5);
+            c.hsDown.c = makeBiquad (BqType::HighShelf, std::min (9000.0, 0.3 * fs), f4, 0.6, -6); c.hsUp.c = makeBiquad (BqType::HighShelf, std::min (9000.0, 0.3 * fs), f4, 0.6, 6);
+        }
+        reset();
     }
     void reset()
     {
-        for (auto& c : ch) { c.os.reset(); c.hp.reset(); c.lp.reset(); c.hh1.reset(); c.hh2.reset(); c.lp1.reset(); c.lp2.reset(); c.envB = c.envF = 0; }
-        dly.assign ((size_t) (2 * (latency() + 1)), 0.f); dp = 0; mCur = mTgt; msD = msO = 1e-9f; comp = 1; lvl = 0;
+        for (auto& c : ch) { c.os.reset(); c.lsDown.reset(); c.lsUp.reset(); c.hsDown.reset(); c.hsUp.reset(); c.hf.reset(); c.dc = 0; }
+        dly.assign ((size_t) (2 * (latency() + 1)), 0.f); dp = 0; iCur = iTgt; oCur = oTgt; wCur = iTgt > 0 ? 1.f : 0.f; satDb = 0; inPk = 0;
     }
-    // on, MIX 0–100 %, FOCUS 1–12 kHz
-    void set (bool o, float mixPct, float focusHz) { on = o; mTgt = o ? clampf (mixPct / 100.f, 0, 1) : 0.f; fTgt = clampf (focusHz, 1000, 12000); }
-    float getDriveLevel() const { return lvl; }   // actividad armónica 0–1 (para el piloto de la interfaz)
+    // INTENSITY 0–10, OUTPUT −12…+12 dB
+    void set (bool o, float intensity, float outputDb) { iTgt = o ? clampf (intensity, 0, 10) : 0.f; oTgt = o ? std::pow (10.f, clampf (outputDb, -12, 12) / 20) : 1.f; }
+    float getDriveLevel() const { return satDb; }     // dB de «aplastamiento» de la saturación (para el medidor)
+    float getInputPeak() const { return inPk; }        // pico de entrada (piloto de señal)
 
-    // armónicos relativos que añade la saturación (público para pruebas e interfaz)
-    static inline float sat (float u) { constexpr float b = 0.45f; const float tb = std::tanh (b), sl = 1 - tb * tb; return (std::tanh (u + b) - tb) / sl; }
+    // curvas públicas (pruebas / interfaz)
+    static inline float tube (float x, float b) { const float tb = std::tanh (b), sl = 1 - tb * tb; return (std::tanh (x + b) - tb) / sl; }
+    static inline float xfmr (float x) { return std::tanh (x * 0.5f) / 0.5f; }
 
     void process (float* L, float* R, int n)
     {
-        // FOCUS: deslizamiento logarítmico suave, coeficientes por bloque
-        const float fN = fCur < 0 ? fTgt : std::exp (std::log (fCur) + (std::log (fTgt) - std::log (fCur)) * 0.3f);
-        if (std::fabs (fN - fCur) > 0.5f) { fCur = fN; fGain = std::pow (fN / 1000.f, 0.3f);   // las regiones altas tienen menos energía: se compensa un poco
-            const double lim = std::min ({ 18000.0, 0.42 * fs, (double) fN * 5 });   // armónicos limitados según FOCUS y la frecuencia de muestreo
-            for (auto& c : ch) { c.hp.c = makeBiquad (BqType::HighPass, fN * 0.7, f4, 0.707, 0); c.lp.c = makeBiquad (BqType::LowPass, std::min ((double) fN * 1.6, 0.45 * fs), f4, 0.707, 0);
-                                 c.hh1.c = makeBiquad (BqType::HighPass, std::min ((double) fN * 1.2, 0.44 * fs), f4, 0.54, 0); c.hh2.c = makeBiquad (BqType::HighPass, std::min ((double) fN * 1.2, 0.44 * fs), f4, 1.31, 0);
-                                 c.lp1.c = makeBiquad (BqType::LowPass, lim, f4, 0.54, 0); c.lp2.c = makeBiquad (BqType::LowPass, lim, f4, 1.31, 0); } }
-        const int DL = (int) dly.size() / 2, D = latency(); float act = 0;
+        const int DL = (int) dly.size() / 2, D = latency(); float eIn = 0, eOut = 0, pk = 0;
         for (int i = 0; i < n; ++i)
         {
             const float xl = L[i], xr = R ? R[i] : xl;
             dly[(size_t) dp] = xl; dly[(size_t) (dp + DL)] = xr; const int rp = (dp - D + DL) % DL; const float dl = dly[(size_t) rp], dr = dly[(size_t) (rp + DL)]; dp = (dp + 1) % DL;
-            mCur += (mTgt - mCur) * mixK;
-            if (mTgt <= 0 && mCur < 1e-5f) { mCur = 0; comp = 1; L[i] = dl; if (R) R[i] = dr; continue; }   // 0 %: original intacta
-            const float hl = harmonics (ch[0], xl), hr = R ? harmonics (ch[1], xr) : hl;
-            const float kg = kGain * fGain; float ol = dl + kg * mCur * hl, orr = dr + kg * mCur * hr;
-            // compensación de volumen lenta (solo baja): mantiene el nivel de la voz original
-            msD += (dl * dl + dr * dr - msD) * lK; msO += (ol * ol + orr * orr - msO) * lK;
-            const float tgt = msD > 1e-9f ? clampf (std::sqrt (msD / std::max (msO, 1e-12f)), 0.7f, 1.f) : 1.f; comp += (tgt - comp) * lK * 4;
-            L[i] = ol * comp; if (R) R[i] = orr * comp;
-            act = std::max (act, std::fabs (kg * mCur * hl));
+            iCur += (iTgt - iCur) * sm; oCur += (oTgt - oCur) * sm;
+            const float wT = iTgt > 0.001f ? 1.f : 0.f; wCur += (wT - wCur) * sm;          // INTENSITY 0 = original exacta (con fundido)
+            pk = std::max (pk, std::max (std::fabs (xl), std::fabs (xr)));
+            if (wCur < 1e-5f && wT == 0) { wCur = 0; L[i] = dl * oCur; if (R) R[i] = dr * oCur; continue; }
+            const float g = std::pow (10.f, iCur * 1.8f / 20), b = 0.2f + 0.045f * iCur;
+            const float yl = stage (ch[0], xl, g, b), yr = R ? stage (ch[1], xr, g, b) : yl;
+            eIn += dl * dl + dr * dr; eOut += yl * yl + yr * yr;
+            L[i] = (dl + (yl - dl) * wCur) * oCur; if (R) R[i] = (dr + (yr - dr) * wCur) * oCur;
         }
-        lvl = std::max (act * 6.f, lvl * 0.85f); if (lvl > 1) lvl = 1;
+        inPk = pk;
+        const float d = eIn > 1e-9f ? std::max (0.f, 10 * std::log10 (eIn / std::max (eOut, 1e-12f))) : 0.f;   // cuánto comprime la saturación
+        satDb += (d - satDb) * (d > satDb ? 0.5f : 0.15f);
     }
 
 private:
-    struct Ch { Oversampler4 os; Biquad hp, lp, hh1, hh2, lp1, lp2; float envB = 0, envF = 0; };
-    static constexpr float kGain = 1.75f, kFourth = 0.3f;
-
-    // genera los armónicos de una muestra (trabaja a 4× internamente)
-    inline float harmonics (Ch& c, float x)
+    struct Ch { Oversampler4 os; Biquad lsDown, lsUp, hsDown, hsUp, hf; float dc = 0; };
+    inline float stage (Ch& c, float x, float g, float b)
     {
-        float up[4], hs[4]; c.os.up (x, up);
+        float up[4], y[4]; c.os.up (x, up);
         for (int k = 0; k < 4; ++k)
         {
-            const float x4 = up[k], b = c.lp.process (c.hp.process (x4));
-            c.envB += (b * b - c.envB) * (b * b > c.envB ? envA : envR);
-            c.envF += (x4 * x4 - c.envF) * (x4 * x4 > c.envF ? envA : envR);
-            const float rb = std::sqrt (c.envB) + 1e-7f;
-            const float xn = std::tanh (b / (1.41421356f * rb));                     // compresión: banda a pico ≈ 1
-            const float x2 = xn * xn;
-            float h = (2 * x2 - 1) + kFourth * (8 * x2 * x2 - 8 * x2 + 1);             // solo armónicos pares: 2.º (sedoso) + algo de 4.º (riqueza)
-            h = c.hh2.process (c.hh1.process (h));                                  // solo por encima de la región elegida
-            h *= std::sqrt (rb * std::sqrt (c.envF));                               // expansión: sigue la dinámica de la banda y de la voz
-            hs[k] = c.lp2.process (c.lp1.process (h));
+            float v = c.hsDown.process (c.lsDown.process (up[k])) * g;   // graves y agudos extremos empujan menos + INTENSITY
+            v = xfmr (tube (v, b));                                      // válvula → transformador
+            v = c.hsUp.process (c.lsUp.process (v / g));                 // nivel de vuelta + estantes inversos exactos
+            c.dc += (v - c.dc) * dcK; v -= c.dc;
+            y[k] = c.hf.process (v);
         }
-        return c.os.down (hs);
+        return c.os.down (y);
     }
-
-    double fs = 48000, f4 = 192000; bool on = true;
+    double fs = 48000, f4 = 192000;
     Ch ch[2]; std::vector<float> dly; int dp = 0;
-    float envA = 0, envR = 0, dcK = 0, mixK = 0.001f, lK = 0.0001f;
-    float fGain = 1, mTgt = 0, mCur = 0, fTgt = 3000, fCur = -1, msD = 1e-9f, msO = 1e-9f, comp = 1, lvl = 0;
+    float sm = 0.001f, dcK = 0, iTgt = 0, iCur = 0, oTgt = 1, oCur = 1, wCur = 0, satDb = 0, inPk = 0;
 };
 
 } // namespace dn

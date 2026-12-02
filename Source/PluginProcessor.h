@@ -65,7 +65,7 @@ public:
     bool abIsB = false;
 
     // ---- medidores para la interfaz
-    std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
+    std::atomic<float> hxIn[rack::kInstances] {}; std::atomic<float> hxDrive[rack::kInstances] {}, nrRed[rack::kInstances] {}, grFet[rack::kInstances] {}, grOpto[rack::kInstances] {}, grSilk[rack::kInstances] {}, outL { 0 }, outR { 0 }, inL { 0 }, inR { 0 };
     std::atomic<float> grQuad[rack::kInstances][4] {};   // reducción de ENERGY · WARMTH · BODY · PUNCH
     std::atomic<double> hostBpm { 120 };
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)

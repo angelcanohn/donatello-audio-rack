@@ -92,32 +92,20 @@ int main()
         const double f = goertzel (A, 24000, 48000, 100), h2 = 20 * std::log10 (goertzel (A, 24000, 48000, 200) / f), h3 = 20 * std::log10 (goertzel (A, 24000, 48000, 300) / f);
         CHECK (h2 > -60 && h2 < -25 && h3 > -60 && h3 < -25, "Preamp +20 dB: armónicos H2 %.1f / H3 %.1f dB (color analógico, sin distorsión dura)", h2, h3);
     }
-    // ---------- HARMONICS (excitador tipo compander: MIX + FOCUS)
+    // ---------- HARMONICS (saturación en línea: INTENSITY + OUTPUT)
     {
         auto sin1 = [] (double f, float a, size_t n) { std::vector<float> v (n); for (size_t i = 0; i < n; ++i) v[i] = a * (float) std::sin (2 * kPi * f * i / FS); return v; };
-        { Exciter x; x.prepare (FS); x.set (true, 0, 3000); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 48; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i - 48])); CHECK (d == 0, "Harmonics MIX 0%% = original exacta retrasada %d muestras (dif %g)", Exciter::latency(), d); }
-        auto run = [&] (float mix, float focus, double f, float amp) { Exciter e; e.prepare (FS); e.set (true, mix, focus); auto s = sin1 (f, amp, 96000), t = s; runBlocks (e, s, t); return s; };
+        { Exciter x; x.prepare (FS); x.set (true, 0, 0); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 48; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i - 48])); CHECK (d == 0, "Harmonics INTENSITY 0 = original exacta retrasada %d muestras (dif %g)", Exciter::latency(), d); }
+        auto run = [&] (float in, float out, double f, float amp) { Exciter e; e.prepare (FS); e.set (true, in, out); auto s = sin1 (f, amp, 96000), t = s; runBlocks (e, s, t); return s; };
         auto rel = [&] (const std::vector<float>& s, double f0, double f) { return 20 * std::log10 (goertzel (s, 48000, 96000, f) / goertzel (s, 48000, 96000, f0)); };
-        const auto a = run (100, 3000, 3000, 0.18f), h = run (50, 3000, 3000, 0.18f);
-        const double h2 = rel (a, 3000, 6000), h3 = rel (a, 3000, 9000), h2m = rel (h, 3000, 6000);
-        CHECK (h2 > -20 && h2 < -4 && h3 < h2 - 20 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics 3 kHz FOCUS 3k: 2.º %.1f dB, 3.º %.1f dB (MIX 50%%: 2.º %.1f dB)", h2, h3, h2m);
-        // FOCUS selecciona de dónde nacen los armónicos (no es un EQ)
-        const double inF = rel (run (100, 1000, 1000, 0.18f), 1000, 2000), outF = rel (run (100, 8000, 1000, 0.18f), 1000, 2000);
-        CHECK (inF - outF > 6, "Harmonics FOCUS: 1 kHz con FOCUS 1k %.1f dB vs FOCUS 8k %.1f dB de 2.º armónico", inF, outF);
-        const double fund = 20 * std::log10 (goertzel (run (100, 8000, 1000, 0.18f), 48000, 96000, 1000) / goertzel (sin1 (1000, 0.18f, 96000), 48000, 96000, 1000));
-        CHECK (std::fabs (fund) < 0.5, "Harmonics FOCUS no ecualiza: fundamental a 1 kHz %+.2f dB", fund);
-        // sin aliasing con FOCUS 12k: 10 kHz → armónicos 20 k (bien), 30 k→18 k y 40 k→8 k (alias, deben ser inaudibles)
-        const auto z = run (100, 12000, 10000, 0.25f); const double al1 = rel (z, 10000, 18000), al2 = rel (z, 10000, 8000);
-        CHECK (al1 < -70 && al2 < -70, "Harmonics FOCUS 12k sin aliasing: 18 kHz %.1f dB, 8 kHz %.1f dB", al1, al2);
-        // sin phasing: la respuesta lineal (voz original + armónicos) queda plana con ruido a MIX 100 %
-        { Exciter e; e.prepare (FS); e.set (true, 100, 3000); const int N = 1 << 19; auto x = noise (N, .2f), L = x, R = x; runBlocks (e, L, R); double lo = 99, hi = -99;
-          for (double f : { 500.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 8000.0, 12000.0 })
-          { std::complex<double> xy = 0; double xx = 0; const int B = 4096; for (int s0 = 8192; s0 + B < N; s0 += B) { std::complex<double> a = 0, b = 0; for (int i = 0; i < B; ++i) { const double w = 0.5 - 0.5 * std::cos (2 * kPi * i / B); const auto ph = std::polar (1.0, -2 * kPi * f * i / FS); a += w * (double) x[(size_t) (s0 + i - 48)] * ph; b += w * (double) L[(size_t) (s0 + i)] * ph; } xy += b * std::conj (a); xx += std::norm (a); }
-            const double d = 20 * std::log10 (std::abs (xy) / xx); lo = std::min (lo, d); hi = std::max (hi, d); }
-          CHECK (hi - lo < 0.4, "Harmonics sin phasing: respuesta lineal plana (variación %.2f dB entre 500 Hz y 12 kHz)", hi - lo); }
-        // compensación de volumen con ruido
-        { Exciter e; e.prepare (FS); e.set (true, 100, 5000); auto L = noise (96000 * 2, .25f), R = L, L0 = L; runBlocks (e, L, R);
-          const double dv = rmsDb (L, 96000, L.size()) - rmsDb (L0, 96000, L0.size()); CHECK (std::fabs (dv) < 0.6, "Harmonics MIX 100%% mantiene el volumen (%+.2f dB)", dv); }
+        auto lvl = [&] (const std::vector<float>& s, const std::vector<float>& x) { return rmsDb (s, 48000, s.size()) - rmsDb (x, 48000, x.size()); };
+        { const auto x = sin1 (1000, 0.01f, 96000); const double d = lvl (run (5, 0, 1000, 0.01f), x); CHECK (std::fabs (d) < 0.3, "Harmonics: con señal baja el nivel no cambia (INTENSITY 5: %+.2f dB)", d); }
+        { const auto x = sin1 (1000, 0.01f, 96000); const double d = lvl (run (5, 6, 1000, 0.01f), x); CHECK (std::fabs (d - 6) < 0.2, "Harmonics OUTPUT +6 dB → %+.2f dB", d); }
+        double prev = -200; bool mono = true; char buf[256] = ""; int off = 0;
+        for (float in : { 2.f, 4.f, 6.f, 8.f, 10.f }) { const auto s = run (in, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); if (h2 < prev) mono = false; prev = h2; off += std::snprintf (buf + off, sizeof (buf) - (size_t) off, " %g:%.0f/%.0f", in, h2, h3); }
+        CHECK (mono, "Harmonics: el 2.º armónico crece con INTENSITY (2.º/3.º dB):%s", buf);
+        { const auto s = run (5, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); CHECK (h2 > h3 + 3 && h2 > -40, "Harmonics INTENSITY 5: 2.º dominante (%.1f dB) sobre el 3.º (%.1f dB)", h2, h3); }
+        { const auto z = run (10, 0, 10000, 0.5f); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000); CHECK (a1 < -70 && a2 < -70 && a3 < -70, "Harmonics INTENSITY 10 sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", a1, a2, a3); }
     }
     // ---------- NOISE REDUCTION
     {
