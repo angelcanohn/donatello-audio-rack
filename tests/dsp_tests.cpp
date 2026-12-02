@@ -126,14 +126,29 @@ int main()
         { const auto z = run (10, 0, fq, 100, 10000, amp); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000);
           CHECK (a1 < -65 && a2 < -65 && a3 < -65, "Harmonics INTENSITY 10, FOCUS %s, 10 kHz a -18 dBFS sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", fq ? "10k" : "3k", a1, a2, a3); }
     }
-    // ---------- NOISE REDUCTION
+    // ---------- NOISE GATE (umbral en dB, lookahead, rechaza clics)
     {
-        std::normal_distribution<float> Gs (0, 1); NoiseReduction nr; nr.prepare (FS); nr.set (true, 70, 50); const size_t T = 48000 * 6; std::vector<float> L (T), R;
-        for (size_t i = 0; i < T; ++i) { const bool tone = (i / 24000) % 2 == 1; L[i] = Gs (rng) * 0.01f + (tone ? 0.2f * (float) std::sin (2 * kPi * 440 * i / FS) : 0.f); } R = L; auto L0 = L; runBlocks (nr, L, R);
-        double nIn = 0, nOut = 0; for (size_t i = 48000 * 4; i < T; ++i) { const size_t j = i - 1024; if ((j / 24000) % 2 == 0 && (j % 24000) > 4000) { nIn += (double) L0[j] * L0[j]; nOut += (double) L[i] * L[i]; } }
-        const size_t s0 = 24000 * 11 + 2000; const double tg = 20 * std::log10 (goertzel (L, s0 + 1024, s0 + 1024 + 18000, 440) / goertzel (L0, s0, s0 + 18000, 440));
-        CHECK (10 * std::log10 (nOut / nIn) < -20 && std::fabs (tg) < 0.5, "NoiseReduction: ruido %.1f dB, señal %+.2f dB", 10 * std::log10 (nOut / nIn), tg);
-        NoiseReduction z; z.prepare (FS); z.set (true, 0, 50); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = 1024; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - 1024])); CHECK (d == 0, "NoiseReduction 0%% = retardo exacto (dif %g)", d);
+        const int D = NoiseReduction::latency();
+        auto rms = [] (const std::vector<float>& v, size_t a, size_t b) { double e = 0; for (size_t i = a; i < b; ++i) e += (double) v[i] * v[i]; return 10 * std::log10 (e / (double) (b - a) + 1e-30); };
+        // ruido de fondo a −60 dBFS, voz (tono 220 Hz con armónicos) a −20 dBFS de 1,0 s a 2,0 s
+        std::normal_distribution<float> Gs (0, 1); const size_t T = 48000 * 3; std::vector<float> L (T), R;
+        for (size_t i = 0; i < T; ++i) { const bool v = i >= 48000 && i < 96000; double tone = 0; for (int h = 1; h <= 4; ++h) tone += std::sin (2 * kPi * 220 * h * i / FS) / h; L[i] = Gs (rng) * 0.001f + (v ? 0.07f * (float) tone : 0.f); }
+        R = L; auto L0 = L; NoiseReduction gt; gt.prepare (FS); gt.set (true, -45, 40, 150); runBlocks (gt, L, R);
+        const double nIn = rms (L0, 10000, 40000), nOut = rms (L, 10000 + D, 40000 + D);
+        const double sIn = rms (L0, 49000, 95000), sOut = rms (L, 49000 + D, 95000 + D);
+        const double onIn = rms (L0, 48000, 48000 + 96), onOut = rms (L, 48000 + D, 48000 + D + 96);   // los primeros 2 ms de la palabra
+        CHECK (nOut - nIn < -35 && std::fabs (sOut - sIn) < 0.05 && std::fabs (onOut - onIn) < 0.5,
+               "NoiseGate: ruido %.1f dB · voz %+.2f dB · inicio de palabra (2 ms) %+.2f dB", nOut - nIn, sOut - sIn, onOut - onIn);
+        // cola: tras el final de la voz el HOLD mantiene abierto ~80 ms y luego baja (RELEASE 150 ms)
+        const double tail = rms (L, 96000 + D + 16000, 96000 + D + 20000) - rms (L0, 96000 + 16000, 96000 + 20000);
+        CHECK (tail < -20, "NoiseGate: cierra después de la voz (%.1f dB)", tail);
+        // clic de teclado: 3 ms de ruido agudo con pico a −12 dBFS sobre el ruido de fondo → la puerta no se abre
+        std::vector<float> K (48000), KR; for (size_t i = 0; i < K.size(); ++i) K[i] = Gs (rng) * 0.001f;
+        Biquad hpk; hpk.c = makeBiquad (BqType::HighPass, 3000, FS, 0.707, 0); for (size_t i = 24000; i < 24144; ++i) K[i] += 0.12f * hpk.process (Gs (rng)) * (float) std::exp (-(double) (i - 24000) / 50.0);
+        KR = K; auto K0 = K; NoiseReduction gk; gk.prepare (FS); gk.set (true, -45, 40, 150); runBlocks (gk, K, KR);
+        const double ck = rms (K, 24000 + D, 24144 + D) - rms (K0, 24000, 24144);
+        CHECK (ck < -20, "NoiseGate: clic de teclado atenuado %.1f dB", ck);
+        NoiseReduction z; z.prepare (FS); z.set (false, -45, 40, 150); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = (size_t) D; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - (size_t) D])); CHECK (d == 0, "NoiseGate apagado = retardo exacto (dif %g)", d);
     }
     // ---------- PITCH FIX (solo afina notas asentadas; entre notas no hace nada)
     {

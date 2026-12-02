@@ -20,7 +20,7 @@ struct TypeInfo
 inline const std::vector<TypeInfo>& catalog()
 {
     static const std::vector<TypeInfo> C {
-        { Type::Input,   "in", "INPUT", "", 0xff3ddbb4, 200, true, true, {
+        { Type::Input,   "in", "INPUT", "", 0xff3ddbb4, 236, true, true, {
             { "gain", "Gain", -20, 20, 0.1f, 0 }, { "lcOn", "Low Cut On", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut", 20, 2000, 1, 80, 0.3f },
             { "hcOn", "High Cut On", 0, 1, 1, 0, 1, true }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
             { "lcSl", "Low Cut Slope", 0, 2, 1, 0 }, { "hcSl", "High Cut Slope", 0, 2, 1, 0 } } },
@@ -42,8 +42,8 @@ inline const std::vector<TypeInfo>& catalog()
             { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Exciter, "hx", "HARMONICS", "HARMONIC SATURATOR", 0xffd8c3a0, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "int", "Intensity", 0, 10, 0.01f, 5 }, { "output", "Output", -12, 12, 0.01f, 0 }, { "freq", "Focus", 0, 2, 1, 0 }, { "mix", "Mix", 0, 100, 0.1f, 50 } } },
-        { Type::NoiseRed,"nr", "NOISE REDUCTION", "DENOISE", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
-            { "sens", "Sensitivity", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::NoiseRed,"nr", "NOISE GATE", "GATE", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "thr", "Threshold", -80, 0, 0.1f, -45 },
+            { "rng", "Range", 0, 80, 0.1f, 40 }, { "rel", "Release", 20, 1000, 1, 150 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
         { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "en", "Energy", 0, 100, 0.1f, 0 }, { "wa", "Warmth", 0, 100, 0.1f, 0 }, { "bo", "Body", 0, 100, 0.1f, 0 }, { "pu", "Punch", 0, 100, 0.1f, 0 },

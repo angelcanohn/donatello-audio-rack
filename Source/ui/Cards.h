@@ -26,6 +26,34 @@ public:
     { g.setColour (hl ? juce::Colours::white : ui::text().withAlpha (0.8f)); const auto c = getLocalBounds().toFloat().getCentre(); for (int i = -1; i <= 1; ++i) g.fillEllipse (c.x + (float) i * 7 - 2, c.y - 2, 4, 4); }
 };
 
+// botones rápidos de la cabecera de cada módulo: duplicar · eliminar
+class IconButton : public juce::Button
+{
+public:
+    explicit IconButton (int k) : juce::Button (k ? "del" : "dup"), kind (k) { setTooltip (k ? "Eliminar" : "Duplicar"); }
+    void paintButton (juce::Graphics& g, bool hl, bool down) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (1); const auto acc = kind ? juce::Colour (0xffff5a5a) : ui::text();
+        if (hl) { g.setColour (acc.withAlpha (down ? 0.28f : 0.16f)); g.fillRoundedRectangle (r, 7); }
+        g.setColour (hl ? (kind ? acc : juce::Colours::white) : ui::text().withAlpha (0.62f)); const auto c = r.getCentre();
+        if (kind)   // papelera
+        {
+            g.drawLine (c.x - 7, c.y - 5, c.x + 7, c.y - 5, 1.6f); g.drawLine (c.x - 2.5f, c.y - 7.5f, c.x + 2.5f, c.y - 7.5f, 1.6f);
+            juce::Path b; b.startNewSubPath (c.x - 5.5f, c.y - 3.5f); b.lineTo (c.x - 4.5f, c.y + 7.5f); b.lineTo (c.x + 4.5f, c.y + 7.5f); b.lineTo (c.x + 5.5f, c.y - 3.5f);
+            g.strokePath (b, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.drawLine (c.x - 1.6f, c.y - 1, c.x - 1.3f, c.y + 5, 1.2f); g.drawLine (c.x + 1.6f, c.y - 1, c.x + 1.3f, c.y + 5, 1.2f);
+        }
+        else        // dos hojas superpuestas
+        {
+            g.drawRoundedRectangle (c.x - 7, c.y - 7, 10, 11, 2, 1.5f);
+            g.setColour (hl ? juce::Colour (0xff2a2d33) : juce::Colour (0xff1c1e23)); g.fillRoundedRectangle (c.x - 3, c.y - 3, 10, 11, 2);
+            g.setColour (hl ? juce::Colours::white : ui::text().withAlpha (0.62f)); g.drawRoundedRectangle (c.x - 3, c.y - 3, 10, 11, 2, 1.5f);
+            g.drawLine (c.x + 2, c.y - 0.5f, c.x + 2, c.y + 5.5f, 1.3f); g.drawLine (c.x - 1, c.y + 2.5f, c.x + 5, c.y + 2.5f, 1.3f);
+        }
+    }
+    int kind;
+};
+
 // knob con aro de color; formato de texto propio
 inline void setupKnob (juce::Slider& s, juce::Colour c, std::function<juce::String (double)> fmt, bool showValue = true, bool bip = false)
 {
@@ -49,6 +77,11 @@ public:
     {
         if (auto* pp = proc.param (s.type, s.inst, I.type == Type::Input ? "lcOn" : "on"); pp && I.type != Type::Input) { addAndMakeVisible (power); powerAtt = std::make_unique<BA> (proc.apvts, pp->getParameterID(), power); power.onStateChange = [this] { repaint(); }; }
         addAndMakeVisible (dots); dots.onClick = [this] { showMenu(); };
+        if (I.type != Type::Input)
+        {
+            addAndMakeVisible (delB); delB.onClick = [this] { if (onAction) onAction (position, "del"); };
+            if (! I.unique) { addAndMakeVisible (dupB); dupB.onClick = [this] { if (onAction) onAction (position, "dup"); }; }
+        }
         if (! I.unique && juce::String (I.params.back().id) == "out")
         {
             addAndMakeVisible (outF); outF.setSliderStyle (juce::Slider::LinearHorizontal); outF.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -65,16 +98,17 @@ public:
         drawCard (g, getLocalBounds().toFloat().reduced (3), col, isOn(), dragHot || selected, I.type == Type::Preamp ? 1 : 0);
         const auto r = getLocalBounds().reduced (14);
         if (I.type == Type::Input || I.type == Type::Output)
-        { spacedText (g, I.name, r.withHeight (30).withTrimmedLeft (I.type == Type::Input ? -40 : 30).withTrimmedRight (60).toFloat(), 18, 1.2f, ui::text()); }
+        { spacedText (g, I.name, r.withHeight (30).withTrimmedLeft (I.type == Type::Input ? -40 : 30).withTrimmedRight (I.type == Type::Input ? 60 : 66).toFloat(), I.type == Type::Input ? 18 : 14, 1.f, ui::text()); }
         else
         {
             g.setColour (ui::text()); g.setFont (font (juce::jmin (25.f, (float) getWidth() * 0.105f))); g.drawFittedText (I.name, r.withY (r.getY() + 34).withHeight (32), juce::Justification::centred, 1, 0.6f);
             if (*I.sub) spacedText (g, I.sub, r.withY (r.getY() + 66).withHeight (18).toFloat(), 13.f, 2.4f, ui::text().withAlpha (0.6f));
-            if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedRight (34), juce::Justification::centredRight); }
+            if (! I.unique) { g.setColour (ui::dim()); g.setFont (font (11)); if (instCount > 1) g.drawText (juce::String (slot.inst + 1), r.withHeight (30).withTrimmedLeft (34).withRight (dupB.getX() - 4), juce::Justification::centredRight); }
         }
     }
     juce::Rectangle<int> outArea() const { return { 10, getHeight() - 46, getWidth() - 20, 34 }; }
-    void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30); if (outAtt) outF.setBounds (outArea().withTrimmedLeft (68).withTrimmedRight (58)); layout(); }
+    void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30);
+        delB.setBounds (getWidth() - 76, 13, 28, 28); dupB.setBounds (getWidth() - 104, 13, 28, 28); if (outAtt) outF.setBounds (outArea().withTrimmedLeft (68).withTrimmedRight (58)); layout(); }
     void paintOverChildren (juce::Graphics& g) override
     {
         if (! outAtt) return; const auto a = outArea();
@@ -127,7 +161,7 @@ protected:
     void label (juce::Graphics& g, const juce::String& s, juce::Rectangle<int> r, float h = 15, juce::Colour c = ui::text(), bool bold = false) { g.setColour (c); g.setFont (font (h, bold)); g.drawText (s, r, juce::Justification::centred); }
 
     DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
-    PowerButton power; DotsButton dots; std::unique_ptr<BA> powerAtt; bool dragStartOk = false, panning = false; int panView = 0, panX = 0; juce::Slider outF; std::unique_ptr<SA> outAtt;
+    PowerButton power; DotsButton dots; IconButton dupB { 0 }, delB { 1 }; std::unique_ptr<BA> powerAtt; bool dragStartOk = false, panning = false; int panView = 0, panX = 0; juce::Slider outF; std::unique_ptr<SA> outAtt;
     juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts;
 };
 
@@ -156,7 +190,7 @@ public:
     }
     void layout() override
     {
-        knobs[0]->setBounds (getWidth() / 2 - 56, 40, 112, 112);
+        knobs[0]->setBounds (14, 42, 104, 104);
         lcB.setBounds (16, 270, 24, 24); hcB.setBounds (16, 384, 24, 24);
         knobs[1]->setBounds (18, 298, 64, 64); knobs[2]->setBounds (18, 412, 64, 64);
     }
@@ -164,16 +198,32 @@ public:
     // botones de pendiente: 6 · 12 · 24 dB/oct
     juce::Rectangle<float> slopeBtn (int which, int k) const { const float y = which ? 452.f : 338.f, w = 30; return { 88 + (float) k * (w + 4), y, w, 18 }; }
     int slopeOf (int which) const { auto* q = which ? hcSl : lcSl; return juce::roundToInt (q->convertFrom0to1 (q->getValue())); }
-    void tick() override { const int a = slopeOf (0), b = slopeOf (1); if (a != sA || b != sB) { sA = a; sB = b; repaint(); } }
+    void tick() override
+    {
+        const int a = slopeOf (0), b = slopeOf (1); if (a != sA || b != sB) { sA = a; sB = b; repaint(); }
+        // medidor: pico exacto (se retiene 2 s), RMS de 300 ms y aviso de saturación que queda encendido hasta hacer clic
+        const auto now = juce::Time::getMillisecondCounter();
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float pk = (ch ? proc.inPkR : proc.inPkL).exchange (0.f);
+            bar[ch] = std::max (pk, bar[ch] * 0.86f);
+            if (pk >= hold[ch] || now - holdT[ch] > 2000) { hold[ch] = pk; holdT[ch] = now; }
+            if (pk >= 0.989f) clip = true;
+        }
+        repaint (meterArea().toNearestInt().expanded (4));
+    }
+    juce::Rectangle<float> meterArea() const { return { 124, 30, (float) getWidth() - 136, 146 }; }
     void mouseUp (const juce::MouseEvent& e) override
     {
+        if (meterArea().contains (e.position)) { clip = false; hold[0] = hold[1] = 0; repaint(); return; }
         for (int w = 0; w < 2; ++w) for (int k = 0; k < 3; ++k) if (slopeBtn (w, k).contains (e.position))
         { auto* q = w ? hcSl : lcSl; q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 ((float) k)); q->endChangeGesture(); repaint(); return; }
         ModuleCard::mouseUp (e);
     }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "GAIN", { 0, 152, getWidth(), 20 }, 15);
+        ModuleCard::paint (g); label (g, "GAIN", { 14, 148, 104, 20 }, 15);
+        paintMeter (g);
         // curva resultante (como un ecualizador): campana ancha con 6 dB/oct, cortes más secos con 12 / 24
         { const auto r = curveArea(); g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle (r, 8); g.setColour (juce::Colours::white.withAlpha (0.06f));
           for (double f : { 100.0, 1000.0, 10000.0 }) { const float x = r.getX() + r.getWidth() * (float) (std::log (f / 20) / std::log (1000.0)); g.drawVerticalLine ((int) x, r.getY() + 3, r.getBottom() - 3); }
@@ -200,7 +250,44 @@ public:
             g.setColour (ui::dim()); g.setFont (font (9)); g.drawText ("dB/oct", juce::Rectangle<float> (88, slopeBtn (w, 0).getBottom() + 1, 100, 11), juce::Justification::centredLeft);
         }
     }
+    void paintMeter (juce::Graphics& g)
+    {
+        const auto m = meterArea(); const float top = m.getY() + 14, bot = m.getBottom() - 34, bw = 8;
+        auto y = [&] (float db) { return bot - (bot - top) * juce::jlimit (0.f, 1.f, (db + 48) / 48); };
+        auto dbOf = [] (float v) { return juce::Decibels::gainToDecibels (v, -100.f); };
+        auto fmt = [] (float db) { return db <= -99.f ? juce::String ("-inf") : (db > 0 ? "+" : "") + juce::String (db, 1); };
+        // aviso de saturación (clic en el medidor para borrarlo)
+        g.setColour (clip ? juce::Colour (0xffff3b3b) : juce::Colour (0xff2a1416)); g.fillRoundedRectangle (m.getX() + 2, m.getY() + 2, bw * 2 + 4, 7, 2);
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const float x = m.getX() + 2 + ch * (bw + 4); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (x, top - 2, bw, bot - top + 4, 2);
+            const float db = dbOf (bar[ch]);
+            for (float s0 = -48; s0 < db && s0 < 0; s0 += 2)
+            {
+                const auto c = s0 >= -4 ? juce::Colour (0xffff4d4d) : s0 >= -12 ? juce::Colour (0xffffc04d) : col;
+                g.setColour (c); g.fillRect (x + 1.5f, y (s0 + 2) + 0.8f, bw - 3, y (s0) - y (s0 + 2) - 1.2f);
+            }
+            const float hy = y (dbOf (hold[ch])); if (hold[ch] > 0.004f) { g.setColour (juce::Colours::white.withAlpha (0.85f)); g.fillRect (x + 1, hy - 1, bw - 2, 2.f); }
+        }
+        g.setFont (font (8.5f)); 
+        for (int d : { 0, -6, -12, -18, -24, -36, -48 })
+        {
+            const float yy = y ((float) d); g.setColour (d == -18 ? col : ui::dim()); g.drawHorizontalLine ((int) yy, m.getX() + 2 * bw + 8, m.getX() + 2 * bw + 12);
+            g.drawText (juce::String (d), juce::Rectangle<float> (m.getX() + 2 * bw + 13, yy - 5, 22, 10), juce::Justification::centredLeft);
+        }
+        // lectura exacta
+        const float tx = m.getX() + 2 * bw + 36, tw = m.getRight() - tx;
+        const float pk = dbOf (std::max (hold[0], hold[1])), rm = dbOf (std::max (proc.inRmsL.load(), proc.inRmsR.load()));
+        g.setColour (ui::dim()); g.setFont (font (9, true)); g.drawText ("PICO", juce::Rectangle<float> (tx, top - 4, tw, 11), juce::Justification::centredLeft);
+        g.setColour (pk > -0.1f ? juce::Colour (0xffff4d4d) : pk > -6 ? juce::Colour (0xffffc04d) : ui::text()); g.setFont (font (15, true)); g.drawText (fmt (pk), juce::Rectangle<float> (tx, top + 7, tw, 18), juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (9, true)); g.drawText ("RMS", juce::Rectangle<float> (tx, top + 34, tw, 11), juce::Justification::centredLeft);
+        g.setColour (ui::text()); g.setFont (font (15, true)); g.drawText (fmt (rm), juce::Rectangle<float> (tx, top + 45, tw, 18), juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (8.5f)); g.drawText ("dBFS", juce::Rectangle<float> (tx, top + 66, tw, 10), juce::Justification::centredLeft);
+        g.setColour (ui::dim().withAlpha (0.8f)); g.setFont (font (8.5f)); g.drawText ("L   R", juce::Rectangle<float> (m.getX() + 1, bot + 4, 2 * bw + 6, 10), juce::Justification::centred);
+        g.drawText ("NIVEL", juce::Rectangle<float> (m.getX(), bot + 18, m.getWidth(), 12), juce::Justification::centred);
+    }
     PowerButton lcB, hcB; std::unique_ptr<BA> bAtt[2]; juce::RangedAudioParameter *lcSl = nullptr, *hcSl = nullptr; int sA = -1, sB = -1;
+    float bar[2] {}, hold[2] {}; juce::uint32 holdT[2] {}; bool clip = false;
 };
 
 // ---------------------------------------------------------------- OUTPUT
@@ -556,28 +643,59 @@ private:
 class NoiseCard : public ModuleCard
 {
 public:
-    NoiseCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "sens", col, pctFmt); }
-    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 80, 100, 160, 160); knobs[1]->setBounds (getWidth() / 2 - 34, 296, 68, 68); }
-    void tick() override { const float r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f; red = r > red ? red + (r - red) * 0.5f : std::max (r, red - 0.8f); repaint (0, 380, getWidth(), 76); }
+    NoiseCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "thr", col, [] (double v) { return juce::String (v, 1) + " dB"; });
+        knob (knobs, atts, "rng", col, [] (double v) { return "-" + juce::String (juce::roundToInt (v)) + " dB"; });
+        knob (knobs, atts, "rel", col, [] (double v) { return juce::String (juce::roundToInt (v)) + "ms"; });
+        knobs[0]->onValueChange = [this] { repaint(); };
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 64, 92, 128, 128);
+        knobs[1]->setBounds (getWidth() / 4 - 32, 332, 64, 64); knobs[2]->setBounds (3 * getWidth() / 4 - 32, 332, 64, 64);
+    }
+    // medidor: nivel del detector contra el umbral (clic o arrastre aquí = mover el umbral)
+    juce::Rectangle<float> meter() const { return { 20, 268, (float) getWidth() - 40, 16 }; }
+    static float toX (juce::Rectangle<float> m, float db) { return m.getX() + m.getWidth() * juce::jlimit (0.f, 1.f, (db + 80) / 80); }
+    void setThrFrom (float x)
+    {
+        const auto m = meter(); const double db = juce::jlimit (-80.0, 0.0, (double) ((x - m.getX()) / m.getWidth() * 80 - 80));
+        knobs[0]->setValue (std::round (db * 2) / 2, juce::sendNotificationSync);
+    }
+    void mouseDown (const juce::MouseEvent& e) override { if (meter().expanded (0, 8).contains (e.position)) { dragThr = true; setThrFrom (e.position.x); return; } ModuleCard::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragThr) { setThrFrom (e.position.x); return; } ModuleCard::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (dragThr) { dragThr = false; return; } ModuleCard::mouseUp (e); }
+    void tick() override
+    {
+        const float l = isOn() ? proc.nrLvl[slot.inst].load() : -120.f, r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f;
+        lvl = l > lvl ? l : std::max (l, lvl - 1.5f); red = r;
+        repaint (0, 250, getWidth(), 76); repaint (0, 420, getWidth(), 40);
+    }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "AMOUNT", { 0, 264, getWidth(), 22 }, 16); label (g, "SENSITIVITY", { 0, 364, getWidth(), 16 }, 11.5f);
-        // medidor de reducción tipo NS1: los segmentos se encienden en rojo según cuánto se atenúa (0 … −40 dB)
-        // la barra va de 0 a la reducción máxima que permite AMOUNT: en silencio total se llena entera
-        const float a = (float) knobs[0]->getValue() / 100.f, maxRed = 4 + 26 * a + 12 * a, frac = juce::jlimit (0.f, 1.f, red / maxRed);
-        const auto m = juce::Rectangle<float> (18, 392, (float) getWidth() - 36, 14); const int seg = 20; const float sw = m.getWidth() / seg;
-        for (int k = 0; k < seg; ++k)
-        {
-            const bool lit = frac > ((float) k + 0.5f) / seg; const auto c = juce::Colour (0xffff3b30);
-            g.setColour (lit ? c : juce::Colour (0xff2a1514)); g.fillRoundedRectangle (m.getX() + (float) k * sw + 1, m.getY(), sw - 2, m.getHeight(), 2);
-            if (lit) { g.setColour (c.withAlpha (0.25f)); g.fillRoundedRectangle (m.getX() + (float) k * sw - 1, m.getY() - 2, sw + 2, m.getHeight() + 4, 3); }
-        }
-        g.setFont (font (10)); g.setColour (ui::dim()); for (int k = 0; k <= 4; ++k) { const float d = maxRed * (float) k / 4; g.drawText (k ? juce::String (-juce::roundToInt (d)) : juce::String ("0"), (int) (m.getX() + m.getWidth() * (float) k / 4) - 14, (int) m.getBottom() + 2, 28, 12, juce::Justification::centred); }
-        const bool mute = frac > 0.97f;
-        label (g, mute ? juce::String ("MUTE") : juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 424, getWidth(), 20 }, mute ? 15.f : 12.f, mute ? juce::Colour (0xffff453a) : ui::text().withAlpha (0.85f), mute);
+        ModuleCard::paint (g); label (g, "THRESHOLD", { 0, 222, getWidth(), 20 }, 15);
+        const auto m = meter(); const float thr = (float) knobs[0]->getValue(); const bool open = isOn() && red < 3;
+        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (m.expanded (2), 4);
+        // nivel: verde por encima del umbral (abre), gris por debajo (cierra)
+        const float lx = toX (m, lvl), tx = toX (m, thr);
+        if (lx > m.getX()) { g.setColour (juce::Colour (0xff4a4f57)); g.fillRoundedRectangle (m.getX(), m.getY() + 3, std::min (lx, tx) - m.getX(), m.getHeight() - 6, 2); }
+        if (lx > tx) { g.setColour (col); g.fillRoundedRectangle (tx, m.getY() + 3, lx - tx, m.getHeight() - 6, 2); }
+        g.setColour (juce::Colours::white); g.fillRect (tx - 1, m.getY() - 4, 2.f, m.getHeight() + 8);
+        juce::Path tri; tri.addTriangle (tx - 5, m.getY() - 9, tx + 5, m.getY() - 9, tx, m.getY() - 3); g.fillPath (tri);
+        g.setFont (font (9)); g.setColour (ui::dim());
+        for (int d : { -80, -60, -40, -20, 0 }) g.drawText (juce::String (d), juce::Rectangle<float> (toX (m, (float) d) - 14, m.getBottom() + 3, 28, 11), juce::Justification::centred);
+        // estado
+        const auto lr = juce::Rectangle<float> (getWidth() / 2.f - 56, 302, 112, 22);
+        g.setColour (open ? col.withAlpha (0.22f) : juce::Colour (0xff2a1514)); g.fillRoundedRectangle (lr, 11);
+        g.setColour (open ? col : juce::Colour (0xffff5a4e)); g.drawRoundedRectangle (lr, 11, 1.2f);
+        g.fillEllipse (lr.getX() + 10, lr.getCentreY() - 4, 8, 8);
+        g.setFont (font (11, true)); g.drawText (open ? "ABIERTA" : "CERRADA", lr.withTrimmedLeft (14), juce::Justification::centred);
+        label (g, "RANGE", { getWidth() / 4 - 50, 398, 100, 16 }, 11.5f); label (g, "RELEASE", { 3 * getWidth() / 4 - 50, 398, 100, 16 }, 11.5f);
+        label (g, juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 428, getWidth(), 18 }, 12.f, ui::text().withAlpha (0.85f));
     }
 private:
-    float red = 0;
+    float red = 0, lvl = -120; bool dragThr = false;
 };
 
 

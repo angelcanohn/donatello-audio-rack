@@ -167,7 +167,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
-        case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1), v (s.type, i, 2)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
+        case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); nrLvl[i] = nr[i].getLevelDb(); break;
         case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
@@ -218,6 +218,13 @@ void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
         input.set (v (Type::Input, 0, 0), v (Type::Input, 0, 1) > 0.5f, v (Type::Input, 0, 2), v (Type::Input, 0, 3) > 0.5f, v (Type::Input, 0, 4), juce::roundToInt (v (Type::Input, 0, 5)), juce::roundToInt (v (Type::Input, 0, 6))); input.process (L, R, n);
         float il = 0, ir = 0; for (int k = 0; k < n; ++k) { il = std::max (il, std::abs (L[k])); if (R) ir = std::max (ir, std::abs (R[k])); }
         inL = std::max (il, inL.load() * 0.92f); inR = std::max (R ? ir : il, inR.load() * 0.92f);
+        {
+            if (! R) ir = il; if (il > inPkL.load()) inPkL = il; if (ir > inPkR.load()) inPkR = ir;
+            double qL = 0, qR = 0; for (int k = 0; k < n; ++k) { qL += (double) L[k] * L[k]; qR += R ? (double) R[k] * R[k] : (double) L[k] * L[k]; }
+            const float a = 1.f - std::exp (-(float) n / (0.3f * (float) juce::jmax (8000.0, (double) sr)));
+            rmsAccL += a * ((float) (qL / n) - rmsAccL); rmsAccR += a * ((float) (qR / n) - rmsAccR);
+            inRmsL = std::sqrt (std::max (0.f, rmsAccL)); inRmsR = std::sqrt (std::max (0.f, rmsAccR));
+        }
 
         // cambio de cadena: fundido hacia la señal directa, cambio, y fundido de vuelta (sin clics)
         const int pub = published.load();
