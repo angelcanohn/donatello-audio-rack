@@ -1,5 +1,8 @@
 // PITCH FIX — afinación automática: detección YIN + corrección por re-muestreo síncrono al periodo (sin "chipmunk" en correcciones pequeñas).
 // Latencia fija de 1024 muestras (se informa al DAW).
+// DRIFT: ancho de la zona de tolerancia alrededor de la nota objetivo (0 % = corrección rígida; 100 % = ±45 cents).
+//   Dentro de la zona la voz se mueve libre (vibrato, expresión); al salir, la corrección entra de forma progresiva.
+//   No es dry/wet ni cambia el RETUNE SPEED.
 #pragma once
 #include "Common.h"
 
@@ -20,9 +23,15 @@ public:
     }
     void reset() { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f); std::fill (yb.begin(), yb.end(), 0.f); w = 0; d = D; d2 = D; xf = 1; hop = 0; ratio = 1; corr = 0; period = 256; voiced = false; yp = 0; }
     // key: 0 = C … 11 = B · scale: 0 cromática, 1 mayor, 2 menor · speed/humanize/amount: 0–100 %
-    void set (bool on_, int key_, int scale_, float speedPct, float humanPct, float amountPct) { on = on_; key = key_; scale = scale_; speed = clampf (speedPct / 100.f, 0, 1); human = clampf (humanPct / 100.f, 0, 1); amt = clampf (amountPct / 100.f, 0, 1); }
+    void set (bool on_, int key_, int scale_, float speedPct, float humanPct, float amountPct, float driftPct = 0)
+    { on = on_; key = key_; scale = scale_; speed = clampf (speedPct / 100.f, 0, 1); human = clampf (humanPct / 100.f, 0, 1); amt = clampf (amountPct / 100.f, 0, 1); drift = clampf (driftPct / 100.f, 0, 1); zoneCents = zoneSemis (drift) * 100; }
+    static float zoneSemis (float drift01) { return 0.45f * drift01; }   // semiancho de la zona de tolerancia
     // información para la interfaz
-    std::atomic<float> noteIn { -1 }, noteOut { -1 }, centsOff { 0 };
+    std::atomic<float> noteIn { -1 }, noteOut { -1 }, centsOff { 0 }, zoneCents { 0 };
+    // historial para la vista en vivo: desviación respecto a la nota objetivo (cents) de la voz original y de la corregida
+    static constexpr int HN = 1024; static constexpr float kUnvoiced = -9999.f;
+    std::array<std::atomic<float>, HN> hIn {}, hOut {}; std::atomic<int> hW { 0 };
+    void push (float a, float b) { const int k = hW.load (std::memory_order_relaxed); hIn[(size_t) k].store (a, std::memory_order_relaxed); hOut[(size_t) k].store (b, std::memory_order_relaxed); hW.store ((k + 1) % HN, std::memory_order_release); }
 
     void process (float* L, float* R, int n)
     {
@@ -93,25 +102,27 @@ private:
         {
             voiced = true; period = (int) std::lround (fs / f0);
             const float note = 69 + 12 * std::log2 (f0 / 440.f); int tgt = (int) std::lround (note);
-            for (int k = 0; k <= 6 && ! allowed (tgt); ++k) { if (allowed (tgt + k)) { tgt += k; break; } if (allowed (tgt - k)) { tgt -= k; break; } }
-            if (std::fabs (note - tgt) > 0.5f && ! allowed ((int) std::lround (note))) { /* fuera de escala: la nota más cercana permitida */ }
-            float want = ((float) tgt - note) * amt;
-            // HUMANIZE: tolera pequeñas desviaciones (vibrato, expresión) y suaviza en notas largas
-            const float dead = 0.25f * human; if (std::fabs (want) < dead) want = 0;
+            if (! allowed (tgt)) { int best = tgt; float bd = 99; for (int k = -6; k <= 6; ++k) if (allowed (tgt + k) && std::fabs (note - (float) (tgt + k)) < bd) { bd = std::fabs (note - (float) (tgt + k)); best = tgt + k; } tgt = best; }   // la nota permitida más cercana
+            // DRIFT: dentro de la zona no se corrige; fuera, la corrección entra de forma progresiva (sin saltos)
+            const float dev = note - (float) tgt, Z = zoneSemis (drift);
+            float wz = 1; if (Z > 1e-4f) { const float u = clampf ((std::fabs (dev) - Z) / (0.12f + 0.3f * Z), 0, 1); wz = u * u * (3 - 2 * u); }
+            const float want = -dev * wz * amt;
+            // HUMANIZE: en notas largas la corrección se relaja un poco
             if (tgt != lastTgt) { lastTgt = tgt; held = 0; } else held += hopSec;
             const float tau = 0.002f + 0.35f * (1 - speed) * (1 - speed) + human * 0.25f * std::min (1.f, held / 0.6f);
             corr += (want - corr) * (1 - std::exp (-hopSec / tau));
             ratio = std::pow (2.f, juce_clamp2 (corr) / 12);
             noteIn = note; noteOut = (float) tgt; centsOff = (note - (float) tgt) * 100;
+            push (dev * 100, on ? (dev + juce_clamp2 (corr)) * 100 : dev * 100);
         }
-        else { voiced = false; corr *= std::exp (-hopSec / 0.05f); ratio = std::pow (2.f, corr / 12); if (std::fabs (corr) < 1e-4f) { corr = 0; ratio = 1; } noteIn = -1; }
+        else { push (kUnvoiced, kUnvoiced); voiced = false; corr *= std::exp (-hopSec / 0.05f); ratio = std::pow (2.f, corr / 12); if (std::fabs (corr) < 1e-4f) { corr = 0; ratio = 1; } noteIn = -1; }
     }
     static float juce_clamp (float v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
     static float juce_clamp2 (float v) { return v < -12 ? -12 : v > 12 ? 12 : v; }
 
     double fs = 48000; std::array<std::vector<float>, 2> buf; std::vector<float> yb, dsum;
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, lastTgt = -1; float d = D, d2 = D, xf = 1, ratio = 1, corr = 0, held = 0;
-    bool on = true, voiced = false; int key = 0, scale = Chromatic; float speed = 0.5f, human = 0.2f, amt = 1; Smooth ampS;
+    bool on = true, voiced = false; int key = 0, scale = Chromatic; float speed = 0.5f, human = 0.2f, amt = 1, drift = 0; Smooth ampS;
 };
 
 } // namespace dn
