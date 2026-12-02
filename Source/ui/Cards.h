@@ -643,59 +643,76 @@ private:
 class NoiseCard : public ModuleCard
 {
 public:
+    static constexpr int HN = dn::NoiseReduction::HN;
     NoiseCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
         knob (knobs, atts, "thr", col, [] (double v) { return juce::String (v, 1) + " dB"; });
-        knob (knobs, atts, "rng", col, [] (double v) { return "-" + juce::String (juce::roundToInt (v)) + " dB"; });
+        knob (knobs, atts, "rng", col, [] (double v) { return "-" + juce::String (juce::roundToInt (v)) + "dB"; });
         knob (knobs, atts, "rel", col, [] (double v) { return juce::String (juce::roundToInt (v)) + "ms"; });
         knobs[0]->onValueChange = [this] { repaint(); };
+        lvl.fill (-120.f); gn.fill (0.f);
     }
     void layout() override
     {
-        knobs[0]->setBounds (getWidth() / 2 - 64, 92, 128, 128);
-        knobs[1]->setBounds (getWidth() / 4 - 32, 332, 64, 64); knobs[2]->setBounds (3 * getWidth() / 4 - 32, 332, 64, 64);
+        knobs[0]->setBounds (getWidth() / 2 - 46, 286, 92, 92);
+        knobs[1]->setBounds (22, 300, 60, 60); knobs[2]->setBounds (getWidth() - 82, 300, 60, 60);
     }
-    // medidor: nivel del detector contra el umbral (clic o arrastre aquí = mover el umbral)
-    juce::Rectangle<float> meter() const { return { 20, 268, (float) getWidth() - 40, 16 }; }
-    static float toX (juce::Rectangle<float> m, float db) { return m.getX() + m.getWidth() * juce::jlimit (0.f, 1.f, (db + 80) / 80); }
-    void setThrFrom (float x)
+    // pantalla: forma de onda de los últimos ~3 s. Verde = lo que pasa · rojo = lo que el gate está apagando
+    juce::Rectangle<float> scope() const { return { 14, 96, (float) getWidth() - 28, 150 }; }
+    static constexpr float kFloor = -72;
+    float ampOf (float db) const { return juce::jlimit (0.f, 1.f, (db - kFloor) / -kFloor) * (scope().getHeight() * 0.5f - 6); }
+    void setThrFrom (float y)
     {
-        const auto m = meter(); const double db = juce::jlimit (-80.0, 0.0, (double) ((x - m.getX()) / m.getWidth() * 80 - 80));
-        knobs[0]->setValue (std::round (db * 2) / 2, juce::sendNotificationSync);
+        const auto m = scope(); const float a = std::abs (y - m.getCentreY()) / (m.getHeight() * 0.5f - 6);
+        knobs[0]->setValue (std::round (juce::jlimit (-80.0, 0.0, (double) (a * -kFloor + kFloor)) * 2) / 2, juce::sendNotificationSync);
     }
-    void mouseDown (const juce::MouseEvent& e) override { if (meter().expanded (0, 8).contains (e.position)) { dragThr = true; setThrFrom (e.position.x); return; } ModuleCard::mouseDown (e); }
-    void mouseDrag (const juce::MouseEvent& e) override { if (dragThr) { setThrFrom (e.position.x); return; } ModuleCard::mouseDrag (e); }
+    void mouseDown (const juce::MouseEvent& e) override { if (scope().contains (e.position)) { dragThr = true; setThrFrom (e.position.y); return; } ModuleCard::mouseDown (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragThr) { setThrFrom (e.position.y); return; } ModuleCard::mouseDrag (e); }
     void mouseUp (const juce::MouseEvent& e) override { if (dragThr) { dragThr = false; return; } ModuleCard::mouseUp (e); }
+    void mouseMove (const juce::MouseEvent& e) override { if (scope().contains (e.position)) setMouseCursor (juce::MouseCursor::UpDownResizeCursor); else ModuleCard::mouseMove (e); }
     void tick() override
     {
-        const float l = isOn() ? proc.nrLvl[slot.inst].load() : -120.f, r = isOn() ? -proc.nrRed[slot.inst].load() : 0.f;
-        lvl = l > lvl ? l : std::max (l, lvl - 1.5f); red = r;
-        repaint (0, 250, getWidth(), 76); repaint (0, 420, getWidth(), 40);
+        const auto& gt = proc.gate (slot.inst); const int w = gt.hW.load (std::memory_order_acquire);
+        if (w != lastW) { for (int k = 0; k < HN; ++k) { const int i = ((w - HN + k) % HN + HN) % HN; lvl[(size_t) k] = gt.hLvl[(size_t) i].load (std::memory_order_relaxed); gn[(size_t) k] = gt.hGain[(size_t) i].load (std::memory_order_relaxed); } lastW = w; }
+        red = isOn() ? -proc.nrRed[slot.inst].load() : 0.f;
+        repaint (scope().toNearestInt().expanded (2, 24)); repaint (0, 380, getWidth(), 60);
     }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "THRESHOLD", { 0, 222, getWidth(), 20 }, 15);
-        const auto m = meter(); const float thr = (float) knobs[0]->getValue(); const bool open = isOn() && red < 3;
-        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (m.expanded (2), 4);
-        // nivel: verde por encima del umbral (abre), gris por debajo (cierra)
-        const float lx = toX (m, lvl), tx = toX (m, thr);
-        if (lx > m.getX()) { g.setColour (juce::Colour (0xff4a4f57)); g.fillRoundedRectangle (m.getX(), m.getY() + 3, std::min (lx, tx) - m.getX(), m.getHeight() - 6, 2); }
-        if (lx > tx) { g.setColour (col); g.fillRoundedRectangle (tx, m.getY() + 3, lx - tx, m.getHeight() - 6, 2); }
-        g.setColour (juce::Colours::white); g.fillRect (tx - 1, m.getY() - 4, 2.f, m.getHeight() + 8);
-        juce::Path tri; tri.addTriangle (tx - 5, m.getY() - 9, tx + 5, m.getY() - 9, tx, m.getY() - 3); g.fillPath (tri);
-        g.setFont (font (9)); g.setColour (ui::dim());
-        for (int d : { -80, -60, -40, -20, 0 }) g.drawText (juce::String (d), juce::Rectangle<float> (toX (m, (float) d) - 14, m.getBottom() + 3, 28, 11), juce::Justification::centred);
-        // estado
-        const auto lr = juce::Rectangle<float> (getWidth() / 2.f - 56, 302, 112, 22);
-        g.setColour (open ? col.withAlpha (0.22f) : juce::Colour (0xff2a1514)); g.fillRoundedRectangle (lr, 11);
-        g.setColour (open ? col : juce::Colour (0xffff5a4e)); g.drawRoundedRectangle (lr, 11, 1.2f);
-        g.fillEllipse (lr.getX() + 10, lr.getCentreY() - 4, 8, 8);
-        g.setFont (font (11, true)); g.drawText (open ? "ABIERTA" : "CERRADA", lr.withTrimmedLeft (14), juce::Justification::centred);
-        label (g, "RANGE", { getWidth() / 4 - 50, 398, 100, 16 }, 11.5f); label (g, "RELEASE", { 3 * getWidth() / 4 - 50, 398, 100, 16 }, 11.5f);
-        label (g, juce::String::fromUTF8 ("REDUCCIÓN  ") + juce::String (-red, 1) + " dB", { 0, 428, getWidth(), 18 }, 12.f, ui::text().withAlpha (0.85f));
+        ModuleCard::paint (g);
+        const auto m = scope(); const float cy = m.getCentreY(), thr = (float) knobs[0]->getValue(), rng = juce::jmax (1.f, (float) knobs[1]->getValue());
+        const auto cut = juce::Colour (0xffff4d4d);
+        g.setColour (juce::Colour (0xff07080a)); g.fillRoundedRectangle (m, 8);
+        g.saveState(); g.reduceClipRegion (m.toNearestInt());
+        const float cw = m.getWidth() / HN;
+        for (int k = 0; k < HN; ++k)
+        {
+            const float x = m.getX() + (float) k * cw, closed = juce::jlimit (0.f, 1.f, -gn[(size_t) k] / rng);
+            if (closed > 0.05f) { g.setColour (cut.withAlpha (0.13f * closed)); g.fillRect (x, m.getY(), cw + 0.5f, m.getHeight()); }   // zona apagada
+            const float aIn = ampOf (lvl[(size_t) k]), aOut = ampOf (lvl[(size_t) k] + gn[(size_t) k]);
+            if (aIn > aOut + 0.5f) { g.setColour (cut.withAlpha (0.85f)); g.fillRect (x, cy - aIn, juce::jmax (1.f, cw - 0.2f), 2 * aIn); }   // lo que se quita
+            if (aOut > 0.3f) { g.setColour (col); g.fillRect (x, cy - aOut, juce::jmax (1.f, cw - 0.2f), 2 * aOut); }                        // lo que pasa
+        }
+        g.restoreState();
+        // umbral (arrastra arriba / abajo dentro de la pantalla)
+        const float at = ampOf (thr);
+        for (float yy : { cy - at, cy + at })
+        { juce::Path d; d.startNewSubPath (m.getX() + 4, yy); d.lineTo (m.getRight() - 4, yy); juce::Path dd; const float dash[] = { 5, 4 }; juce::PathStrokeType (1.3f).createDashedStroke (dd, d, dash, 2); g.setColour (juce::Colours::white.withAlpha (0.9f)); g.fillPath (dd); }
+        g.setColour (juce::Colours::white); g.setFont (font (10, true));
+        g.drawText ("UMBRAL " + juce::String (thr, 1) + " dB", juce::Rectangle<float> (m.getRight() - 120, cy - at - 15, 114, 13), juce::Justification::centredRight);
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (m, 8, 1);
+        // leyenda + estado
+        const float ly = m.getBottom() + 8; g.setFont (font (10.5f, true));
+        g.setColour (col); g.fillRoundedRectangle (m.getX() + 2, ly + 2, 10, 10, 2); g.setColour (ui::text()); g.drawText ("PASA", juce::Rectangle<float> (m.getX() + 16, ly, 60, 14), juce::Justification::centredLeft);
+        g.setColour (cut); g.fillRoundedRectangle (m.getX() + 64, ly + 2, 10, 10, 2); g.setColour (ui::text()); g.drawText ("SE APAGA", juce::Rectangle<float> (m.getX() + 78, ly, 80, 14), juce::Justification::centredLeft);
+        const bool open = isOn() && red < 3; const auto lr = juce::Rectangle<float> (m.getRight() - 90, ly - 2, 90, 18);
+        g.setColour (open ? col.withAlpha (0.2f) : cut.withAlpha (0.18f)); g.fillRoundedRectangle (lr, 9); g.setColour (open ? col : cut); g.drawRoundedRectangle (lr, 9, 1.1f);
+        g.fillEllipse (lr.getX() + 8, lr.getCentreY() - 3.5f, 7, 7); g.setFont (font (10, true)); g.drawText (open ? "ABIERTO" : "CERRADO", lr.withTrimmedLeft (12), juce::Justification::centred);
+        label (g, "THRESHOLD", { getWidth() / 2 - 60, 378, 120, 18 }, 13.f); label (g, "RANGE", { 2, 362, 100, 16 }, 11.f); label (g, "RELEASE", { getWidth() - 102, 362, 100, 16 }, 11.f);
+        label (g, juce::String::fromUTF8 ("REDUCCIÓN AHORA  ") + juce::String (-red, 1) + " dB", { 0, 410, getWidth(), 18 }, 11.5f, ui::text().withAlpha (0.8f));
     }
 private:
-    float red = 0, lvl = -120; bool dragThr = false;
+    std::array<float, HN> lvl {}, gn {}; int lastW = -1; float red = 0; bool dragThr = false;
 };
 
 

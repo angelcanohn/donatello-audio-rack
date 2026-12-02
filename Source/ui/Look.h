@@ -29,6 +29,8 @@ inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, 
 }
 
 // tarjeta de módulo: grafito translúcido con borde fino (o panel de cobre cepillado para el PREAMP 1073)
+// skin global de la interfaz (0 clásico · 1 kawaii · 2 rock · 3 épico): tiñe el fondo y el borde de las tarjetas
+inline int& uiSkin() { static int s = 0; return s; }
 inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false, int skin = 0)
 {
     const float rad = 14;
@@ -46,13 +48,17 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
         if (! on) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r, rad); }
         return;
     }
-    juce::ColourGradient gr (juce::Colour (0xff2a2d33), r.getCentreX(), r.getY(), juce::Colour (0xff17191d), r.getCentreX(), r.getBottom(), false);
+    const int sk = uiSkin();
+    const juce::Colour top[4] = { juce::Colour (0xff2a2d33), juce::Colour (0xff463c6a), juce::Colour (0xff272229), juce::Colour (0xff2e241a) },
+                       bot[4] = { juce::Colour (0xff17191d), juce::Colour (0xff27223f), juce::Colour (0xff121013), juce::Colour (0xff15100b) },
+                       edge[4] = { juce::Colours::white, juce::Colour (0xfff29ad0), juce::Colour (0xffc65cf2), juce::Colour (0xffd2a05a) };
+    juce::ColourGradient gr (top[sk], r.getCentreX(), r.getY(), bot[sk], r.getCentreX(), r.getBottom(), false);
     g.setGradientFill (gr); g.fillRoundedRectangle (r, rad);
     // reflejo superior y tinte muy sutil del color del módulo
     juce::ColourGradient tint (c.withAlpha (on ? 0.07f : 0.0f), r.getCentreX(), r.getY(), c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.5f, false);
     g.setGradientFill (tint); g.fillRoundedRectangle (r, rad);
     g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + rad, r.getRight() - rad);
-    g.setColour (hot ? c.withAlpha (0.8f) : juce::Colours::white.withAlpha (0.10f)); g.drawRoundedRectangle (r.reduced (0.5f), rad, hot ? 1.8f : 1.f);
+    g.setColour (hot ? c.withAlpha (0.8f) : edge[sk].withAlpha (sk ? 0.45f : 0.10f)); g.drawRoundedRectangle (r.reduced (0.5f), rad, hot ? 1.8f : (sk ? 1.4f : 1.f));
     if (hot) { juce::Path p; p.addRoundedRectangle (r, rad); for (int i = 1; i <= 3; ++i) { g.setColour (c.withAlpha (0.07f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); } }
     if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, rad); }
 }

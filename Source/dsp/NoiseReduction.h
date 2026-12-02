@@ -7,6 +7,8 @@
 // Latencia fija de 1024 muestras (se informa al DAW, que la compensa). Apagado = señal retrasada exacta.
 #pragma once
 #include "Common.h"
+#include <atomic>
+#include <array>
 
 namespace dn {
 
@@ -20,6 +22,7 @@ public:
     {
         fs = sampleRate;
         hp.c = makeBiquad (BqType::HighPass, 100, fs, 0.707, 0); lp.c = makeBiquad (BqType::LowPass, std::min (3500.0, fs * 0.45), fs, 0.707, 0);
+        chunkN = std::max (64, (int) std::lround (0.0117 * fs));   // historial de ~3 s para la pantalla
         rmsK = onePoleCoef (0.002, fs); minRun = (int) std::min (0.012 * fs, LA * 0.6); attK = onePoleCoef (0.0006, fs); holdN = (int) std::lround (0.08 * fs);
         reset();
     }
@@ -63,11 +66,24 @@ public:
             const float dLv = dl[0][(size_t) pos], dRv = dl[1][(size_t) pos];
             dl[0][(size_t) pos] = xl; dl[1][(size_t) pos] = xr; pos = (pos + 1) % LA;
             L[i] = dLv * g; if (R) R[i] = dRv * g;
+            // historial para la pantalla: nivel de lo que entra (alineado con la salida) y cuánto se baja
+            chPk = std::max (chPk, std::max (std::abs (dLv), std::abs (dRv))); chG = std::min (chG, on ? gDb : 0.f);
+            if (++chCount >= chunkN)
+            {
+                const int w = hW.load (std::memory_order_relaxed) % HN;
+                hLvl[(size_t) w].store (20.f * std::log10 (chPk + 1e-9f), std::memory_order_relaxed); hGain[(size_t) w].store (chG, std::memory_order_relaxed);
+                hW.store (w + 1, std::memory_order_release); chCount = 0; chPk = 0; chG = 0;
+            }
         }
         lvlDb = lvlMax; gDbOut = on ? gDb : 0.f;
     }
 
+    // historial (lo lee la interfaz): HN columnas, la última escrita es hW−1
+    static constexpr int HN = 256;
+    std::array<std::atomic<float>, HN> hLvl {}, hGain {}; std::atomic<int> hW { 0 };
+
 private:
+    int chunkN = 562, chCount = 0; float chPk = 0, chG = 0;
     double fs = 48000; Biquad hp, lp; std::array<std::vector<float>, 2> dl { std::vector<float> (LA, 0.f), std::vector<float> (LA, 0.f) };
     int pos = 0, holdN = 3840, holdLeft = 0, run = 0, minRun = 576; bool on = true, open = false;
     float ms = 0, rmsK = 0.003f, attK = 0.03f, thr = -45, range = 40, relStep = 0.005f, gDb = -40, gDbOut = 0, lvlDb = -120;

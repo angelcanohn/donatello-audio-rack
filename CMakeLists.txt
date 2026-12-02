@@ -24,7 +24,7 @@ juce_add_plugin(DonatelloAudioRack
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
 target_sources(DonatelloAudioRack PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
-juce_add_binary_data(DonatelloAssets SOURCES Resources/logo.png Resources/header.jpg Resources/header_gold.jpg Resources/header_red.jpg)
+juce_add_binary_data(DonatelloAssets SOURCES Resources/logo.png Resources/header.jpg Resources/skin_kawaii_hdr.jpg Resources/skin_kawaii_hdr2.jpg Resources/skin_kawaii_flow.jpg Resources/skin_kawaii_deco.jpg Resources/skin_rock_hdr.jpg Resources/skin_rock_hdr2.jpg Resources/skin_rock_flow.jpg Resources/skin_rock_deco.jpg Resources/skin_epic_hdr.jpg Resources/skin_epic_hdr2.jpg Resources/skin_epic_flow.jpg Resources/skin_epic_deco.jpg)
 target_include_directories(DonatelloAudioRack PRIVATE Source)
 target_compile_definitions(DonatelloAudioRack PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
 target_link_libraries(DonatelloAudioRack PRIVATE DonatelloAssets juce::juce_audio_utils juce::juce_dsp

@@ -44,11 +44,12 @@ private:
     juce::String toastText; juce::uint32 toastUntil = 0;
 public:
     int selected = -2; juce::Image logo, statue;
-    // skins de cabecera: 0 clásico · 1 oro · 2 rojo (preferencia global, se guarda en disco)
-    int skin = 0; juce::Image skinImg[3], logoRed; bool creditHover = false;
+    // skins: 0 clásico · 1 kawaii · 2 rock · 3 épico (preferencia global, se guarda en disco)
+    int skin = 0; juce::Image skHdr[4], skHdr2[4], skFlow[4], skDeco[4];
     void setSkin (int s, bool save);
-    juce::Colour accent() const { return skin == 1 ? juce::Colour (0xffe0b25a) : skin == 2 ? juce::Colour (0xffe0302a) : juce::Colour (0xff8b5cf6); }
-    juce::Rectangle<float> creditArea() const { return { (float) presets.getX() - 172, 20, 156, 44 }; }
+    juce::Colour accent() const { return skin == 1 ? juce::Colour (0xfff29ad0) : skin == 2 ? juce::Colour (0xffc65cf2) : skin == 3 ? juce::Colour (0xffd2a05a) : juce::Colour (0xff8b5cf6); }
+    juce::Rectangle<float> logoArea() const { return { 14, 10, juce::jmin (440.f, (float) getWidth() * 0.3f), 70 }; }
+    void logoMenu();
     void paintHeader (juce::Graphics&);
     void paintOverChildren (juce::Graphics&) override;
 private:

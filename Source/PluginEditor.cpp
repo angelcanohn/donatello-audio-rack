@@ -284,20 +284,33 @@ private:
 };
 
 // ------------------------------------------------------------ editor
+// imagen con los bordes izquierdo / derecho fundidos a transparente (se calcula una vez)
+static juce::Image fadeEdges (const juce::Image& src, float left, float right)
+{
+    if (! src.isValid()) return {};
+    auto im = src.convertedToFormat (juce::Image::ARGB).createCopy(); juce::Image::BitmapData bd (im, juce::Image::BitmapData::readWrite);
+    const int w = im.getWidth();
+    for (int x = 0; x < w; ++x)
+    {
+        const float u = (x + 0.5f) / (float) w; float a = 1;
+        if (left > 0) a = juce::jmin (a, u / left); if (right > 0) a = juce::jmin (a, (1 - u) / right);
+        a = juce::jlimit (0.f, 1.f, a); a = a * a * (3 - 2 * a); if (a >= 1) continue;
+        for (int y = 0; y < im.getHeight(); ++y) bd.setPixelColour (x, y, bd.getPixelColour (x, y).withMultipliedAlpha (a));
+    }
+    return im;
+}
 RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
 {
     logo = juce::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
     statue = juce::ImageCache::getFromMemory (BinaryData::header_jpg, BinaryData::header_jpgSize).createCopy(); statue.desaturate();
-    skinImg[1] = juce::ImageCache::getFromMemory (BinaryData::header_gold_jpg, BinaryData::header_gold_jpgSize);
-    skinImg[2] = juce::ImageCache::getFromMemory (BinaryData::header_red_jpg, BinaryData::header_red_jpgSize);
-    if (logo.isValid())   // logo en rojo para el skin rojo
     {
-        logoRed = logo.convertedToFormat (juce::Image::ARGB).createCopy();
-        for (int y = 0; y < logoRed.getHeight(); ++y) for (int x = 0; x < logoRed.getWidth(); ++x)
+        auto img = [] (const char* name) { int sz = 0; const auto* d = BinaryData::getNamedResource (name, sz); return d ? juce::ImageCache::getFromMemory (d, sz) : juce::Image(); };
+        const char* nm[4] = { "", "kawaii", "rock", "epic" };
+        for (int k = 1; k < 4; ++k)
         {
-            const auto c = logoRed.getPixelAt (x, y); if (c.getAlpha() == 0) continue; const float l = c.getPerceivedBrightness();
-            const auto r = l < 0.5f ? juce::Colour (0xff5a0606).interpolatedWith (juce::Colour (0xffe8261c), l * 2) : juce::Colour (0xffe8261c).interpolatedWith (juce::Colour (0xffffb0a0), (l - 0.5f) * 2);
-            logoRed.setPixelAt (x, y, r.withAlpha (c.getAlpha()));
+            const juce::String n (nm[k]);
+            skHdr[k] = fadeEdges (img (("skin_" + n + "_hdr_jpg").toRawUTF8()), 0, 0.06f); skHdr2[k] = img (("skin_" + n + "_hdr2_jpg").toRawUTF8());
+            skFlow[k] = fadeEdges (img (("skin_" + n + "_flow_jpg").toRawUTF8()), 0.35f, 0); skDeco[k] = fadeEdges (img (("skin_" + n + "_deco_jpg").toRawUTF8()), 0.45f, 0);
         }
     }
     setLookAndFeel (&look);
@@ -341,7 +354,7 @@ void RackRoot::presetMenu()
     juce::PopupMenu m; m.addItem (1, "Guardar preset"); m.addItem (2, juce::String::fromUTF8 ("Guardar como…")); m.addItem (3, "Eliminar este preset", proc.currentPreset != "Default");
     m.addSeparator(); m.addItem (4, "Restablecer rack (solo INPUT)"); m.addItem (5, "Abrir carpeta de presets");
     juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
-    juce::PopupMenu sk; sk.addItem (300, juce::String::fromUTF8 ("Clásico"), true, skin == 0); sk.addItem (301, "Oro", true, skin == 1); sk.addItem (302, "Rojo", true, skin == 2); m.addSubMenu ("Skin", sk);
+    juce::PopupMenu sk; sk.addItem (300, juce::String::fromUTF8 ("Clásico"), true, skin == 0); sk.addItem (301, "Kawaii", true, skin == 1); sk.addItem (302, "Rock", true, skin == 2); sk.addItem (303, juce::String::fromUTF8 ("Épico"), true, skin == 3); m.addSubMenu ("Skin", sk);
     m.addSeparator(); m.addItem (6, "www.angelcano.com");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [this] (int r)
     {
@@ -364,11 +377,18 @@ void RackRoot::presetMenu()
 
 void RackRoot::setSkin (int sNew, bool save)
 {
-    skin = juce::jlimit (0, 2, sNew);
+    skin = juce::jlimit (0, 3, sNew); ui::uiSkin() = skin; if (content) for (auto* c : content->getChildren()) c->repaint();
     for (auto* b : { &prev, &next, &ab, &more }) { if (skin) b->getProperties().set ("col", (juce::int64) accent().withAlpha (0.85f).getARGB()); else b->getProperties().remove ("col"); b->repaint(); }
     presets.setColour (juce::ComboBox::outlineColourId, skin ? accent().withAlpha (0.85f) : juce::Colour (0xff3b3f47));
     if (save) { auto f = proc.presetFolder().getParentDirectory().getChildFile ("skin.txt"); f.replaceWithText (juce::String (skin)); }
     repaint();
+}
+
+void RackRoot::logoMenu()
+{
+    juce::PopupMenu m; m.addSectionHeader ("DONATELLO AUDIO RACK"); m.addItem (-1, "by Angel Cano", false);
+    m.addSeparator(); m.addItem (1, juce::String::fromUTF8 ("Visitar www.angelcano.com  ↗"));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (logoArea().toNearestInt())), [] (int r) { if (r == 1) juce::URL ("https://www.angelcano.com").launchInDefaultBrowser(); });
 }
 
 void RackRoot::paintOverChildren (juce::Graphics& g)
@@ -410,8 +430,7 @@ void RackRoot::mouseMove (const juce::MouseEvent& e)
 {
     int h = -1; auto rb = railButtons(); for (int i = 0; i < 3; ++i) if (rb[(size_t) i].contains (e.position)) h = i;
     int hc = -1; for (auto& c : chipHits) if (c.first.contains (e.position)) hc = c.second;
-    const bool ch = creditArea().contains (e.position); if (ch != creditHover) { creditHover = ch; repaint (creditArea().toNearestInt().expanded (4)); }
-    if (ch) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
+    if (logoArea().contains (e.position)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
     if (h != hoverRail || hc != hoverChip) { hoverRail = h; hoverChip = hc; repaint (railArea()); repaint (flowArea()); }
     const bool onStrip = e.position.y > 80 && e.position.y < (float) view.getY() + 2;
     setMouseCursor (h >= 0 || hc != -9 ? juce::MouseCursor::PointingHandCursor : flowArea().contains (e.getPosition()) && flowMax > 0 ? juce::MouseCursor::DraggingHandCursor : onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
@@ -431,7 +450,7 @@ void RackRoot::mouseDrag (const juce::MouseEvent& e)
 void RackRoot::mouseUp (const juce::MouseEvent& e)
 {
     if (dragged) return;
-    if (creditArea().contains (e.position)) { juce::URL ("https://www.angelcano.com").launchInDefaultBrowser(); return; }
+    if (logoArea().contains (e.position)) { logoMenu(); return; }
     auto rb = railButtons();
     if (rb[0].contains (e.position)) { goTo (-1); return; }
     if (rb[1].contains (e.position)) { goTo ((int) proc.getChain().size()); return; }
@@ -482,59 +501,32 @@ void RackRoot::paintHeader (juce::Graphics& g)
     }
     else
     {
-        const bool gold = skin == 1; const auto acc = accent();
-        juce::Path shape; shape.addRoundedRectangle (hdr, 14);
-        { juce::ColourGradient hg (gold ? juce::Colour (0xff10121a) : juce::Colour (0xff161618), 0, hdr.getY(), gold ? juce::Colour (0xff07080c) : juce::Colour (0xff0a0a0b), 0, hdr.getBottom(), false); g.setGradientFill (hg); g.fillPath (shape); }
+        // la ilustración del skin: parte izquierda nítida (logo + arte) y el resto con la continuación difuminada detrás de los botones
+        const auto acc = accent(); juce::Path shape; shape.addRoundedRectangle (hdr, 14);
         g.saveState(); g.reduceClipRegion (shape);
-        // resplandor de color detrás de la estatua y en el borde inferior
-        const float cx = hdr.getX() + hdr.getWidth() * 0.43f;
-        { juce::ColourGradient glow (acc.withAlpha (gold ? 0.30f : 0.22f), cx, hdr.getCentreY(), acc.withAlpha (0.f), cx + hdr.getWidth() * 0.32f, hdr.getCentreY(), true); g.setGradientFill (glow); g.fillRect (hdr); }
-        { juce::ColourGradient lo (acc.withAlpha (0.f), 0, hdr.getBottom() - 22, acc.withAlpha (gold ? 0.12f : 0.18f), 0, hdr.getBottom(), false); g.setGradientFill (lo); g.fillRect (hdr.withTop (hdr.getBottom() - 22)); }
-        // estatua del skin, a color, fundida por los lados
-        const auto& im = skinImg[skin];
-        if (im.isValid())
+        if (skHdr2[skin].isValid()) g.drawImage (skHdr2[skin], hdr, juce::RectanglePlacement::stretchToFit);
+        if (const auto& im = skHdr[skin]; im.isValid())
         {
-            const float ih = hdr.getHeight() * 1.5f, iw = ih * (float) im.getWidth() / (float) im.getHeight(), ix = cx - iw * 0.5f, iy = hdr.getCentreY() - ih * 0.5f;
-            const int slices = 72; const float sw = iw / slices, srcW = (float) im.getWidth() / slices;
-            for (int k = 0; k < slices; ++k)
-            {
-                const float t = (k + 0.5f) / slices, e = juce::jmin (1.f, t / 0.2f, (1 - t) / 0.2f), a = e * e * (3 - 2 * e);
-                g.setOpacity (a); g.drawImage (im, juce::roundToInt (ix + k * sw), juce::roundToInt (iy), juce::roundToInt (sw + 1), juce::roundToInt (ih), juce::roundToInt (k * srcW), 0, juce::roundToInt (srcW + 1), im.getHeight());
-            }
+            const float iw = hdr.getHeight() * (float) im.getWidth() / (float) im.getHeight();
+            g.drawImage (im, { hdr.getX(), hdr.getY(), iw, hdr.getHeight() });
             g.setOpacity (1.f);
         }
         g.restoreState();
-        ui::glowStroke (g, shape, acc.withAlpha (0.9f), 1.3f, 9);
-        // logo + nombre en dos líneas (como en las imágenes de referencia)
-        const auto& lg = gold ? logo : logoRed; if (lg.isValid()) g.drawImage (lg, { 30, 22, 54, 46 }, juce::RectanglePlacement::centred);
-        float tx = 100;
-        if (! gold) { g.setColour (juce::Colours::white.withAlpha (0.25f)); g.drawLine (98, 24, 92, 66, 1.2f); tx = 110; }
-        const auto title = gold ? juce::Colour (0xfff1dcaa) : juce::Colour (0xffe4e4e6);
-        ui::spacedText (g, "DONATELLO", { tx, 16, 0, 38 }, 30, 3.f, title, true);
-        const float dw = ui::font (30, true).getStringWidthFloat ("DONATELLO") + 3.f * 8;
-        if (gold) ui::spacedText (g, "/   AUDIO RACK", { tx + 22, 50, 0, 20 }, 13, 5.f, juce::Colour (0xffd8b878));
-        else
-        {
-            const float aw = ui::font (13).getStringWidthFloat ("AUDIO RACK") + 5.f * 9, ax = tx + (dw - aw) * 0.5f;
-            ui::spacedText (g, "AUDIO RACK", { ax, 50, 0, 20 }, 13, 5.f, acc);
-            g.setColour (acc.withAlpha (0.8f)); g.drawLine (tx + 2, 60, ax - 10, 60, 1.f); g.drawLine (ax + aw + 6, 60, tx + dw, 60, 1.f);
-        }
-    }
-    // firma: by Angel Cano · angelcano.com (clic = abrir la página)
-    {
-        const auto r = creditArea(); const auto acc = skin ? accent() : juce::Colour (0xffc9b6ff);
-        if (creditHover) { g.setColour (acc.withAlpha (0.14f)); g.fillRoundedRectangle (r.reduced (2), 8); }
-        const auto line1 = r.withHeight (22).withTrimmedTop (4).withTrimmedRight (10); const float nw = ui::font (14, true).getStringWidthFloat ("Angel Cano");
-        g.setColour (juce::Colours::white.withAlpha (0.92f)); g.setFont (ui::font (14, true)); g.drawText ("Angel Cano", line1, juce::Justification::centredRight);
-        g.setColour (ui::dim()); g.setFont (ui::font (10.5f)); g.drawText ("by", line1.withTrimmedRight (nw + 5), juce::Justification::centredRight);
-        g.setColour (creditHover ? acc : acc.withAlpha (0.8f)); g.setFont (ui::font (10.5f)); g.drawText ("www.angelcano.com", r.withTrimmedTop (24).withTrimmedRight (10).withHeight (16), juce::Justification::centredRight);
-        if (creditHover) { const float w = ui::font (10.5f).getStringWidthFloat ("www.angelcano.com"); g.drawHorizontalLine ((int) r.getY() + 39, r.getRight() - 10 - w, r.getRight() - 10); }
+        ui::glowStroke (g, shape, acc.withAlpha (0.85f), 1.2f, 8);
     }
 }
 
 void RackRoot::paint (juce::Graphics& g)
 {
-    juce::ColourGradient bgG (juce::Colour (0xff1b1d21), 0, 0, juce::Colour (0xff0e0f11), 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
+    const juce::Colour bgTop[4] = { juce::Colour (0xff1b1d21), juce::Colour (0xff1c1b25), juce::Colour (0xff141416), juce::Colour (0xff1c1813) }, bgBot[4] = { juce::Colour (0xff0e0f11), juce::Colour (0xff16151c), juce::Colour (0xff0b0b0c), juce::Colour (0xff100c08) };
+    juce::ColourGradient bgG (bgTop[skin], 0, 0, bgBot[skin], 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
+    // ilustración del skin a la derecha del rack (queda detrás de los módulos)
+    if (skin && skDeco[skin].isValid())
+    {
+        const auto& im = skDeco[skin]; const auto vb = view.getBounds().toFloat(); const float ih = vb.getHeight(), iw = ih * (float) im.getWidth() / (float) im.getHeight(), x0 = vb.getRight() - iw;
+        g.drawImage (im, { x0, vb.getY(), iw, ih });
+        g.setOpacity (1.f);
+    }
     paintHeader (g);
     // barra lateral: ir al principio · ir al final · añadir al final
     {
@@ -553,7 +545,15 @@ void RackRoot::paint (juce::Graphics& g)
         }
     }
     // flujo de señal: navegación rápida (clic = ir al módulo · arrastrar o rueda = desplazar si no caben)
-    const auto fa = flowArea().toFloat(); g.setColour (juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
+    const auto fa = flowArea().toFloat(); g.setColour (skin == 1 ? juce::Colour (0xff4b3e63) : skin == 2 ? juce::Colour (0xff2c2a2f) : skin == 3 ? juce::Colour (0xff2b2624) : juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14);
+    if (skin && skFlow[skin].isValid())
+    {
+        const auto& im = skFlow[skin]; const float iw = fa.getHeight() * (float) im.getWidth() / (float) im.getHeight(), x0 = fa.getRight() - iw;
+        g.saveState(); juce::Path cl; cl.addRoundedRectangle (fa, 14); g.reduceClipRegion (cl);
+        g.drawImage (im, { x0, fa.getY(), iw, fa.getHeight() });
+        g.restoreState(); g.setOpacity (1.f);
+    }
+    g.setColour (skin ? accent().withAlpha (0.35f) : juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
     ui::spacedText (g, "SIGNAL FLOW", { fa.getX() + 22, fa.getY(), 0, fa.getHeight() }, 15, 1.6f, ui::text().withAlpha (0.8f));
     chipHits.clear();
     {
