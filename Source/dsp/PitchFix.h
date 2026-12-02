@@ -41,6 +41,9 @@ public:
     // key 0 = C … 11 = B · scale 0 cromática, 1 mayor, 2 menor · amount 0–100 % · speed 0–100 % · sens 0–100 %
     void set (bool on_, int key_, int scale_, float amountPct, float speedPct, float sensPct, float transPct = 0)
     { on = on_; key = key_; scale = scale_; amt = clampf (amountPct / 100.f, 0, 1); speed = clampf (speedPct / 100.f, 0, 1); sens = clampf (sensPct / 100.f, 0, 1); trans = clampf (transPct / 100.f, 0, 1); }
+    // modo HARD TUNE (afinación dura, estilo urbano): corrige SIEMPRE la afinación instantánea a la nota de la escala,
+    // incluidos cambios de nota y vibrato → saltos en escalón y voz «robótica». RETUNE 0–100 ms (0 = escalón inmediato)
+    void setHard (bool h, float retuneMs) { hard = h; retune = clampf (retuneMs, 0, 200) * 0.001f; }
     static float transitionSeconds (float speed01) { return 0.12f * std::pow (1 - speed01, 1.5f) + 0.004f; }   // rapidez en las transiciones
 
     // información para la interfaz
@@ -129,6 +132,23 @@ private:
             if (wasVoiced && (std::fabs (jd - 12) < 1.5f || std::fabs (jd - 24) < 1.5f || std::fabs (jd - 19) < 1.f)) { if (++octCnt < 6) raw = last; else { octCnt = 0; fresh = true; } } else octCnt = 0;
             if (fresh) nh[0] = nh[1] = nh[2] = raw; else { nh[2] = nh[1]; nh[1] = nh[0]; nh[0] = raw; }
             const float note = std::max (std::min (nh[0], nh[1]), std::min (std::max (nh[0], nh[1]), nh[2])); last = note;
+            if (hard)
+            {
+                int tgt = nearestAllowed (note);
+                // histéresis: no salta de nota hasta pasar claramente la mitad del camino (evita parpadeo entre dos notas)
+                if (lastT >= 0 && tgt != lastT && allowed (lastT) && std::fabs (note - (float) lastT) < 0.62f) tgt = lastT;
+                lastT = tgt;
+                const float want = ((float) tgt - note) * amt;
+                corr += (want - corr) * (1 - std::exp (-hopSec / (retune + 0.0006f)));
+                // la detección mira el audio más reciente (centro de la ventana + mediana ≈ 640 muestras atrás) y la salida
+                // sale con 1024 de retardo: la corrección se aplica 3 análisis más tarde para caer sobre el mismo ciclo
+                hardHist[(size_t) hardW] = corr; hardW = (hardW + 1) % (int) hardHist.size();
+                const float c = hardHist[(size_t) ((hardW - 1 - kHardLag + (int) hardHist.size() * 2) % (int) hardHist.size())];
+                noteIn = note; noteOut = (float) tgt; outCents = (note - (float) tgt + (on ? corr : 0.f)) * 100; lockAmt = on ? 1.f : 0.f;
+                wasVoiced = true; silentT = 0; held = c; lock = 1;
+                ratioT = std::pow (2.f, clampf (c, -2.f, 2.f) / 12);
+                return;
+            }
             // afinación media (sin vibrato) y su pendiente
             const int N = std::max (8, std::min (kAvg, (int) std::lround (0.15f / hopSec)));
             if (fresh) { for (auto& v : avg) v = note; avgSum = note * (float) N; avgW = 0; slow = note; slope = 0; lock = 0; inst = 0; offR = 0; lastT = -1; }
@@ -173,7 +193,7 @@ private:
     int w = 0, hop = 0, yp = 0, period = 256, minLag = 48, maxLag = 500, octCnt = 0;
     static constexpr int kAvg = 128; std::array<float, kAvg> avg {}; float avgSum = 0; int avgW = 0;
     float d = D, d2 = D, xf = 1, ratio = 1, ratioT = 1, corr = 0, held = 0, lock = 0, slow = 0, slope = 0, last = 0, silentT = 1, nh[3] {};
-    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0, offR = 0; int lastT = -1; static constexpr float kFlatBias = 0.1f;
+    bool on = true, voiced = false, wasVoiced = false; int key = 0, scale = Chromatic; float amt = 1, speed = 0.6f, sens = 0.5f, trans = 0, inst = 0, offR = 0; int lastT = -1; static constexpr float kFlatBias = 0.1f; bool hard = false; float retune = 0; std::array<float, 8> hardHist {}; int hardW = 0; static constexpr int kHardLag = 3;
 };
 
 } // namespace dn

@@ -134,6 +134,7 @@ public:
             case Type::Echo:     return { { w - 64, 44, 54, 54 } };
             case Type::Sweet:    return { { w / 2 - 52, 300, 104, 92 } };
             case Type::Output:   return { { 6, 174, 46, 46 } };
+            case Type::HardTune: return { { w - 76, 46, 50, 50 } };
             default:             return {};
         }
     }
@@ -152,6 +153,7 @@ public:
             case Type::Echo:     return sk == 1 ? V { "panda" } : sk == 2 ? V { "crown" } : V { "helmet" };
             case Type::Sweet:    return sk == 1 ? V { "redpanda" } : sk == 2 ? V { "tiger" } : V { "panther" };
             case Type::Output:   return sk == 1 ? V { "cat" } : sk == 2 ? V { "bolt" } : V { "skulls" };
+            case Type::HardTune: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "skullhp" } : V { "helmet" };
             default:             return {};
         }
     }
@@ -691,6 +693,111 @@ private:
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; float shownOut = -1, needleIn = 0, needleOut = 0, shownLk = 0; bool shownV = false, shownLock = false;
 };
 
+// ---------------------------------------------------------------- LIMITER
+class LimiterCard : public ModuleCard
+{
+public:
+    LimiterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "gain", col, [] (double v) { return "+" + juce::String (v, 1) + " dB"; });
+        knob (knobs, atts, "ceil", col, [] (double v) { return juce::String (v, 1) + " dB"; });
+        knob (knobs, atts, "rel", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; });
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 62, 96, 124, 124);
+        knobs[1]->setBounds (getWidth() / 4 - 32, 330, 64, 64); knobs[2]->setBounds (3 * getWidth() / 4 - 32, 330, 64, 64);
+    }
+    juce::Rectangle<float> meter() const { return { 20, 268, (float) getWidth() - 40, 16 }; }
+    void tick() override
+    {
+        const float r = isOn() ? proc.grLim[slot.inst].exchange (0.f) : 0.f;
+        gr = r > gr ? r : std::max (r, gr - 0.5f);
+        if (gr >= hold || juce::Time::getMillisecondCounter() - holdT > 1500) { hold = gr; holdT = juce::Time::getMillisecondCounter(); }
+        repaint (0, 250, getWidth(), 76); repaint (0, 440, getWidth(), 30);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g); label (g, "GAIN", { 0, 222, getWidth(), 20 }, 15);
+        label (g, juce::String::fromUTF8 ("REDUCCIÓN"), { 0, 250, getWidth(), 14 }, 10.5f, ui::dim());
+        const auto m = meter(); const int seg = 20; const float sw = m.getWidth() / seg;
+        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (m.expanded (3), 4);
+        for (int k = 0; k < seg; ++k)   // 0 … −20 dB de derecha a izquierda (como los limitadores de mastering)
+        {
+            const bool lit = gr > (float) k + 0.5f; const auto c = k < 6 ? juce::Colour (0xffffc04d) : col;
+            g.setColour (lit ? c : c.withAlpha (0.1f)); g.fillRoundedRectangle (m.getRight() - (float) (k + 1) * sw + 1, m.getY(), sw - 2, m.getHeight(), 2);
+        }
+        if (hold > 0.3f) { g.setColour (juce::Colours::white); g.fillRect (m.getRight() - juce::jmin (hold, 20.f) * sw - 1, m.getY() - 3, 2.f, m.getHeight() + 6); }
+        g.setFont (font (9)); g.setColour (ui::dim()); for (int d : { 0, 5, 10, 15, 20 }) g.drawText (d ? juce::String (-d) : juce::String ("0"), juce::Rectangle<float> (m.getRight() - (float) d * sw - 14, m.getBottom() + 3, 28, 11), juce::Justification::centred);
+        label (g, "CEILING", { getWidth() / 4 - 50, 396, 100, 16 }, 11.5f); label (g, "RELEASE", { 3 * getWidth() / 4 - 50, 396, 100, 16 }, 11.5f);
+        label (g, juce::String::fromUTF8 ("−") + juce::String (hold, 1) + " dB  ·  techo " + juce::String (knobs[1]->getValue(), 1) + " dB", { 0, 446, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), true);
+    }
+private:
+    float gr = 0, hold = 0; juce::uint32 holdT = 0;
+};
+
+// ---------------------------------------------------------------- URBAN TUNE (afinación dura)
+class UrbanCard : public ModuleCard
+{
+public:
+    static constexpr int HN = 140;   // ~4,5 s de historia a 30 fps
+    UrbanCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "retune", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; });
+        knob (knobs, atts, "amt", col, pctFmt);
+        for (int i = 0; i < 2; ++i) { auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (3 + i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, i ? "scale" : "key"), *c)); }
+        hin.fill (-1); hout.fill (-1);
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 58, 262, 116, 116); knobs[1]->setBounds (getWidth() - 74, 286, 56, 56);
+        const int w = getWidth() / 2; combos[0]->setBounds (14, 432, w - 22, 26); combos[1]->setBounds (w + 8, 432, w - 22, 26);
+    }
+    juce::Rectangle<float> screen() const { return { 14, 96, (float) getWidth() - 28, 150 }; }
+    void tick() override
+    {
+        auto& t = proc.ht[slot.inst]; const float a = t.noteIn.load(); const bool v = a >= 0 && isOn();
+        hin[(size_t) wp] = v ? a : -1.f; hout[(size_t) wp] = v ? t.noteOut.load() + t.outCents.load() / 100.f : -1.f;   // salida = voz + corrección
+        if (v) { cur = t.noteOut.load(); centre += (cur - centre) * 0.08f; }
+        wp = (wp + 1) % HN; repaint (screen().toNearestInt().expanded (2));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        const auto r = screen(); g.setColour (juce::Colour (0xff0a0a0d)); g.fillRoundedRectangle (r, 8);
+        const float span = 7; auto yOf = [&] (float note) { return r.getCentreY() - (note - centre) / span * (r.getHeight() * 0.5f - 6); };
+        static const char* nm[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        const int key = juce::roundToInt (combos[0]->getSelectedItemIndex()), sc = combos[1]->getSelectedItemIndex();
+        auto inScale = [&] (int m) { if (sc <= 0) return true; static const int maj[7] = { 0, 2, 4, 5, 7, 9, 11 }, mnr[7] = { 0, 2, 3, 5, 7, 8, 10 }; const int pc = ((m - juce::jmax (0, key)) % 12 + 12) % 12; for (int k = 0; k < 7; ++k) if ((sc == 1 ? maj : mnr)[k] == pc) return true; return false; };
+        g.saveState(); g.reduceClipRegion (r.toNearestInt());
+        g.setFont (font (8.5f));
+        for (int m = (int) std::floor (centre - span); m <= (int) std::ceil (centre + span); ++m)
+        {
+            const float y = yOf ((float) m); const bool ok = inScale (m);
+            g.setColour (juce::Colours::white.withAlpha (ok ? 0.10f : 0.03f)); g.drawHorizontalLine ((int) y, r.getX() + 24, r.getRight());
+            if (ok) { g.setColour (ui::dim()); g.drawText (juce::String (nm[((m % 12) + 12) % 12]), juce::Rectangle<float> (r.getX() + 3, y - 5, 20, 10), juce::Justification::centredLeft); }
+        }
+        // voz (línea fina) y salida afinada (escalones de color)
+        const float dx = (r.getWidth() - 26) / (float) (HN - 1);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            const auto& h = pass ? hout : hin; juce::Path p; bool pen = false;
+            for (int k = 0; k < HN; ++k) { const float v = h[(size_t) ((wp + k) % HN)]; const float x = r.getX() + 24 + (float) k * dx; if (v < 0) { pen = false; continue; } const float y = yOf (v); if (! pen) { p.startNewSubPath (x, y); pen = true; } else p.lineTo (x, y); }
+            if (pass) ui::glowStroke (g, p, col, 2.4f, 8); else { g.setColour (juce::Colours::white.withAlpha (0.45f)); g.strokePath (p, juce::PathStrokeType (1.2f)); }
+        }
+        g.restoreState();
+        const int k = (int) std::lround (cur);
+        g.setColour (col); g.setFont (font (20, true)); g.drawText (cur >= 0 ? juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1) : juce::String::fromUTF8 ("—"), r.withTrimmedRight (10).withHeight (28).translated (0, 4), juce::Justification::centredRight);
+        g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("— voz    ▬ salida"), r.withTrimmedLeft (28).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
+        label (g, "RETUNE", { getWidth() / 2 - 60, 380, 120, 18 }, 14);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText (juce::String::fromUTF8 ("0 ms = efecto duro · más = más natural"), juce::Rectangle<int> (0, 398, getWidth(), 14), juce::Justification::centred);
+        label (g, "AMOUNT", { getWidth() - 96, 344, 100, 14 }, 10.5f);
+        const int w = getWidth() / 2; label (g, "KEY", { 0, 416, w, 14 }, 11.5f); label (g, "SCALE", { w, 416, w, 14 }, 11.5f);
+    }
+private:
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; std::array<float, HN> hin {}, hout {}; int wp = 0; float centre = 60, cur = -1;
+};
+
 // ---------------------------------------------------------------- HARMONIC EXCITER
 // ---------------------------------------------------------------- NOISE REDUCTION
 class NoiseCard : public ModuleCard
@@ -1104,6 +1211,8 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::Exciter: return std::make_unique<ExciterCard> (p, s, pos);
         case Type::NoiseRed: return std::make_unique<NoiseCard> (p, s, pos);
         case Type::Quad: return std::make_unique<QuadCard> (p, s, pos);
+        case Type::Limiter: return std::make_unique<LimiterCard> (p, s, pos);
+        case Type::HardTune: return std::make_unique<UrbanCard> (p, s, pos);
         default: return nullptr;
     }
 }

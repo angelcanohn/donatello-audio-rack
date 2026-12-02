@@ -92,7 +92,7 @@ void DonatelloRackProcessor::publishChain()
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
     published.store (w); notify();
-    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix ? dn::PitchFix::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
+    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix || s.s[k].type == Type::HardTune ? dn::PitchFix::latency() : s.s[k].type == Type::Limiter ? dn::Limiter::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
     if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION / QUAD BLEND
 }
 
@@ -104,7 +104,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     for (int i = 0; i < kInstances; ++i)
     {
         pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
-        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
+        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock);
@@ -195,6 +195,8 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].setDrive (v (s.type, i, 6)); quad[i].process (L, R, n);
             for (int e = 0; e < 4; ++e) { const float g = quad[i].getGR (e); if (g > grQuad[i][e].load()) grQuad[i][e] = g; }   // pico desde la última lectura de la interfaz
             break;
+        case Type::HardTune: ht[i].setHard (true, v (s.type, i, 1)); ht[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 4), 100, 50, 0); ht[i].process (L, R, n); break;
+        case Type::Limiter: { lim[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); lim[i].process (L, R, n); const float g = lim[i].getGRDb(); if (g > grLim[i].load()) grLim[i] = g; break; }
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
         default: break;
     }

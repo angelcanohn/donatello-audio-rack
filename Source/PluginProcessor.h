@@ -13,6 +13,7 @@
 #include "dsp/NoiseReduction.h"
 #include "dsp/PitchFix.h"
 #include "dsp/QuadBlend.h"
+#include "dsp/Limiter.h"
 
 // Donatello Audio Rack — cadena modular: INPUT + los módulos que el usuario añade, en el orden visual
 class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread, private juce::ValueTree::Listener
@@ -94,9 +95,10 @@ private:
     dn::InputStage input; dn::OutputStage output;
     dn::Preamp1073 pre[rack::kInstances]; dn::Exciter hx[rack::kInstances]; dn::NoiseReduction nr[rack::kInstances];
 public:
-    dn::PitchFix pf[rack::kInstances];
+    dn::PitchFix pf[rack::kInstances], ht[rack::kInstances];   // ht = URBAN TUNE (modo duro)
+    std::atomic<float> grLim[rack::kInstances] {};
 private:
-    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances];
+    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances];
     struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];
     juce::AudioBuffer<float> tsBuf, dryBuf;

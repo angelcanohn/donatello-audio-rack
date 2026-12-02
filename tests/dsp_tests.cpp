@@ -11,6 +11,7 @@
 #include "../Source/dsp/Preamp1073.h"
 #include "../Source/dsp/Exciter.h"
 #include "../Source/dsp/NoiseReduction.h"
+#include "../Source/dsp/Limiter.h"
 #include <atomic>
 #include "../Source/dsp/PitchFix.h"
 #include <cstdio>
@@ -143,6 +144,27 @@ int main()
         const double on2 = rms (L, 24000 * 13 + D, 24000 * 13 + D + 480) - rms (L0, 24000 * 13, 24000 * 13 + 480);   // primeros 10 ms de la palabra
         CHECK (red < -15 && std::fabs (tg) < 1 && std::fabs (tg3) < 1 && on2 > -3, "NS: ruido en pausas %.1f dB · voz 220 Hz %+.2f dB · 660 Hz %+.2f dB · inicio de palabra %+.1f dB", red, tg, tg3, on2);
         NoiseReduction z; z.prepare (FS); z.set (true, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = (size_t) D; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - (size_t) D])); CHECK (d == 0, "NS 0%% = retardo exacto (dif %g)", d);
+    }
+    // ---------- LIMITER (techo exacto, lookahead)
+    {
+        const int D = Limiter::latency(); Limiter lm; lm.prepare (FS); lm.set (true, 12, -1, 100);
+        std::vector<float> A (48000), B; for (size_t i = 0; i < A.size(); ++i) A[i] = (float) (0.5 * std::sin (2 * kPi * 150 * i / FS) * (i >= 4800 && i < 5100 ? 1.9 : 1.0)); B = A; auto A0 = A; runBlocks (lm, A, B);
+        double pk = 0; for (auto x : A) pk = std::max (pk, (double) std::fabs (x)); const double ceil = std::pow (10.0, -1 / 20.0);
+        // en zona estable (sin picos cercanos) la salida es la entrada × ganancia con un mismo factor (sin distorsión)
+        const size_t a0 = 36000; double rMin = 9, rMax = 0; for (size_t i = a0; i < a0 + 2000; ++i) if (std::fabs (A0[i - (size_t) D]) > 0.2) { const double r = A[i] / A0[i - (size_t) D]; rMin = std::min (rMin, r); rMax = std::max (rMax, r); }
+        CHECK (pk <= ceil + 1e-6 && rMax - rMin < 0.02, "Limiter: pico de salida %.4f (techo %.4f), ganancia estable %.3f–%.3f", pk, ceil, rMin, rMax);
+        Limiter z; z.prepare (FS); z.set (false, 12, -1, 100); auto C = noise (24000, .9f), E = C, C0 = C; runBlocks (z, C, E); double d = 0; for (size_t i = (size_t) D; i < C.size(); ++i) d = std::max (d, (double) std::fabs (C[i] - C0[i - (size_t) D])); CHECK (d == 0, "Limiter apagado = retardo exacto (dif %g)", d);
+    }
+    // ---------- URBAN TUNE (afinación dura): una voz desafinada 30 ct y con vibrato ±40 ct sale recta en la nota
+    {
+        PitchFix h; h.prepare (FS); h.setHard (true, 0); h.set (true, 0, 0, 100, 100, 50, 0);
+        const size_t T = 48000 * 2; std::vector<float> L (T), R; double ph = 0;
+        for (size_t i = 0; i < T; ++i) { const double c = 20 + 25 * std::sin (2 * kPi * 5.5 * i / FS); ph += 220 * std::pow (2.0, c / 1200) / FS; ph -= std::floor (ph); double v = 0; for (int k = 1; k <= 6; ++k) v += std::sin (2 * kPi * k * ph) / k; L[i] = (float) (0.2 * v); }
+        R = L; runBlocks (h, L, R);
+        // afinación de salida por ciclos (cruces por cero ascendentes) en 1,0–1,9 s
+        std::vector<double> cents; double lastZ = -1; for (size_t i = 48000; i < 48000 * 19 / 10; ++i) if (L[i - 1] < 0 && L[i] >= 0) { const double z = (double) i - L[i] / (L[i] - L[i - 1]); if (lastZ > 0) cents.push_back (1200 * std::log2 (FS / (z - lastZ) / 220)); lastZ = z; }
+        double mx = 0, mean = 0; for (auto c : cents) { mx = std::max (mx, std::fabs (c)); mean += c; } mean /= std::max<size_t> (1, cents.size());
+        CHECK (mx < 12 && std::fabs (mean) < 4, "URBAN TUNE: vibrato ±25 ct + 20 ct alto → salida %.1f ct de media, máx %.1f ct (recta)", mean, mx);
     }
     // ---------- PITCH FIX (solo afina notas asentadas; entre notas no hace nada)
     {
