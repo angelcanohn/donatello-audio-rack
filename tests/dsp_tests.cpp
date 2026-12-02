@@ -101,29 +101,29 @@ int main()
             const double perOct = d[1] - d[0]; CHECK (std::fabs (perOct - dn::InputStage::kSlopeDb[sl]) < 1.5, "INPUT LOW CUT %d dB/oct: pendiente medida %.1f dB/oct", dn::InputStage::kSlopeDb[sl], perOct);
         }
     }
-    // ---------- HARMONICS (saturación en línea: INTENSITY + OUTPUT)
+    // ---------- HARMONICS (transistores + compander 2.5:1 80 Hz–FOCUS · INTENSITY · MIX · OUTPUT)
     {
         auto sin1 = [] (double f, float a, size_t n) { std::vector<float> v (n); for (size_t i = 0; i < n; ++i) v[i] = a * (float) std::sin (2 * kPi * f * i / FS); return v; };
-        { Exciter x; x.prepare (FS); x.set (true, 0, 0); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 48; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i - 48])); CHECK (d == 0, "Harmonics INTENSITY 0 = original exacta retrasada %d muestras (dif %g)", Exciter::latency(), d); }
-        auto run = [&] (float in, float out, double f, float amp) { Exciter e; e.prepare (FS); e.set (true, in, out); auto s = sin1 (f, amp, 96000), t = s; runBlocks (e, s, t); return s; };
+        for (auto [in, mx] : std::vector<std::pair<float, float>> { { 0.f, 50.f }, { 5.f, 0.f } })
+        { Exciter x; x.prepare (FS); x.set (true, in, 0, 0, mx); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (x, L, R); double d = 0; for (size_t i = 48; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i - 48]));
+          CHECK (d == 0, "Harmonics %s = original exacta retrasada %d muestras (dif %g)", in == 0 ? "INTENSITY 0" : "MIX 0%", Exciter::latency(), d); }
+        auto run = [&] (float in, float out, int fq, float mx, double f, float amp) { Exciter e; e.prepare (FS); e.set (true, in, out, fq, mx); auto s = sin1 (f, amp, 96000), t = s; runBlocks (e, s, t); return s; };
         auto rel = [&] (const std::vector<float>& s, double f0, double f) { return 20 * std::log10 (goertzel (s, 48000, 96000, f) / goertzel (s, 48000, 96000, f0)); };
         auto lvl = [&] (const std::vector<float>& s, const std::vector<float>& x) { return rmsDb (s, 48000, s.size()) - rmsDb (x, 48000, x.size()); };
-        { const auto x = sin1 (1000, 0.01f, 96000); const double d = lvl (run (5, 0, 1000, 0.01f), x); CHECK (std::fabs (d) < 0.3, "Harmonics: con señal baja el nivel no cambia (INTENSITY 5: %+.2f dB)", d); }
-        { const auto x = sin1 (1000, 0.01f, 96000); const double d = lvl (run (5, 6, 1000, 0.01f), x); CHECK (std::fabs (d - 6) < 0.2, "Harmonics OUTPUT +6 dB → %+.2f dB", d); }
+        { const auto x = sin1 (1000, 0.003f, 96000); const double d = lvl (run (5, 0, 0, 100, 1000, 0.003f), x); CHECK (std::fabs (d) < 0.3, "Harmonics: con señal baja el nivel no cambia (%+.2f dB)", d); }
+        { const auto x = sin1 (1000, 0.003f, 96000); const double d = lvl (run (5, 6, 0, 50, 1000, 0.003f), x); CHECK (std::fabs (d - 6) < 0.2, "Harmonics OUTPUT +6 dB → %+.2f dB", d); }
+        for (int fq = 0; fq < 3; ++fq) { const auto x = sin1 (dn::Exciter::kFreqs[fq], 0.003f, 96000); const double d = lvl (run (5, 0, fq, 100, dn::Exciter::kFreqs[fq], 0.003f), x); CHECK (std::fabs (d) < 0.3, "Harmonics FOCUS %gk no ecualiza: %+.2f dB", dn::Exciter::kFreqs[fq] / 1000, d); }
+        { const auto s = run (5, 0, 0, 100, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500), h2m = rel (run (5, 0, 0, 50, 500, 0.18f), 500, 1000);
+          CHECK (h2 > -40 && h3 > -50 && std::fabs ((h2 - h2m) - 6) < 1.5, "Harmonics INTENSITY 5 (ganancia 50): 2.º %.1f dB, 3.º %.1f dB; MIX 50%%: 2.º %.1f dB", h2, h3, h2m); }
         double prev = -200; bool mono = true; char buf[256] = ""; int off = 0;
-        for (float in : { 2.f, 4.f, 6.f, 8.f, 10.f }) { const auto s = run (in, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); if (h2 < prev) mono = false; prev = h2; off += std::snprintf (buf + off, sizeof (buf) - (size_t) off, " %g:%.0f/%.0f", in, h2, h3); }
-        CHECK (mono, "Harmonics: el 2.º armónico crece con INTENSITY (2.º/3.º dB):%s", buf);
-        { const auto s = run (5, 0, 500, 0.18f); const double h2 = rel (s, 500, 1000), h3 = rel (s, 500, 1500); CHECK (h2 > h3 + 3 && h2 > -40, "Harmonics INTENSITY 5: 2.º dominante (%.1f dB) sobre el 3.º (%.1f dB)", h2, h3); }
-        { // FREQ: un tono en la región elegida satura más que fuera de ella; el tono de la voz no cambia
-          auto runF = [&] (int fq, double f) { Exciter e; e.prepare (FS); e.set (true, 6, 0, fq); auto s = sin1 (f, 0.1f, 96000), t = s; runBlocks (e, s, t); return s; };
-          const double in3 = rel (runF (0, 3000), 3000, 6000), out3 = rel (runF (2, 3000), 3000, 6000), in10 = rel (runF (2, 10000), 10000, 20000), out10 = rel (runF (0, 10000), 10000, 20000);
-          CHECK (in3 - out3 > 6 && in10 - out10 > 6, "Harmonics FREQ: 3 kHz con 3k %.1f vs 10k %.1f dB · 10 kHz con 10k %.1f vs 3k %.1f dB (2.º armónico)", in3, out3, in10, out10);
-          for (int fq = 0; fq < 3; ++fq) { Exciter e; e.prepare (FS); e.set (true, 6, 0, fq); const auto x = sin1 (dn::Exciter::kFreqs[fq], 0.003f, 96000); auto s = x, t = x; runBlocks (e, s, t);
-            const double d = rmsDb (s, 48000, s.size()) - rmsDb (x, 48000, x.size()); CHECK (std::fabs (d) < 0.3, "Harmonics FREQ %gk no ecualiza: %+.2f dB en su frecuencia", dn::Exciter::kFreqs[fq] / 1000, d); }
-        }
-        for (auto [fq, amp] : std::vector<std::pair<int, float>> { { 0, 0.5f }, { 2, 0.1f } })
-        { Exciter e; e.prepare (FS); e.set (true, 10, 0, fq); auto z = sin1 (10000, amp, 96000), tz = z; runBlocks (e, z, tz); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000);
-          CHECK (a1 < -65 && a2 < -65 && a3 < -65, "Harmonics INTENSITY 10, FREQ %s, 10 kHz a %.0f dBFS sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", fq ? "10k" : "3k", 20 * std::log10 (amp), a1, a2, a3); }
+        for (float in : { 2.f, 4.f, 6.f, 8.f, 10.f }) { const auto s = run (in, 0, 0, 100, 500, 0.18f); const double h = 10 * std::log10 (std::pow (10.0, rel (s, 500, 1000) / 10) + std::pow (10.0, rel (s, 500, 1500) / 10)); if (h < prev) mono = false; prev = h; off += std::snprintf (buf + off, sizeof (buf) - (size_t) off, " %g:%.0f", in, h); }
+        CHECK (mono, "Harmonics: los armónicos crecen con INTENSITY (dB):%s", buf);
+        // compander: un tono FUERA de la banda 80 Hz–FOCUS no se comprime y satura más (por eso el carácter brillante)
+        { const double outB = rel (run (2, 0, 0, 100, 6000, 0.25f), 6000, 12000), inB = rel (run (2, 0, 2, 100, 6000, 0.25f), 6000, 12000);
+          CHECK (outB > inB + 1.5, "Harmonics compander: 6 kHz con FOCUS 3k (fuera de banda) %.1f dB vs FOCUS 10k (comprimido) %.1f dB", outB, inB); }
+        for (auto [fq, amp] : std::vector<std::pair<int, float>> { { 0, 0.125f }, { 2, 0.125f } })
+        { const auto z = run (10, 0, fq, 100, 10000, amp); const double a1 = rel (z, 10000, 18000), a2 = rel (z, 10000, 8000), a3 = rel (z, 10000, 14000);
+          CHECK (a1 < -65 && a2 < -65 && a3 < -65, "Harmonics INTENSITY 10, FOCUS %s, 10 kHz a -18 dBFS sin aliasing: 18 k %.1f · 8 k %.1f · 14 k %.1f dB", fq ? "10k" : "3k", a1, a2, a3); }
     }
     // ---------- NOISE REDUCTION
     {

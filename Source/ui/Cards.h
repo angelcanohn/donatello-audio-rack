@@ -797,16 +797,18 @@ class ExciterCard : public ModuleCard
 public:
     ExciterCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
-        for (int i = 0; i < 2; ++i)
+        const char* ids[3] = { "int", "output", "mix" }; const double def[3] = { 5.0, 0.0, 50.0 };
+        for (int i = 0; i < 3; ++i)
         {
             auto* k = new HxKnob(); knobs.add (k); addAndMakeVisible (k);
-            atts.add (new SA (proc.apvts, pid (s.type, s.inst, i == 0 ? "int" : "output"), *k));
-            k->setDoubleClickReturnValue (true, i == 0 ? 3.0 : 0.0); k->onValueChange = [this] { repaint(); };
+            atts.add (new SA (proc.apvts, pid (s.type, s.inst, ids[i]), *k));
+            k->setDoubleClickReturnValue (true, def[i]); k->onValueChange = [this] { repaint(); };
             k->setPopupDisplayEnabled (true, true, nullptr);
         }
         freqP = proc.param (s.type, s.inst, "freq");
         knobs[0]->textFromValueFunction = [] (double v) { return juce::String (v, 1); };
         knobs[1]->textFromValueFunction = [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; };
+        knobs[2]->textFromValueFunction = [] (double v) { return juce::String (juce::roundToInt (v)) + "%"; };
     }
     juce::Rectangle<float> plate() const { return { 14, 102, (float) getWidth() - 28, (float) getHeight() - 112 }; }
     juce::Rectangle<float> meterArea() const { const auto p = plate(); return { p.getX() + 18, p.getY() + 16, p.getWidth() - 36, 66 }; }
@@ -814,8 +816,9 @@ public:
     void layout() override
     {
         const int cx = getWidth() / 2;
-        knobs[0]->setBounds (juce::Rectangle<int> (74, 74).withCentre ({ cx, 278 }));
-        knobs[1]->setBounds (juce::Rectangle<int> (64, 64).withCentre ({ cx, 410 }));
+        knobs[0]->setBounds (juce::Rectangle<int> (58, 58).withCentre ({ cx - 54, 282 }));   // INTENSITY
+        knobs[2]->setBounds (juce::Rectangle<int> (58, 58).withCentre ({ cx + 54, 282 }));   // MIX
+        knobs[1]->setBounds (juce::Rectangle<int> (56, 56).withCentre ({ cx, 410 }));        // OUTPUT
     }
     // FREQ: los tres pilotos son botones (3k presencia · 5k claridad · 10k aire)
     juce::Rectangle<float> freqBtn (int k) const { const auto la = lightsArea(); const float w = 44, gap = 8, x0 = la.getCentreX() - (3 * w + 2 * gap) / 2; return { x0 + (float) k * (w + gap), la.getY(), w, la.getHeight() }; }
@@ -871,20 +874,23 @@ public:
             g.setColour (lit ? C (0xff151515) : cols[k].withAlpha (0.55f)); g.setFont (font (12, true)); g.drawText (txt[k], r.translated (0, 1), juce::Justification::centred);
           } }
         // escalas impresas
-        auto scale = [&] (juce::Rectangle<int> kb, const std::vector<std::pair<double, juce::String>>& marks, float rad)
+        auto scale = [&] (juce::Slider* kn, const std::vector<std::pair<double, juce::String>>& marks, float rad)
         {
-            const auto c = kb.toFloat().getCentre(); const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f; auto* kn = kb == knobs[0]->getBounds() ? knobs[0] : knobs[1];
+            const auto c = kn->getBounds().toFloat().getCentre(); const float A0 = juce::MathConstants<float>::pi * 1.25f, A1 = juce::MathConstants<float>::pi * 2.75f;
             for (auto& [v, t] : marks)
             {
                 const float a = A0 + (A1 - A0) * (float) kn->valueToProportionOfLength (v), sx = std::sin (a), sy = -std::cos (a);
                 g.setColour (C (0xff1d1e21)); g.drawLine (c.x + (rad - 13) * sx, c.y + (rad - 13) * sy, c.x + (rad - 7) * sx, c.y + (rad - 7) * sy, 1.3f);
-                g.setFont (font (11.5f, true)); g.drawText (t, juce::Rectangle<float> (c.x + rad * sx - 13, c.y + rad * sy - 7, 26, 14), juce::Justification::centred);
+                g.setFont (font (10.5f, true)); g.drawText (t, juce::Rectangle<float> (c.x + rad * sx - 13, c.y + rad * sy - 7, 26, 14), juce::Justification::centred);
             }
         };
-        scale (knobs[0]->getBounds(), { { 0, "0" }, { 1, "1" }, { 2, "2" }, { 3, "3" }, { 4, "4" }, { 5, "5" }, { 6, "6" }, { 7, "7" }, { 8, "8" }, { 9, "9" }, { 10, "10" } }, 52);
-        scale (knobs[1]->getBounds(), { { -12, "-12" }, { -9, "-9" }, { -6, "-6" }, { -3, "-3" }, { 0, "0" }, { 3, "3" }, { 6, "6" }, { 9, "9" }, { 12, "12" } }, 50);
-        spacedText (g, "INTENSITY", { p.getX(), 326, p.getWidth(), 16 }, 12.5f, 2.4f, C (0xff1d1e21), true);
-        g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText (juce::String (knobs[0]->getValue(), 1), juce::Rectangle<float> (p.getX(), 342, p.getWidth(), 14), juce::Justification::centred);
+        scale (knobs[0], { { 0, "0" }, { 2, "2" }, { 4, "4" }, { 5, "5" }, { 6, "6" }, { 8, "8" }, { 10, "10" } }, 41);
+        scale (knobs[2], { { 0, "0" }, { 25, "" }, { 50, "50" }, { 75, "" }, { 100, "100" } }, 41);
+        scale (knobs[1], { { -12, "-12" }, { -6, "-6" }, { 0, "0" }, { 6, "6" }, { 12, "12" } }, 42);
+        { const float xs[2] = { cx - 54, cx + 54 }; const char* nm[2] = { "INTENSITY", "MIX" };
+          for (int k = 0; k < 2; ++k) { spacedText (g, nm[k], { xs[k] - 54, 326, 108, 16 }, 11.5f, 2.f, C (0xff1d1e21), true);
+            g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText (k ? juce::String (juce::roundToInt (knobs[2]->getValue())) + "%" : juce::String (knobs[0]->getValue(), 1), juce::Rectangle<float> (xs[k] - 54, 342, 108, 14), juce::Justification::centred); } }
+        g.setColour (C (0xff1d1e21).withAlpha (0.7f)); g.setFont (font (9, true)); g.drawText ("FOCUS", juce::Rectangle<float> (p.getX(), lightsArea().getBottom() + 1, p.getWidth(), 11), juce::Justification::centred);
         spacedText (g, "OUTPUT", { p.getX(), 452, p.getWidth(), 16 }, 12.5f, 2.4f, C (0xff1d1e21), true);
         { const double o = knobs[1]->getValue(); g.setColour (C (0xff3a3326)); g.setFont (font (12, true)); g.drawText ((o > 0.05 ? "+" : "") + juce::String (o, 1) + " dB", juce::Rectangle<float> (p.getX(), 468, p.getWidth(), 14), juce::Justification::centred); }
     }
