@@ -29,14 +29,17 @@ private:
     void presetMenu();
     void stepPreset (int d);
     juce::Rectangle<int> flowArea() const { return { 16, getHeight() - 74, getWidth() - 32, 58 }; }
-    juce::Rectangle<int> railArea() const { return { getWidth() - 56, 84, 48, getHeight() - 84 - 96 }; }
-    std::array<juce::Rectangle<float>, 3> railButtons() const;
+    // navegador global (abajo): mapa de todo el rack con la ventana visible, como el «universo» de un DAW
+    juce::Rectangle<float> navMap() const { const auto f = flowArea().toFloat(); return { f.getX() + 56, f.getY() + 8, f.getWidth() - 56 - 100, f.getHeight() - 16 }; }
+    std::array<juce::Rectangle<float>, 3> navButtons() const;   // inicio · final · añadir
+    float navScale() const;
+    juce::Rectangle<float> navFrame() const;
     void goTo (int pos);
     void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
-    std::vector<std::pair<juce::Rectangle<float>, int>> chipHits; float flowScroll = 0, flowMax = 0, downScroll = 0;
-    int animTarget = -1, hoverRail = -1, hoverChip = -9, downView = 0, dragMode = 0; bool dragged = false;
+    float navGrab = 0; int lastVX = -1;
+    int animTarget = -1, hoverNav = -1, downView = 0, dragMode = 0; bool dragged = false;
 
     DonatelloRackProcessor& proc; ui::Look look;
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker;

@@ -52,7 +52,7 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Limiter, "lm", "LIMITER", "BRICKWALL", 0xffef4444, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "gain", "Gain", 0, 24, 0.1f, 0 }, { "ceil", "Ceiling", -12, 0, 0.1f, -1 }, { "rel", "Release", 10, 1000, 1, 100, 0.4f } } },
         { Type::HardTune,"ht", "URBAN TUNE", "HARD TUNE", 0xffd946ef, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
-            { "retune", "Retune", 0, 100, 0.1f, 0 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 },
+            { "robot", "Robot", 0, 100, 0.1f, 100 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 },
             { "amt", "Amount", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;

@@ -419,7 +419,7 @@ void RackRoot::timerCallback()
 {
     content->tick();
     if (toastUntil && juce::Time::getMillisecondCounter() > toastUntil) { toastUntil = 0; repaint(); }
-    static int k = 0; if (++k % 6 == 0) repaint (flowArea());
+    static int k = 0; if (++k % 6 == 0 || view.getViewPositionX() != lastVX) { lastVX = view.getViewPositionX(); repaint (flowArea()); }
     // desplazamiento suave al saltar a un módulo
     if (animTarget >= 0)
     {
@@ -437,45 +437,56 @@ void RackRoot::goTo (int pos)
     animTarget = juce::jlimit (0, juce::jmax (0, content->getWidth() - view.getViewWidth()), r.getCentreX() - view.getViewWidth() / 2);
     if (pos < n) { content->select (pos); repaint(); }
 }
-std::array<juce::Rectangle<float>, 3> RackRoot::railButtons() const
+std::array<juce::Rectangle<float>, 3> RackRoot::navButtons() const
 {
-    const auto r = railArea().toFloat(); const float s = 38, cx = r.getCentreX(), cy = r.getCentreY();
-    return { juce::Rectangle<float> (s, s).withCentre ({ cx, cy - 70 }), juce::Rectangle<float> (s, s).withCentre ({ cx, cy - 20 }), juce::Rectangle<float> (s + 4, s + 4).withCentre ({ cx, cy + 46 }) };
+    const auto f = flowArea().toFloat(); const float s = 36, cy = f.getCentreY();
+    return { juce::Rectangle<float> (s, s).withCentre ({ f.getX() + 30, cy }), juce::Rectangle<float> (s, s).withCentre ({ f.getRight() - 72, cy }), juce::Rectangle<float> (s, s).withCentre ({ f.getRight() - 30, cy }) };
+}
+float RackRoot::navScale() const { return navMap().getWidth() / (float) juce::jmax (1, content->getWidth()); }
+juce::Rectangle<float> RackRoot::navFrame() const
+{
+    const auto m = navMap(); const float sc = navScale();
+    return { m.getX() + (float) view.getViewPositionX() * sc, m.getY() - 4, juce::jmax (12.f, (float) view.getViewWidth() * sc), m.getHeight() + 8 };
 }
 void RackRoot::mouseMove (const juce::MouseEvent& e)
 {
-    int h = -1; auto rb = railButtons(); for (int i = 0; i < 3; ++i) if (rb[(size_t) i].contains (e.position)) h = i;
-    int hc = -1; for (auto& c : chipHits) if (c.first.contains (e.position)) hc = c.second;
     if (logoArea().contains (e.position)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
-    if (h != hoverRail || hc != hoverChip) { hoverRail = h; hoverChip = hc; repaint (railArea()); repaint (flowArea()); }
+    int h = -1; auto nb = navButtons(); for (int i = 0; i < 3; ++i) if (nb[(size_t) i].contains (e.position)) h = i;
+    if (h != hoverNav) { hoverNav = h; repaint (flowArea()); }
     const bool onStrip = e.position.y > 80 && e.position.y < (float) view.getY() + 2;
-    setMouseCursor (h >= 0 || hc != -9 ? juce::MouseCursor::PointingHandCursor : flowArea().contains (e.getPosition()) && flowMax > 0 ? juce::MouseCursor::DraggingHandCursor : onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (h >= 0 ? juce::MouseCursor::PointingHandCursor : navMap().expanded (0, 8).contains (e.position) ? juce::MouseCursor::DraggingHandCursor : onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
-void RackRoot::mouseExit (const juce::MouseEvent&) { hoverRail = -1; hoverChip = -9; repaint (railArea()); repaint (flowArea()); }
+void RackRoot::mouseExit (const juce::MouseEvent&) { hoverNav = -1; repaint (flowArea()); }
 void RackRoot::mouseDown (const juce::MouseEvent& e)
 {
-    downScroll = flowScroll; downView = view.getViewPositionX(); dragged = false; animTarget = -1;
-    dragMode = flowArea().contains (e.getPosition()) ? 1 : (e.position.y > 80 && e.position.y < (float) view.getY() + 2) ? 2 : 0;
+    downView = view.getViewPositionX(); dragged = false; animTarget = -1; dragMode = 0;
+    if (navMap().expanded (0, 8).contains (e.position))
+    {
+        // clic en el mapa: si es dentro del marco se arrastra el marco; si es fuera, el marco salta ahí (centrado)
+        const auto fr = navFrame(); dragMode = 1;
+        if (fr.contains (e.position)) navGrab = e.position.x - fr.getX();
+        else { navGrab = fr.getWidth() / 2; view.setViewPosition (juce::roundToInt ((e.position.x - navGrab - navMap().getX()) / navScale()), 0); repaint (flowArea()); }
+    }
+    else if (e.position.y > 80 && e.position.y < (float) view.getY() + 2) dragMode = 2;
 }
 void RackRoot::mouseDrag (const juce::MouseEvent& e)
 {
     if (std::abs (e.getDistanceFromDragStartX()) > 4) dragged = true;
-    if (dragMode == 1 && flowMax > 0) { flowScroll = juce::jlimit (0.f, flowMax, downScroll - (float) e.getDistanceFromDragStartX()); repaint (flowArea()); }
-    else if (dragMode == 1 || dragMode == 2) view.setViewPosition (downView - e.getDistanceFromDragStartX(), 0);
+    if (dragMode == 1) { view.setViewPosition (juce::roundToInt ((e.position.x - navGrab - navMap().getX()) / navScale()), 0); repaint (flowArea()); }
+    else if (dragMode == 2) view.setViewPosition (downView - e.getDistanceFromDragStartX(), 0);
 }
 void RackRoot::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragged) return;
+    if (dragged || dragMode == 1) return;
     if (logoArea().contains (e.position)) { logoMenu(); return; }
-    auto rb = railButtons();
-    if (rb[0].contains (e.position)) { goTo (-1); return; }
-    if (rb[1].contains (e.position)) { goTo ((int) proc.getChain().size()); return; }
-    if (rb[2].contains (e.position)) { openPicker ((int) proc.getChain().size()); return; }
-    for (auto& c : chipHits) if (c.first.contains (e.position)) { if (c.second == -9) continue; if (c.second == 1000) openPicker ((int) proc.getChain().size()); else goTo (c.second); return; }
+    auto nb = navButtons();
+    if (nb[0].contains (e.position)) { goTo (-1); return; }
+    if (nb[1].contains (e.position)) { goTo ((int) proc.getChain().size()); return; }
+    if (nb[2].contains (e.position)) { openPicker ((int) proc.getChain().size()); return; }
 }
 void RackRoot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (flowArea().contains (e.getPosition()) && flowMax > 0) { flowScroll = juce::jlimit (0.f, flowMax, flowScroll - (w.deltaX + w.deltaY) * 220); repaint (flowArea()); return; }
+    if (flowArea().contains (e.getPosition())) { view.setViewPosition (view.getViewPositionX() - juce::roundToInt ((w.deltaX + w.deltaY) * 600), 0); repaint (flowArea()); return; }
     if (view.getBounds().contains (e.getPosition())) view.mouseWheelMove (e.getEventRelativeTo (&view), w);
 }
 
@@ -484,7 +495,7 @@ void RackRoot::resized()
     auto top = getLocalBounds().removeFromTop (84).reduced (24, 20);
     more.setBounds (top.removeFromRight (44)); top.removeFromRight (16); ab.setBounds (top.removeFromRight (84)); top.removeFromRight (16);
     next.setBounds (top.removeFromRight (40)); prev.setBounds (top.removeFromRight (40)); top.removeFromRight (12); presets.setBounds (top.removeFromRight (juce::jlimit (150, 280, getWidth() - 780)));
-    view.setBounds (4, 82, getWidth() - 8 - 58, getHeight() - 82 - 86);
+    view.setBounds (4, 82, getWidth() - 8, getHeight() - 82 - 86);
     if (picker) picker->setBounds (getLocalBounds());
     rebuild();
 }
@@ -544,22 +555,6 @@ void RackRoot::paint (juce::Graphics& g)
         g.setOpacity (1.f);
     }
     paintHeader (g);
-    // barra lateral: ir al principio · ir al final · añadir al final
-    {
-        const auto ra = railArea().toFloat(); juce::ColourGradient rg (juce::Colour (0xff1d1f24), ra.getX(), ra.getY(), juce::Colour (0xff141518), ra.getX(), ra.getBottom(), false); g.setGradientFill (rg); g.fillRoundedRectangle (ra, 12);
-        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (ra, 12, 1);
-        auto rb = railButtons(); const char* lab[3] = { "INICIO", "FINAL", "" };
-        for (int i = 0; i < 3; ++i)
-        {
-            const auto r = rb[(size_t) i]; const bool h = hoverRail == i; const auto acc = i == 2 ? juce::Colour (0xff8b5cf6) : ui::text();
-            if (i == 2) { juce::Path pp; pp.addEllipse (r); ui::glowStroke (g, pp, acc.withAlpha (h ? 1.f : 0.7f), 1.6f, h ? 12 : 6); g.setColour (acc.withAlpha (h ? 0.3f : 0.15f)); g.fillEllipse (r); }
-            else { g.setColour (juce::Colour (h ? 0xff30333a : 0xff23262c)); g.fillRoundedRectangle (r, 10); g.setColour (juce::Colours::white.withAlpha (h ? 0.3f : 0.12f)); g.drawRoundedRectangle (r, 10, 1); }
-            g.setColour (h ? juce::Colours::white : ui::text().withAlpha (0.85f)); const auto c = r.getCentre();
-            if (i == 2) { g.drawLine (c.x - 9, c.y, c.x + 9, c.y, 2.4f); g.drawLine (c.x, c.y - 9, c.x, c.y + 9, 2.4f); }
-            else { const float d = i == 0 ? -1.f : 1.f; juce::Path ar; ar.startNewSubPath (c.x - 5 * d, c.y - 7); ar.lineTo (c.x + 3 * d, c.y); ar.lineTo (c.x - 5 * d, c.y + 7); g.strokePath (ar, juce::PathStrokeType (2.2f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)); g.drawLine (c.x + 7 * d, c.y - 8, c.x + 7 * d, c.y + 8, 2.2f); }
-            g.setColour (ui::dim()); g.setFont (ui::font (8.5f, true)); g.drawText (i == 2 ? juce::String::fromUTF8 ("AÑADIR") : juce::String (lab[i]), juce::Rectangle<float> (ra.getX(), r.getBottom() + 2, ra.getWidth(), 12), juce::Justification::centred);
-        }
-    }
     // flujo de señal: navegación rápida (clic = ir al módulo · arrastrar o rueda = desplazar si no caben)
     const auto fa = flowArea().toFloat(); g.setColour (skin == 1 ? juce::Colour (0xff4b3e63) : skin == 2 ? juce::Colour (0xff2c2a2f) : skin == 3 ? juce::Colour (0xff2b2624) : juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14);
     if (skin && skFlow[skin].isValid())
@@ -570,40 +565,41 @@ void RackRoot::paint (juce::Graphics& g)
         g.restoreState(); g.setOpacity (1.f);
     }
     g.setColour (skin ? accent().withAlpha (0.35f) : juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
-    ui::spacedText (g, "SIGNAL FLOW", { fa.getX() + 22, fa.getY(), 0, fa.getHeight() }, 15, 1.6f, ui::text().withAlpha (0.8f));
-    chipHits.clear();
+    // ---- navegador: mapa de todos los módulos (ancho real a escala) y el marco de lo que se ve ahora
     {
+        const auto m = navMap(); const float sc = navScale();
+        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (m.expanded (4, 2), 8);
         auto ch = proc.getChain(); std::vector<Slot> all { { Type::Input, 0 } }; all.insert (all.end(), ch.begin(), ch.end());
-        const juce::Rectangle<float> clip (fa.getX() + 160, fa.getY(), fa.getWidth() - 170, fa.getHeight());
-        // ancho total para saber si hace falta desplazar
-        float total = 0; for (size_t i = 0; i < all.size(); ++i) total += ui::font (14).getStringWidthFloat (info (all[i].type).name) + 34 + 28; total += 40;
-        flowMax = juce::jmax (0.f, total - clip.getWidth() + 8); flowScroll = juce::jlimit (0.f, flowMax, flowScroll);
-        const int vx = view.getViewPositionX(), vw = view.getViewWidth();
-        g.saveState(); g.reduceClipRegion (clip.toNearestInt());
-        float x = clip.getX() + 6 - flowScroll;
         for (size_t i = 0; i < all.size(); ++i)
         {
-            const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true; const int pos = (int) i - 1;
+            const int pos = (int) i - 1; const auto cb = content->cardBounds (pos); if (cb.isEmpty()) continue;
+            const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true;
             if (all[i].type != Type::Input) if (auto* pp = proc.param (all[i].type, all[i].inst, "on")) on = pp->getValue() > 0.5f;
-            juce::String nm (T.name); const float w = ui::font (14).getStringWidthFloat (nm) + 34;
-            const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 17, w, 34);
-            const auto cb = content->cardBounds (pos); const bool vis = cb.getRight() > vx && cb.getX() < vx + vw;   // la tarjeta se ve ahora mismo
-            const bool sel = pos == selected, hov = pos == hoverChip;
-            { juce::ColourGradient cg (juce::Colour (hov ? 0xff363a42 : vis ? 0xff30333a : 0xff25282d), 0, r.getY(), juce::Colour (hov ? 0xff272a30 : vis ? 0xff222428 : 0xff1b1d21), 0, r.getBottom(), false); g.setGradientFill (cg); g.fillRoundedRectangle (r, 9); }
-            if (sel) { juce::Path pp; pp.addRoundedRectangle (r, 9); ui::glowStroke (g, pp, c, 1.6f, 8); g.setColour (c.withAlpha (0.12f)); g.fillRoundedRectangle (r, 9); }
-            else { g.setColour (juce::Colours::white.withAlpha (vis ? 0.2f : 0.08f)); g.drawRoundedRectangle (r, 9, 1); }
-            if (vis) { g.setColour (c.withAlpha (0.8f)); g.fillRoundedRectangle (r.getCentreX() - 8, r.getBottom() - 4, 16, 2.f, 1); }
-            g.setColour (on ? (vis ? ui::text() : ui::text().withAlpha (0.7f)) : ui::dim()); g.setFont (ui::font (14)); g.drawText (nm, r, juce::Justification::centred);
-            if (r.intersects (clip)) chipHits.push_back ({ r.getIntersection (clip), pos });
-            x += w; g.setColour (ui::dim()); g.setFont (ui::font (16)); g.drawText (juce::String::fromUTF8 ("→"), (int) x, (int) fa.getY(), 28, (int) fa.getHeight(), juce::Justification::centred); x += 28;
+            const juce::Rectangle<float> r (m.getX() + (float) cb.getX() * sc + 1, m.getY(), juce::jmax (3.f, (float) cb.getWidth() * sc - 2), m.getHeight());
+            g.setColour (c.withAlpha (on ? 0.30f : 0.10f)); g.fillRoundedRectangle (r, 4);
+            g.setColour (c.withAlpha (pos == selected ? 1.f : on ? 0.65f : 0.3f)); g.drawRoundedRectangle (r, 4, pos == selected ? 1.8f : 1.f);
+            g.fillRect (r.getX() + 3, r.getY() + 3, r.getWidth() - 6, 2.5f);
+            if (r.getWidth() > 26)
+            { g.setColour (on ? ui::text() : ui::dim()); g.setFont (ui::font (juce::jlimit (8.f, 11.5f, r.getWidth() / 9.f), true)); g.drawFittedText (T.name, r.reduced (3, 4).withTrimmedTop (3).toNearestInt(), juce::Justification::centred, 2, 0.7f); }
         }
-        // «+» al final de la cadena
-        { const auto r = juce::Rectangle<float> (x, fa.getCentreY() - 15, 30, 30); const bool hov = hoverChip == 1000; g.setColour (juce::Colour (0xff8b5cf6).withAlpha (hov ? 0.35f : 0.18f)); g.fillEllipse (r); g.setColour (juce::Colour (0xffb79cff)); g.drawEllipse (r, 1.2f);
-          const auto c = r.getCentre(); g.drawLine (c.x - 6, c.y, c.x + 6, c.y, 2); g.drawLine (c.x, c.y - 6, c.x, c.y + 6, 2); if (r.intersects (clip)) chipHits.push_back ({ r.getIntersection (clip), 1000 }); }
-        g.restoreState();
-        // bordes difuminados cuando hay más chips fuera de la vista
-        if (flowScroll > 1) { juce::ColourGradient fg (juce::Colour (0xff1a1c20), clip.getX(), 0, juce::Colour (0x001a1c20), clip.getX() + 30, 0, false); g.setGradientFill (fg); g.fillRect (clip.withWidth (30)); }
-        if (flowScroll < flowMax - 1) { juce::ColourGradient fg (juce::Colour (0x001a1c20), clip.getRight() - 30, 0, juce::Colour (0xff1a1c20), clip.getRight(), 0, false); g.setGradientFill (fg); g.fillRect (clip.withTrimmedLeft (clip.getWidth() - 30)); }
+        if (const auto ab = content->addBounds(); ! ab.isEmpty())
+        { const juce::Rectangle<float> r (m.getX() + (float) ab.getX() * sc + 1, m.getY() + 4, juce::jmax (3.f, (float) ab.getWidth() * sc - 2), m.getHeight() - 8);
+          g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawRoundedRectangle (r, 4, 1); }
+        // marco de la vista (arrástralo; clic fuera = saltar ahí)
+        const auto fr = navFrame(); const auto acc = skin ? accent() : juce::Colours::white;
+        g.setColour (acc.withAlpha (0.08f)); g.fillRoundedRectangle (fr, 6);
+        juce::Path fp; fp.addRoundedRectangle (fr, 6); ui::glowStroke (g, fp, acc.withAlpha (0.95f), 1.8f, 8);
+        // botones: inicio · final · añadir
+        auto nb = navButtons();
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto r = nb[(size_t) i]; const bool h = hoverNav == i; const auto c = r.getCentre();
+            if (i == 2) { juce::Path pp; pp.addEllipse (r); ui::glowStroke (g, pp, juce::Colour (0xff8b5cf6).withAlpha (h ? 1.f : 0.75f), 1.6f, h ? 12 : 6); g.setColour (juce::Colour (0xff8b5cf6).withAlpha (h ? 0.32f : 0.16f)); g.fillEllipse (r); }
+            else { g.setColour (juce::Colour (h ? 0xff34373e : 0xff23262c)); g.fillRoundedRectangle (r, 9); g.setColour (juce::Colours::white.withAlpha (h ? 0.35f : 0.14f)); g.drawRoundedRectangle (r, 9, 1); }
+            g.setColour (h ? juce::Colours::white : ui::text().withAlpha (0.9f));
+            if (i == 2) { g.drawLine (c.x - 8, c.y, c.x + 8, c.y, 2.2f); g.drawLine (c.x, c.y - 8, c.x, c.y + 8, 2.2f); }
+            else { const float d = i == 0 ? -1.f : 1.f; juce::Path ar; ar.startNewSubPath (c.x - 4 * d, c.y - 6); ar.lineTo (c.x + 3 * d, c.y); ar.lineTo (c.x - 4 * d, c.y + 6); g.strokePath (ar, juce::PathStrokeType (2.f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)); g.drawLine (c.x + 6 * d, c.y - 7, c.x + 6 * d, c.y + 7, 2.f); }
+        }
     }
     if (toastUntil)
     {

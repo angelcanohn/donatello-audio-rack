@@ -743,7 +743,7 @@ public:
     static constexpr int HN = 140;   // ~4,5 s de historia a 30 fps
     UrbanCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
-        knob (knobs, atts, "retune", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; });
+        knob (knobs, atts, "robot", col, pctFmt);
         knob (knobs, atts, "amt", col, pctFmt);
         for (int i = 0; i < 2; ++i) { auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (echoTimes (3 + i), 1); cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, i ? "scale" : "key"), *c)); }
         hin.fill (-1); hout.fill (-1);
@@ -789,8 +789,8 @@ public:
         const int k = (int) std::lround (cur);
         g.setColour (col); g.setFont (font (20, true)); g.drawText (cur >= 0 ? juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1) : juce::String::fromUTF8 ("—"), r.withTrimmedRight (10).withHeight (28).translated (0, 4), juce::Justification::centredRight);
         g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("— voz    ▬ salida"), r.withTrimmedLeft (28).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
-        label (g, "RETUNE", { getWidth() / 2 - 60, 380, 120, 18 }, 14);
-        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText (juce::String::fromUTF8 ("0 ms = efecto duro · más = más natural"), juce::Rectangle<int> (0, 398, getWidth(), 14), juce::Justification::centred);
+        label (g, "ROBOT", { getWidth() / 2 - 60, 380, 120, 18 }, 14);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText (juce::String::fromUTF8 ("más = más robot · 100 % = saltos instantáneos"), juce::Rectangle<int> (0, 398, getWidth(), 14), juce::Justification::centred);
         label (g, "AMOUNT", { getWidth() - 96, 344, 100, 14 }, 10.5f);
         const int w = getWidth() / 2; label (g, "KEY", { 0, 416, w, 14 }, 11.5f); label (g, "SCALE", { w, 416, w, 14 }, 11.5f);
     }

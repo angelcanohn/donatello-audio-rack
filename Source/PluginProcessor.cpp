@@ -195,7 +195,8 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].setDrive (v (s.type, i, 6)); quad[i].process (L, R, n);
             for (int e = 0; e < 4; ++e) { const float g = quad[i].getGR (e); if (g > grQuad[i][e].load()) grQuad[i][e] = g; }   // pico desde la última lectura de la interfaz
             break;
-        case Type::HardTune: ht[i].setHard (true, v (s.type, i, 1)); ht[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 4), 100, 50, 0); ht[i].process (L, R, n); break;
+        case Type::HardTune: ht[i].setHard (true, 120.f * std::pow (1.f - v (s.type, i, 1) / 100.f, 2.f));   // ROBOT 100 % = escalón inmediato · 0 % = 120 ms
+            ht[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 4), 100, 50, 0); ht[i].process (L, R, n); break;
         case Type::Limiter: { lim[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); lim[i].process (L, R, n); const float g = lim[i].getGRDb(); if (g > grLim[i].load()) grLim[i] = g; break; }
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
         default: break;
