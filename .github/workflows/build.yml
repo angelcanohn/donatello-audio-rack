@@ -42,6 +42,21 @@ jobs:
         with:
           name: DonatelloAudioRack-${{ matrix.name }}
           path: out
+      - name: Instalador de Windows (Inno Setup)
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DAppVer=0.1.${{ github.run_number }}" installer\windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem installer\Output
+      - name: Subir instalador de Windows
+        if: matrix.name == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DonatelloAudioRack-windows-instalador
+          path: installer/Output/*.exe
       - name: Firmar, empaquetar y notarizar (Mac, solo si están los certificados de Apple)
         if: matrix.name == 'mac'
         env:
