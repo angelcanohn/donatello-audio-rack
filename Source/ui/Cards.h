@@ -360,7 +360,9 @@ public:
     {
         knob (knobs, atts, "gain", col, dbFmt);
         knob (knobs, atts, "ceil", col, [] (double v) { return juce::String (v, 1) + " dB"; }, false);
-        knobs[1]->onValueChange = [this] { repaint(); };
+        knobs[1]->onValueChange = [this] { repaint(); }; knobs[0]->onValueChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("GAIN: nivel final, va después del clipper (no cambia cuánto se recorta)"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("CEILING: a partir de aquí el clipper recorta (antes del GAIN)"));
         addAndMakeVisible (clipB); clipAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "clip"), clipB); clipB.onStateChange = [this] { repaint(); };
         clipB.setTooltip (juce::String::fromUTF8 ("CLIPPER al final de todo: sube el GAIN y el techo nunca se pasa"));
         const char* nm[3] = { "SOFT", "HARD", "LIMIT" };
@@ -413,7 +415,7 @@ public:
             label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
         }
         {   // línea del techo: se arrastra con el ratón (arriba/abajo) hasta −60 dB
-            const float cy = db2y ((float) knobs[1]->getValue()); const auto lc = juce::Colour (0xffff6b6b).withAlpha (on ? 0.95f : 0.35f);
+            const float cy = db2y ((float) (knobs[1]->getValue() + knobs[0]->getValue())); const auto lc = juce::Colour (0xffff6b6b).withAlpha (on ? 0.95f : 0.35f);
             g.setColour (lc); g.fillRect ((float) x0 - 6, cy - (dragCeil ? 1.25f : 0.75f), 52.f, dragCeil ? 2.5f : 1.5f);
             juce::Path tri; tri.addTriangle ((float) x0 - 12, cy - 5, (float) x0 - 12, cy + 5, (float) x0 - 5, cy); g.fillPath (tri);
         }
@@ -424,7 +426,7 @@ public:
     bool overMeter (juce::Point<int> p) const { return meterArea().expanded (14, 8).withWidth (70).contains (p); }
     void setCeilFromY (int y)
     {
-        const auto m = meterArea(); const float db = juce::jlimit (-60.f, 0.f, -60.f + 60.f * (float) (m.getBottom() - y) / (float) m.getHeight());
+        const auto m = meterArea(); const float db = juce::jlimit (-60.f, 0.f, -60.f + 60.f * (float) (m.getBottom() - y) / (float) m.getHeight() - (float) knobs[0]->getValue());   // la línea marca dónde quedan los picos (techo + GAIN)
         if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->setValueNotifyingHost (q->convertTo0to1 (db));
     }
     void mouseDown (const juce::MouseEvent& e) override

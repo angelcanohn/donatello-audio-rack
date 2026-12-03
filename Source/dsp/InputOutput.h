@@ -54,7 +54,7 @@ private:
     std::array<std::array<Biquad, 2>, 2> lc, hc;
 };
 
-// OUTPUT: GAIN → CLIPPER (opcional) → medidores. Lo último de la cadena: lo que sale nunca pasa del CEILING.
+// OUTPUT: CLIPPER (opcional, umbral = CEILING) → GAIN → medidores. El GAIN no empuja el clipper: es el nivel final.
 //  SOFT: rodilla suave (lineal hasta la mitad del techo, curva tanh hasta el techo) · HARD: recorte duro · LIMIT: limitador
 //  sin latencia (ataque instantáneo, release 80 ms) + recorte de seguridad. Los recortes usan ADAA (antiderivada) contra el aliasing.
 class OutputStage
@@ -70,7 +70,7 @@ public:
         float pl = 0, pr = 0, gr = 0;
         for (int i = 0; i < n; ++i)
         {
-            const float gg = g.next (gT); float l = L[i] * gg, r = R ? R[i] * gg : 0.f;
+            const float gg = g.next (gT); float l = L[i], r = R ? R[i] : 0.f;   // el clipper recibe la señal tal cual; el GAIN va después
             float w[3]; bool any = false; for (int m = 0; m < 3; ++m) { w[m] = wS[m].next (clip && cMode == m ? 1.f : 0.f); if (w[m] < 1e-5f) { w[m] = 0; wS[m].v = 0; } else { if (w[m] > 0.9995f) { w[m] = 1; wS[m].v = 1; } any = true; } }
             if (any)
             {
@@ -89,6 +89,7 @@ public:
                 { const float lim = c + (1.f - wsum) * std::max (0.f, pk - c); l = clampf (l, -lim, lim); r = clampf (r, -lim, lim); }   /* al encender, el techo entra con el fundido (sin clic) */   // techo absoluto (corrige el leve sobrepaso del antialiasing)
             }
             else for (auto& s : st) { s.x1 = 0; s.F1 = 0; }
+            l *= gg; r *= gg;
             L[i] = l; pl = std::max (pl, std::fabs (l)); if (R) { R[i] = r; pr = std::max (pr, std::fabs (r)); }
         }
         peakL = pl; peakR = R ? pr : pl; lastGR = gr;
