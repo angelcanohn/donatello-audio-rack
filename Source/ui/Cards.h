@@ -361,7 +361,7 @@ public:
         knob (knobs, atts, "gain", col, dbFmt);
         knob (knobs, atts, "ceil", col, [] (double v) { return juce::String (v, 1) + " dB"; }, false);
         knobs[1]->onValueChange = [this] { repaint(); }; knobs[0]->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("GAIN: nivel final, va después del clipper (no cambia cuánto se recorta)"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("GAIN: nivel final, va después del clipper (no mueve la línea roja ni cambia cuánto se recorta). La salida final se ve abajo a la derecha"));
         knobs[1]->setTooltip (juce::String::fromUTF8 ("CEILING: a partir de aquí el clipper recorta (antes del GAIN)"));
         addAndMakeVisible (clipB); clipAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "clip"), clipB); clipB.onStateChange = [this] { repaint(); };
         clipB.setTooltip (juce::String::fromUTF8 ("CLIPPER al final de todo: sube el GAIN y el techo nunca se pasa"));
@@ -385,7 +385,8 @@ public:
     }
     void tick() override
     {
-        const float a = proc.outL.load(), b = proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
+        const bool cOn = clipB.getToggleState(); const float a = cOn ? proc.clipL.load() : proc.outL.load(), b = cOn ? proc.clipR.load() : proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
+        const float o = std::max (proc.outL.load(), proc.outR.load()); outPk = o > outPk ? o : outPk * 0.95f;
         const float gq = proc.outGR.exchange (0.f); gr = gq > gr ? gq : gr * 0.88f;
         const int md = juce::roundToInt (proc.param (slot.type, slot.inst, "cmode")->convertFrom0to1 (proc.param (slot.type, slot.inst, "cmode")->getValue()));
         for (int m = 0; m < 3; ++m) { modeB[m].setToggleState (m == md, juce::dontSendNotification); modeB[m].setAlpha (clipB.getToggleState() ? 1.f : 0.45f); }
@@ -415,10 +416,13 @@ public:
             label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
         }
         {   // línea del techo: se arrastra con el ratón (arriba/abajo) hasta −60 dB
-            const float cy = db2y ((float) (knobs[1]->getValue() + knobs[0]->getValue())); const auto lc = juce::Colour (0xffff6b6b).withAlpha (on ? 0.95f : 0.35f);
+            const float cy = db2y ((float) knobs[1]->getValue()); const auto lc = juce::Colour (0xffff6b6b).withAlpha (on ? 0.95f : 0.35f);
             g.setColour (lc); g.fillRect ((float) x0 - 6, cy - (dragCeil ? 1.25f : 0.75f), 52.f, dragCeil ? 2.5f : 1.5f);
             juce::Path tri; tri.addTriangle ((float) x0 - 12, cy - 5, (float) x0 - 12, cy + 5, (float) x0 - 5, cy); g.fillPath (tri);
         }
+        // el medidor muestra lo que entra al GAIN (mismo punto que la línea roja); la salida final, en número
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("SALIDA", getWidth() - 70, m.getBottom() - 28, 60, 12, juce::Justification::centredRight);
+        g.setColour (ui::text().withAlpha (0.9f)); g.setFont (font (11.5f)); g.drawText (juce::String (juce::Decibels::gainToDecibels (outPk, -60.f), 1) + " dB", getWidth() - 74, m.getBottom() - 15, 64, 14, juce::Justification::centredRight);
         g.setFont (font (11)); g.setColour (ui::dim());
         for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
     }
@@ -426,7 +430,7 @@ public:
     bool overMeter (juce::Point<int> p) const { return meterArea().expanded (14, 8).withWidth (70).contains (p); }
     void setCeilFromY (int y)
     {
-        const auto m = meterArea(); const float db = juce::jlimit (-60.f, 0.f, -60.f + 60.f * (float) (m.getBottom() - y) / (float) m.getHeight() - (float) knobs[0]->getValue());   // la línea marca dónde quedan los picos (techo + GAIN)
+        const auto m = meterArea(); const float db = juce::jlimit (-60.f, 0.f, -60.f + 60.f * (float) (m.getBottom() - y) / (float) m.getHeight());   // la línea es el CEILING: independiente del GAIN
         if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->setValueNotifyingHost (q->convertTo0to1 (db));
     }
     void mouseDown (const juce::MouseEvent& e) override
@@ -438,7 +442,7 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override { if (dragCeil) { setCeilFromY (e.y); repaint(); } else ModuleCard::mouseDrag (e); }
     void mouseUp (const juce::MouseEvent& e) override { if (dragCeil) { dragCeil = false; if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->endChangeGesture(); repaint(); } else ModuleCard::mouseUp (e); }
     void mouseMove (const juce::MouseEvent& e) override { if (overMeter (e.getPosition())) setMouseCursor (juce::MouseCursor::UpDownResizeCursor); else ModuleCard::mouseMove (e); }
-    float ml = 0, mr = 0, gr = 0; bool dragCeil = false;
+    float ml = 0, mr = 0, gr = 0, outPk = 0; bool dragCeil = false;
 private:
     PowerButton clipB; std::unique_ptr<BA> clipAtt; juce::TextButton modeB[3];
 };

@@ -232,7 +232,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Doubler: dbl[i].setOn (on()); dbl[i].setMix (v (s.type, i, 1)); dbl[i].setWidth (v (s.type, i, 2)); dbl[i].setTiming (v (s.type, i, 3)); dbl[i].setDrift (v (s.type, i, 4));
                             dbl[i].setSpeed (v (s.type, i, 5)); dbl[i].setWarmth (v (s.type, i, 6)); dbl[i].process (L, R, n); break;
         case Type::Limiter: { lim[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4) > 0.5f); lim[i].process (L, R, n); const float g = lim[i].getGRDb(); if (g > grLim[i].load()) grLim[i] = g; break; }
-        case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on(), v (s.type, 0, 2) > 0.5f, juce::roundToInt (v (s.type, 0, 3)), v (s.type, 0, 4)); { const float gq = output.getGRDb(); if (gq > outGR.load()) outGR = gq; } output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
+        case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on(), v (s.type, 0, 2) > 0.5f, juce::roundToInt (v (s.type, 0, 3)), v (s.type, 0, 4)); { const float gq = output.getGRDb(); if (gq > outGR.load()) outGR = gq; } output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); clipL = std::max (output.clipPkL, clipL.load() * 0.92f); clipR = std::max (output.clipPkR, clipR.load() * 0.92f); break; }
         default: break;
     }
 }

@@ -67,7 +67,7 @@ public:
       bool idle = true; for (auto& w : wS) if (w.v > 1e-5f) idle = false; if (idle) cS.v = cT; }   // apagado: el techo salta directo al valor (no hay que suavizar nada)
     void process (float* L, float* R, int n, float& peakL, float& peakR)
     {
-        float pl = 0, pr = 0, gr = 0;
+        float pl = 0, pr = 0, gr = 0, cl = 0, cr = 0;
         for (int i = 0; i < n; ++i)
         {
             const float gg = g.next (gT); float l = L[i], r = R ? R[i] : 0.f;   // el clipper recibe la señal tal cual; el GAIN va después
@@ -89,12 +89,14 @@ public:
                 { const float lim = c + (1.f - wsum) * std::max (0.f, pk - c); l = clampf (l, -lim, lim); r = clampf (r, -lim, lim); }   /* al encender, el techo entra con el fundido (sin clic) */   // techo absoluto (corrige el leve sobrepaso del antialiasing)
             }
             else for (auto& s : st) { s.x1 = 0; s.F1 = 0; }
+            cl = std::max (cl, std::fabs (l)); cr = std::max (cr, std::fabs (r));   // nivel en el clipper (antes del GAIN)
             l *= gg; r *= gg;
             L[i] = l; pl = std::max (pl, std::fabs (l)); if (R) { R[i] = r; pr = std::max (pr, std::fabs (r)); }
         }
-        peakL = pl; peakR = R ? pr : pl; lastGR = gr;
+        peakL = pl; peakR = R ? pr : pl; lastGR = gr; clipPkL = cl; clipPkR = R ? cr : cl;
     }
     float getGRDb() const { return lastGR; }
+    float clipPkL = 0, clipPkR = 0;   // picos a la entrada del GAIN (lo que ve el clipper): el medidor de OUTPUT
     // curvas (u en unidades del techo): soft y hard, con su antiderivada para ADAA de 1.er orden
     static double fSoft (double u) { const double a = std::fabs (u), t = 0.5; return a <= t ? u : (u > 0 ? 1 : -1) * (t + (1 - t) * std::tanh ((a - t) / (1 - t))); }
     static double FSoft (double u) { const double a = std::fabs (u), t = 0.5; if (a <= t) return 0.5 * u * u; const double z = (a - t) / (1 - t); return 0.5 * t * t + t * (a - t) + (1 - t) * (1 - t) * (z + std::log1p (std::exp (-2 * z)) - std::log (2.0)); }

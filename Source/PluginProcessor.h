@@ -103,7 +103,7 @@ private:
 public:
     dn::PitchFix pf[rack::kInstances], ht[rack::kInstances];   // ht = URBAN TUNE (modo duro)
     std::atomic<float> grLim[rack::kInstances] {};
-    std::atomic<float> outGR { 0 };   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)
+    std::atomic<float> outGR { 0 }, clipL { 0 }, clipR { 0 };   // clipL/R: nivel en el clipper (antes del GAIN de OUTPUT)   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)
     std::atomic<float> duckGR[rack::kInstances] {};   // TRIPLE SPACE: reducción actual de la reverb por DUCK (dB)
 private:
     dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances];
