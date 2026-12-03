@@ -308,6 +308,24 @@ int main()
         double mj = 0; float pv = 0; for (size_t i = 1; i < a.size(); ++i) { mj = std::max (mj, (double) std::fabs (a[i] - pv)); pv = a[i]; }
         CHECK (mj < 0.33, "Sweet EQ dinámico sin clics al actuar (salto máx %.3f, máx natural %.3f)", mj, 0.2 * 2 * 3.14159 * 3000 / FS);
     }
+
+    {   // OUTPUT CLIPPER: GAIN → recorte; lo que sale nunca pasa del CEILING · apagado = solo ganancia
+        for (int m = 0; m < 3; ++m)
+        {
+            OutputStage o; o.prepare (FS); o.set (12, true, true, m, -1); o.reset(); auto a = sine (FS, 180, 0.5f, 1.0), b = a; float pl = 0, pr = 0, pk = 0;
+            for (size_t i = 0; i < a.size(); i += 128) { o.process (a.data() + i, b.data() + i, (int) std::min ((size_t) 128, a.size() - i), pl, pr); }
+            for (size_t i = 4800; i < a.size(); ++i) pk = std::max (pk, std::fabs (a[i]));
+            const char* nm[3] = { "SOFT", "HARD", "LIMIT" };
+            CHECK (pk <= (float) dbToGain (-1) + 1e-4f && pk > (float) dbToGain (-2.5), "OUTPUT clipper %s: +12 dB sobre un seno de 0.5 → pico %.4f (techo %.4f)", nm[m], pk, (float) dbToGain (-1));
+        }
+        OutputStage o; o.prepare (FS); o.set (6, true, false, 1, -1); o.reset(); auto a = sine (FS, 180, 0.1f, 0.5), b = a, x = a; float pl, pr; for (size_t i = 0; i < a.size(); i += 128) o.process (a.data() + i, b.data() + i, (int) std::min ((size_t) 128, a.size() - i), pl, pr);
+        double d = 0; for (size_t i = 19200; i < a.size(); ++i) d = std::max (d, (double) std::fabs (a[i] - x[i] * (float) dbToGain (6))); CHECK (d < 1e-5, "OUTPUT clipper apagado = solo GAIN (dif %g)", d);
+        // activar el clipper en marcha con la señal muy por encima del techo: sin clic
+        OutputStage q; q.prepare (FS); q.set (12, true, false, 1, -1); q.reset(); auto c = sine (FS, 150, 0.4f, 1.0), e = c; double mj = 0; float pv = 0;
+        for (size_t i = 0; i < c.size(); i += 128) { if (i == 24064) q.set (12, true, true, 1, -1); q.process (c.data() + i, e.data() + i, (int) std::min ((size_t) 128, c.size() - i), pl, pr); }
+        for (size_t i = 24000; i < c.size(); ++i) { if (i > 24000) mj = std::max (mj, (double) std::fabs (c[i] - pv)); pv = c[i]; }
+        CHECK (mj < 0.2, "OUTPUT clipper al activarse: salto máx %.3f (natural %.3f)", mj, 1.6 * 2 * 3.14159 * 150 / FS);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }

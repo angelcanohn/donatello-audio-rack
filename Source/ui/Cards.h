@@ -137,7 +137,7 @@ public:
             case Type::Triple:   return { { 12, 50, 42, 42 } };
             case Type::Echo:     return { { w - 64, 44, 54, 54 } };
             case Type::Sweet:    return { { w - 66, 222, 56, 56 } };
-            case Type::Output:   return { { 6, 174, 46, 46 } };
+            case Type::Output:   return { { w - 62, 334, 48, 48 } };
             case Type::HardTune: return { { w - 76, 46, 50, 50 } };
             case Type::Doubler:  return { { 10, 228, 48, 48 } };
             default:             return {};
@@ -355,14 +355,54 @@ public:
 class OutputCard : public ModuleCard
 {
 public:
-    OutputCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos) { knob (knobs, atts, "gain", col, dbFmt); }
-    void layout() override { knobs[0]->setBounds (getWidth() / 2 - 68, 46, 136, 136); }
-    void tick() override { const float a = proc.outL.load(), b = proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f); repaint (meterArea()); }
-    juce::Rectangle<int> meterArea() const { return { 30, 236, getWidth() - 50, getHeight() - 270 }; }
+    // GAIN → CLIPPER (SOFT / HARD / LIMIT + CEILING) → medidores: lo que sale del rack nunca pasa del techo
+    OutputCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos), clipB (col)
+    {
+        knob (knobs, atts, "gain", col, dbFmt);
+        knob (knobs, atts, "ceil", col, [] (double v) { return juce::String (v, 1) + " dB"; }, false);
+        knobs[1]->onValueChange = [this] { repaint(); };
+        addAndMakeVisible (clipB); clipAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "clip"), clipB); clipB.onStateChange = [this] { repaint(); };
+        clipB.setTooltip (juce::String::fromUTF8 ("CLIPPER al final de todo: sube el GAIN y el techo nunca se pasa"));
+        const char* nm[3] = { "SOFT", "HARD", "LIMIT" };
+        for (int m = 0; m < 3; ++m)
+        {
+            auto& b = modeB[m]; b.setButtonText (nm[m]); b.setClickingTogglesState (false); addAndMakeVisible (b);
+            b.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); b.setColour (juce::TextButton::textColourOnId, col); b.getProperties().set ("col", (juce::int64) col.getARGB());
+            b.onClick = [this, m] { if (auto* q = proc.param (slot.type, slot.inst, "cmode")) { q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 ((float) m)); q->endChangeGesture(); } };
+        }
+        modeB[0].setTooltip (juce::String::fromUTF8 ("Recorte suave: redondea los picos (más cálido)"));
+        modeB[1].setTooltip (juce::String::fromUTF8 ("Recorte duro: máximo volumen, ataque del snare intacto"));
+        modeB[2].setTooltip (juce::String::fromUTF8 ("Limitador sin latencia + recorte de seguridad (más transparente)"));
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 62, 44, 124, 124);
+        clipB.setBounds (16, 206, 24, 24);
+        const int bw = (getWidth() - 32 - 8) / 3; for (int m = 0; m < 3; ++m) modeB[m].setBounds (16 + m * (bw + 4), 236, bw, 24);
+        knobs[1]->setBounds (getWidth() - 58, 266, 40, 40);
+    }
+    void tick() override
+    {
+        const float a = proc.outL.load(), b = proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
+        const float gq = proc.outGR.exchange (0.f); gr = gq > gr ? gq : gr * 0.88f;
+        const int md = juce::roundToInt (proc.param (slot.type, slot.inst, "cmode")->convertFrom0to1 (proc.param (slot.type, slot.inst, "cmode")->getValue()));
+        for (int m = 0; m < 3; ++m) { modeB[m].setToggleState (m == md, juce::dontSendNotification); modeB[m].setAlpha (clipB.getToggleState() ? 1.f : 0.45f); }
+        knobs[1]->setAlpha (clipB.getToggleState() ? 1.f : 0.45f);
+        repaint (meterArea().expanded (4, 30)); repaint (0, 200, getWidth(), 110);
+    }
+    juce::Rectangle<int> meterArea() const { return { 30, 326, getWidth() - 50, getHeight() - 362 }; }
     void paint (juce::Graphics& g) override
     {
-        ModuleCard::paint (g); label (g, "GAIN", { 0, 184, getWidth(), 22 }, 16);
-        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (222, 20, (float) getWidth() - 20);
+        ModuleCard::paint (g); label (g, "GAIN", { 0, 168, getWidth(), 20 }, 15);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (196, 20, (float) getWidth() - 20);
+        const bool on = clipB.getToggleState();
+        g.setColour (on ? col : ui::dim()); g.setFont (font (12.5f, true)); g.drawText ("CLIPPER", 46, 206, 90, 24, juce::Justification::centredLeft);
+        g.setColour (on && gr > 0.05f ? juce::Colour (0xffff6b6b) : ui::dim()); g.setFont (font (11.5f)); g.drawText (on ? "-" + juce::String (gr, 1) + " dB" : juce::String ("OFF"), getWidth() - 86, 206, 70, 24, juce::Justification::centredRight);
+        { const juce::Rectangle<float> bar (16, 268, (float) getWidth() - 86, 6); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (bar, 3);
+          if (on) { g.setColour (juce::Colour (0xffff6b6b)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, gr / 12.f)), 3); } }
+        g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText ("CEILING", 16, 280, 80, 14, juce::Justification::centredLeft);
+        g.setColour (on ? col.brighter (0.3f) : ui::dim()); g.setFont (font (11.5f)); g.drawText (knobs[1]->getTextFromValue (knobs[1]->getValue()), 16, 293, 90, 14, juce::Justification::centredLeft);
+        g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (314, 20, (float) getWidth() - 20);
         const auto m = meterArea(); const int bw = 14, x0 = m.getX() + 8;
         auto db2y = [&] (float db) { return (float) m.getBottom() - (float) m.getHeight() * juce::jlimit (0.f, 1.f, (db + 60) / 60); };
         for (int ch = 0; ch < 2; ++ch)
@@ -372,10 +412,13 @@ public:
             for (float s = -60; s < db; s += 2.5f) { const auto c = s > -6 ? juce::Colour (0xffe2d4ff) : s > -18 ? juce::Colour (0xffb79cff) : juce::Colour (0xff8a63f0); g.setColour (c); g.fillRect ((float) x + 2, db2y (s + 2.5f) + 1, (float) bw - 4, db2y (s) - db2y (s + 2.5f) - 1.5f); }
             label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
         }
+        if (on) { const float cy = db2y (knobs[1]->getValue()); g.setColour (juce::Colour (0xffff6b6b).withAlpha (0.8f)); g.fillRect ((float) x0 - 4, cy - 0.75f, 48.f, 1.5f); }
         g.setFont (font (11)); g.setColour (ui::dim());
         for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
     }
-    float ml = 0, mr = 0;
+    float ml = 0, mr = 0, gr = 0;
+private:
+    PowerButton clipB; std::unique_ptr<BA> clipAtt; juce::TextButton modeB[3];
 };
 
 // ---------------------------------------------------------------- SWEET TRICK

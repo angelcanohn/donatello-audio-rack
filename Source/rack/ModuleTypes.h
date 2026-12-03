@@ -58,7 +58,8 @@ inline const std::vector<TypeInfo>& catalog()
             { "int", "Intensity", 0, 10, 0.01f, 5 }, { "output", "Output", -12, 12, 0.01f, 0 }, { "freq", "Focus", 0, 2, 1, 0 }, { "mix", "Mix", 0, 100, 0.1f, 50 } } },
         { Type::NoiseRed,"nr", "NOISE SUPPRESSOR", "NS", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "ns", "Mix", 0, 100, 0.1f, 40 },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
+        { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 230, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 },
+            { "clip", "Clipper", 0, 1, 1, 0, 1, true }, { "cmode", "Clipper Mode", 0, 2, 1, 0, 1, false, 7 }, { "ceil", "Ceiling", -12, 0, 0.1f, -0.3f } } },
         { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "en", "Energy", 0, 100, 0.1f, 0 }, { "wa", "Warmth", 0, 100, 0.1f, 0 }, { "bo", "Body", 0, 100, 0.1f, 0 }, { "pu", "Punch", 0, 100, 0.1f, 0 },
             { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "drive", "Drive", 0, 30, 0.1f, 12 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
@@ -81,13 +82,14 @@ inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[7] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[8] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
                                            { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
                                            { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
                                            { "Chromatic", "Major", "Minor" },
                                            { "12 dB/oct", "24 dB/oct", "48 dB/oct" },
-                                           { "Bell", "Low Shelf", "High Shelf", "Notch" } };
+                                           { "Bell", "Low Shelf", "High Shelf", "Notch" },
+                                           { "Soft", "Hard", "Limit" } };
     return T[engine];
 }
 

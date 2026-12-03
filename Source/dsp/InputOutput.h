@@ -54,19 +54,56 @@ private:
     std::array<std::array<Biquad, 2>, 2> lc, hc;
 };
 
+// OUTPUT: GAIN → CLIPPER (opcional) → medidores. Lo último de la cadena: lo que sale nunca pasa del CEILING.
+//  SOFT: rodilla suave (lineal hasta la mitad del techo, curva tanh hasta el techo) · HARD: recorte duro · LIMIT: limitador
+//  sin latencia (ataque instantáneo, release 80 ms) + recorte de seguridad. Los recortes usan ADAA (antiderivada) contra el aliasing.
 class OutputStage
 {
 public:
-    void prepare (double sampleRate) { fs = sampleRate; g.setTime (0.03, fs); g.v = 1; }
-    void set (float gainDb, bool on_) { gT = on_ ? (float) dbToGain (gainDb) : 1.f; }
+    void prepare (double sampleRate) { fs = sampleRate; g.setTime (0.03, fs); g.v = 1; cS.setTime (0.03, fs); relK = (float) (1.0 - std::exp (-1.0 / (0.08 * fs))); for (auto& w : wS) w.setTime (0.02, fs); reset(); }
+    void reset() { for (auto& c : st) c = {}; env = 0; }
+    void set (float gainDb, bool on_, bool clipOn = false, int mode = 0, float ceilDb = -0.3f)
+    { gT = on_ ? (float) dbToGain (gainDb) : 1.f; clip = on_ && clipOn; cMode = std::max (0, std::min (2, mode)); cT = (float) dbToGain (clampf (ceilDb, -24.f, 0.f)); }
     void process (float* L, float* R, int n, float& peakL, float& peakR)
     {
-        float pl = 0, pr = 0;
-        for (int i = 0; i < n; ++i) { const float gg = g.next (gT); L[i] *= gg; pl = std::max (pl, std::fabs (L[i])); if (R) { R[i] *= gg; pr = std::max (pr, std::fabs (R[i])); } }
-        peakL = pl; peakR = R ? pr : pl;
+        float pl = 0, pr = 0, gr = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const float gg = g.next (gT); float l = L[i] * gg, r = R ? R[i] * gg : 0.f;
+            float w[3]; bool any = false; for (int m = 0; m < 3; ++m) { w[m] = wS[m].next (clip && cMode == m ? 1.f : 0.f); if (w[m] < 1e-5f) { w[m] = 0; wS[m].v = 0; } else any = true; }
+            if (any)
+            {
+                const float c = cS.next (cT); float yl = 0, yr = 0, wsum = 0;
+                float lg = 1; if (w[2] > 0) { const float a = std::max (std::fabs (l), std::fabs (r)) / (c * 0.98f); env = a > env ? a : env + (a - env) * relK; lg = env > 1.f ? 1.f / env : 1.f; }
+                for (int m = 0; m < 3; ++m) if (w[m] > 0)
+                {
+                    const float k = m == 2 ? lg : 1.f;
+                    yl += w[m] * c * adaa (st[m * 2], l * k / c, m == 0); if (R) yr += w[m] * c * adaa (st[m * 2 + 1], r * k / c, m == 0); wsum += w[m];
+                }
+                const float dl = std::fabs (l), dr = std::fabs (r);
+                l = l * (1.f - wsum) + yl; if (R) r = r * (1.f - wsum) + yr;
+                const float o = std::max (dl, dr), p = std::max (std::fabs (l), R ? std::fabs (r) : 0.f); if (o > 1e-6f && p > 1e-9f && o > p) gr = std::max (gr, (float) gainToDb (o / p));
+            }
+            else for (auto& s : st) { s.x1 = 0; s.F1 = 0; }
+            L[i] = l; pl = std::max (pl, std::fabs (l)); if (R) { R[i] = r; pr = std::max (pr, std::fabs (r)); }
+        }
+        peakL = pl; peakR = R ? pr : pl; lastGR = gr;
     }
+    float getGRDb() const { return lastGR; }
+    // curvas (u en unidades del techo): soft y hard, con su antiderivada para ADAA de 1.er orden
+    static double fSoft (double u) { const double a = std::fabs (u), t = 0.5; return a <= t ? u : (u > 0 ? 1 : -1) * (t + (1 - t) * std::tanh ((a - t) / (1 - t))); }
+    static double FSoft (double u) { const double a = std::fabs (u), t = 0.5; if (a <= t) return 0.5 * u * u; const double z = (a - t) / (1 - t); return 0.5 * t * t + t * (a - t) + (1 - t) * (1 - t) * (z + std::log1p (std::exp (-2 * z)) - std::log (2.0)); }
+    static double fHard (double u) { return u > 1 ? 1 : u < -1 ? -1 : u; }
+    static double FHard (double u) { const double a = std::fabs (u); return a <= 1 ? 0.5 * u * u : a - 0.5; }
 private:
-    double fs = 48000; Smooth g; float gT = 1;
+    struct Adaa { double x1 = 0, F1 = 0; };
+    static float adaa (Adaa& s, float x, bool soft)
+    {
+        const double F = soft ? FSoft (x) : FHard (x), d = (double) x - s.x1;
+        const double y = std::fabs (d) < 1e-5 ? (soft ? fSoft (0.5 * (x + s.x1)) : fHard (0.5 * (x + s.x1))) : (F - s.F1) / d;
+        s.x1 = x; s.F1 = F; return (float) y;
+    }
+    double fs = 48000; Smooth g, cS, wS[3]; float gT = 1, cT = 0.966f, env = 0, relK = 0.0003f, lastGR = 0; bool clip = false; int cMode = 0; Adaa st[6];
 };
 
 } // namespace dn
