@@ -63,7 +63,7 @@ public:
     void prepare (double sampleRate) { fs = sampleRate; g.setTime (0.03, fs); g.v = 1; cS.setTime (0.03, fs); relK = (float) (1.0 - std::exp (-1.0 / (0.08 * fs))); for (auto& w : wS) w.setTime (0.01, fs); reset(); }
     void reset() { for (auto& c : st) c = {}; env = 0; cS.v = cT; }
     void set (float gainDb, bool on_, bool clipOn = false, int mode = 0, float ceilDb = -0.3f)
-    { gT = on_ ? (float) dbToGain (gainDb) : 1.f; clip = on_ && clipOn; cMode = std::max (0, std::min (2, mode)); cT = (float) dbToGain (clampf (ceilDb, -24.f, 0.f));
+    { gT = on_ ? (float) dbToGain (gainDb) : 1.f; clip = on_ && clipOn; cMode = std::max (0, std::min (2, mode)); cT = (float) dbToGain (clampf (ceilDb, -60.f, 0.f));
       bool idle = true; for (auto& w : wS) if (w.v > 1e-5f) idle = false; if (idle) cS.v = cT; }   // apagado: el techo salta directo al valor (no hay que suavizar nada)
     void process (float* L, float* R, int n, float& peakL, float& peakR)
     {

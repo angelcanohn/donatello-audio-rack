@@ -399,7 +399,7 @@ public:
         g.setColour (on ? col : ui::dim()); g.setFont (font (12.5f, true)); g.drawText ("CLIPPER", 46, 206, 90, 24, juce::Justification::centredLeft);
         g.setColour (on && gr > 0.05f ? juce::Colour (0xffff6b6b) : ui::dim()); g.setFont (font (11.5f)); g.drawText (on ? "-" + juce::String (gr, 1) + " dB" : juce::String ("OFF"), getWidth() - 86, 206, 70, 24, juce::Justification::centredRight);
         { const juce::Rectangle<float> bar (16, 268, (float) getWidth() - 86, 6); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (bar, 3);
-          if (on) { g.setColour (juce::Colour (0xffff6b6b)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, gr / 12.f)), 3); } }
+          if (on) { g.setColour (juce::Colour (0xffff6b6b)); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, gr / 24.f)), 3); } }
         g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText ("CEILING", 16, 280, 80, 14, juce::Justification::centredLeft);
         g.setColour (on ? col.brighter (0.3f) : ui::dim()); g.setFont (font (11.5f)); g.drawText (knobs[1]->getTextFromValue (knobs[1]->getValue()), 16, 293, 90, 14, juce::Justification::centredLeft);
         g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawHorizontalLine (314, 20, (float) getWidth() - 20);
@@ -412,11 +412,31 @@ public:
             for (float s = -60; s < db; s += 2.5f) { const auto c = s > -6 ? juce::Colour (0xffe2d4ff) : s > -18 ? juce::Colour (0xffb79cff) : juce::Colour (0xff8a63f0); g.setColour (c); g.fillRect ((float) x + 2, db2y (s + 2.5f) + 1, (float) bw - 4, db2y (s) - db2y (s + 2.5f) - 1.5f); }
             label (g, ch ? "R" : "L", { x - 4, m.getBottom() + 4, bw + 8, 18 }, 13);
         }
-        if (on) { const float cy = db2y (knobs[1]->getValue()); g.setColour (juce::Colour (0xffff6b6b).withAlpha (0.8f)); g.fillRect ((float) x0 - 4, cy - 0.75f, 48.f, 1.5f); }
+        {   // línea del techo: se arrastra con el ratón (arriba/abajo) hasta −60 dB
+            const float cy = db2y ((float) knobs[1]->getValue()); const auto lc = juce::Colour (0xffff6b6b).withAlpha (on ? 0.95f : 0.35f);
+            g.setColour (lc); g.fillRect ((float) x0 - 6, cy - (dragCeil ? 1.25f : 0.75f), 52.f, dragCeil ? 2.5f : 1.5f);
+            juce::Path tri; tri.addTriangle ((float) x0 - 12, cy - 5, (float) x0 - 12, cy + 5, (float) x0 - 5, cy); g.fillPath (tri);
+        }
         g.setFont (font (11)); g.setColour (ui::dim());
         for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
     }
-    float ml = 0, mr = 0, gr = 0;
+    // arrastrar en el medidor = mover el CEILING (si el clipper estaba apagado, se enciende)
+    bool overMeter (juce::Point<int> p) const { return meterArea().expanded (14, 8).withWidth (70).contains (p); }
+    void setCeilFromY (int y)
+    {
+        const auto m = meterArea(); const float db = juce::jlimit (-60.f, 0.f, -60.f + 60.f * (float) (m.getBottom() - y) / (float) m.getHeight());
+        if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->setValueNotifyingHost (q->convertTo0to1 (db));
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! overMeter (e.getPosition())) { ModuleCard::mouseDown (e); return; }
+        dragCeil = true; if (! clipB.getToggleState()) clipB.setToggleState (true, juce::sendNotification);
+        if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->beginChangeGesture(); setCeilFromY (e.y); repaint();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragCeil) { setCeilFromY (e.y); repaint(); } else ModuleCard::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (dragCeil) { dragCeil = false; if (auto* q = proc.param (slot.type, slot.inst, "ceil")) q->endChangeGesture(); repaint(); } else ModuleCard::mouseUp (e); }
+    void mouseMove (const juce::MouseEvent& e) override { if (overMeter (e.getPosition())) setMouseCursor (juce::MouseCursor::UpDownResizeCursor); else ModuleCard::mouseMove (e); }
+    float ml = 0, mr = 0, gr = 0; bool dragCeil = false;
 private:
     PowerButton clipB; std::unique_ptr<BA> clipAtt; juce::TextButton modeB[3];
 };
