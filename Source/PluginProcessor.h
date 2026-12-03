@@ -76,7 +76,8 @@ public:
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
     struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
     SpecFifo silkFifo[rack::kInstances], sweetFifo[rack::kInstances], sweetPreFifo[rack::kInstances];
-    std::atomic<int> sweetWatch { -1 };   // instancia de Sweet Trick cuyo analizador está abierto
+    std::atomic<int> sweetWatch { -1 };
+    std::atomic<float> sweetDyn[rack::kInstances][6] {};   // dB que suma ahora la parte dinámica de cada banda   // instancia de Sweet Trick cuyo analizador está abierto
     dn::SweetSettings sweetSettings (int inst) const;
     std::atomic<int> silkWatch { -1 };   // instancia de Silk cuyo espectro se está mostrando
 
@@ -90,7 +91,7 @@ private:
     juce::ValueTree captureState();
     void restoreState (const juce::ValueTree&);
 
-    static constexpr int kMaxP = 48;
+    static constexpr int kMaxP = 64;
     std::atomic<float>* P[rack::kTypes][rack::kInstances][kMaxP] {};
     float v (rack::Type t, int i, int p) const { auto* a = P[(int) t][i][p]; return a ? a->load() : 0.f; }
     void processSlot (const rack::Slot&, float* L, float* R, int n, double bpm);

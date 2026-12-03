@@ -294,6 +294,20 @@ int main()
         AnalogDoubler c; c.prepare (FS); c.setMix (100); c.reset(); auto m = noise (96000, .2f), mr = m, m0 = m; runBlocks (c, m, mr); const double lv = rmsDb (m, 24000, m.size()) - rmsDb (m0, 24000, m0.size());
         CHECK (std::fabs (lv) < 3, "Doubler MIX 100%%: nivel %+.2f dB respecto a la voz", lv);
     }
+
+    {   // SWEET EQ DINÁMICO: la banda baja solo cuando SU zona suena fuerte
+        auto dyn = [&] (double f, float amp, bool autoThr) { SweetTrick t; t.prepare (FS); t.setAmount (0); SweetSettings Q; Q.b[0] = { true, 0, 3000, 0, 1.5f, true, -6, -30 }; Q.autoThr = autoThr; t.setEq (Q); t.reset();
+            auto a = sine (FS, f, amp, 2.0), b = a, x = a; runBlocks (t, a, b, 128); return rmsDb (a, 72000, a.size()) - rmsDb (x, 72000, x.size()); };
+        const double loud = dyn (3000, 0.3f, false), quiet = dyn (3000, 0.003f, false), other = dyn (300, 0.3f, false);
+        CHECK (std::fabs (loud + 6) < 0.6 && std::fabs (quiet) < 0.3 && std::fabs (other) < 0.5, "Sweet EQ dinámico (Bell 3 kHz, RANGE −6, umbral −30): 3 kHz fuerte %+.2f · 3 kHz suave %+.2f · 300 Hz fuerte %+.2f dB", loud, quiet, other);
+        // umbral AUTO: un nivel constante no dispara (se aprende como «normal»); un pico de 12 dB sobre lo habitual sí
+        SweetTrick t; t.prepare (FS); t.setAmount (0); SweetSettings Q; Q.b[0] = { true, 0, 3000, 0, 1.5f, true, -6, -30 }; Q.autoThr = true; t.setEq (Q); t.reset();
+        auto a = sine (FS, 3000, 0.05f, 8.0); for (size_t i = (size_t) (6 * FS); i < a.size(); ++i) a[i] *= 4.f; auto b = a, x = a; runBlocks (t, a, b, 128);
+        const double steady = rmsDb (a, (size_t) (5 * FS), (size_t) (6 * FS)) - rmsDb (x, (size_t) (5 * FS), (size_t) (6 * FS)), peak = rmsDb (a, (size_t) (6.2 * FS), (size_t) (6.8 * FS)) - rmsDb (x, (size_t) (6.2 * FS), (size_t) (6.8 * FS));
+        CHECK (std::fabs (steady) < 0.8 && peak < -3, "Sweet EQ dinámico AUTO: nivel habitual %+.2f dB · pico +12 dB %+.2f dB", steady, peak);
+        double mj = 0; float pv = 0; for (size_t i = 1; i < a.size(); ++i) { mj = std::max (mj, (double) std::fabs (a[i] - pv)); pv = a[i]; }
+        CHECK (mj < 0.33, "Sweet EQ dinámico sin clics al actuar (salto máx %.3f, máx natural %.3f)", mj, 0.2 * 2 * 3.14159 * 3000 / FS);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }

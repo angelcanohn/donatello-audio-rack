@@ -17,7 +17,13 @@ public:
     {
         setWantsKeyboardFocus (true);
         closeB.setButtonText ("X"); closeB.onClick = [this] { if (onClose) onClose(); }; addAndMakeVisible (closeB);
-        for (auto* k : { &fK, &gK, &qK, &lcK, &hcK, &mixK }) addAndMakeVisible (k);
+        for (auto* k : { &fK, &gK, &qK, &lcK, &hcK, &mixK, &rngK, &thrK, &atkK, &relK }) addAndMakeVisible (k);
+        addAndMakeVisible (dynOn); addAndMakeVisible (autoB);
+        autoB.setButtonText ("AUTO"); autoB.setClickingTogglesState (true); autoB.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); autoB.setColour (juce::TextButton::textColourOnId, col);
+        autoB.setTooltip (juce::String::fromUTF8 ("Umbral automático: cada banda aprende el nivel habitual de su zona y actúa solo en los picos"));
+        autoA = std::make_unique<BA> (proc.apvts, rack::pid (T, inst, "dAuto"), autoB);
+        atkA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dAtk"), atkK); relA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dRel"), relK);
+        setupKnob (atkK, col, [] (double v) { return juce::String (v, v < 10 ? 1 : 0); }, true); setupKnob (relK, col, [] (double v) { return juce::String (juce::roundToInt (v)); }, true);
         for (auto* c : { &typeC, &lcSlC, &hcSlC }) addAndMakeVisible (c);
         typeC.addItemList ({ "Bell", "Low Shelf", "High Shelf", "Notch" }, 1); lcSlC.addItemList (rack::echoTimes (5), 1); hcSlC.addItemList (rack::echoTimes (5), 1);
         addAndMakeVisible (bandOn); addAndMakeVisible (lcOn); addAndMakeVisible (hcOn);
@@ -43,6 +49,9 @@ public:
         const int cx = st.getX() + 420;
         lcOn.setBounds (cx, top + 8, 24, 24); lcK.setBounds (cx + 28, top - 6, kw, kw); lcSlC.setBounds (cx + 96, top + 10, 98, 24);
         hcOn.setBounds (cx + 220, top + 8, 24, 24); hcK.setBounds (cx + 248, top - 6, kw, kw); hcSlC.setBounds (cx + 316, top + 10, 98, 24);
+        const int dx = cx + 444;   // DINÁMICO
+        dynOn.setBounds (dx, top + 8, 24, 24); rngK.setBounds (dx + 30, top - 6, kw, kw); thrK.setBounds (dx + 100, top - 6, kw, kw); autoB.setBounds (dx + 172, top + 10, 56, 24);
+        atkK.setBounds (dx + 236, top - 6, kw, kw); relK.setBounds (dx + 306, top - 6, kw, kw);
         mixK.setBounds (st.getRight() - 84, top - 6, kw, kw);
     }
     void paint (juce::Graphics& g) override
@@ -50,15 +59,17 @@ public:
         g.fillAll (juce::Colours::black.withAlpha (0.62f));
         const auto pn = panel().toFloat(); g.setColour (juce::Colour (0xff131417)); g.fillRoundedRectangle (pn, 14); g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (pn, 14, 1.2f);
         g.setColour (ui::text()); g.setFont (font (20, true)); g.drawText ("SWEET TRICK  " + juce::String::fromUTF8 ("·") + "  EQ", pn.withHeight (56).reduced (24, 0), juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Doble clic: crear banda · Arrastrar: frecuencia/ganancia · Rueda: Q · Clic derecho: tipo · Esc para cerrar"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
+        g.setColour (ui::dim()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Doble clic: crear banda · Arrastrar: frecuencia/ganancia · Rueda: Q · Clic derecho: tipo / dinámico · Esc para cerrar"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
         paintGraph (g);
         // franja inferior
         const auto st = strip().toFloat(); g.setColour (juce::Colour (0xff0d0e11)); g.fillRoundedRectangle (st, 10);
         g.setFont (font (11, true));
         auto hdr = [&] (const juce::String& s, float x, float w, juce::Colour c) { g.setColour (c); g.drawText (s, juce::Rectangle<float> (x, st.getY() + 6, w, 14), juce::Justification::centredLeft); };
         hdr ("BANDA " + juce::String (sel + 1), st.getX() + 12, 140, bandCol (sel));
-        g.setColour (ui::dim()); g.setFont (font (10)); for (auto [k, t] : { std::pair<juce::Slider*, const char*> { &fK, "FREQ" }, { &gK, "GAIN" }, { &qK, "Q" }, { &lcK, "LOW CUT" }, { &hcK, "HIGH CUT" }, { &mixK, "PULTEC MIX" } })
+        g.setColour (ui::dim()); g.setFont (font (10)); for (auto [k, t] : { std::pair<juce::Slider*, const char*> { &fK, "FREQ" }, { &gK, "GAIN" }, { &qK, "Q" }, { &lcK, "LOW CUT" }, { &hcK, "HIGH CUT" }, { &mixK, "PULTEC MIX" }, { &rngK, "RANGE" }, { &thrK, "THRESHOLD" }, { &atkK, "ATTACK ms" }, { &relK, "RELEASE ms" } })
             g.drawText (t, k->getBounds().toFloat().withY ((float) k->getBottom()).withHeight (14).expanded (20, 0), juce::Justification::centred);
+        hdr (juce::String::fromUTF8 ("DINÁMICO · BANDA ") + juce::String (sel + 1), (float) dynOn.getX(), 200, val (bid (sel, "d")) > 0.5f ? bandCol (sel) : ui::dim());
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawVerticalLine (dynOn.getX() - 14, st.getY() + 10, st.getBottom() - 10);
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawVerticalLine (strip().getX() + 404, st.getY() + 10, st.getBottom() - 10); g.drawVerticalLine (strip().getRight() - 104, st.getY() + 10, st.getBottom() - 10);
     }
     void mouseDown (const juce::MouseEvent& e) override
@@ -135,12 +146,15 @@ private:
     void select (int k)
     {
         sel = juce::jlimit (0, 5, k);
-        fA.reset(); gA.reset(); qA.reset(); tA.reset(); onA.reset();
+        fA.reset(); gA.reset(); qA.reset(); tA.reset(); onA.reset(); rA.reset(); thA.reset(); dA.reset();
         const auto c = bandCol (sel);
         fA = std::make_unique<SA> (proc.apvts, bid (sel, "f"), fK); gA = std::make_unique<SA> (proc.apvts, bid (sel, "g"), gK); qA = std::make_unique<SA> (proc.apvts, bid (sel, "q"), qK);
         setupKnob (fK, c, shortHz, true); setupKnob (gK, c, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1); }, true, true); setupKnob (qK, c, [] (double v) { return juce::String (v, 2); }, true);
         tA = std::make_unique<CA> (proc.apvts, bid (sel, "t"), typeC); onA = std::make_unique<BA> (proc.apvts, bid (sel, "on"), bandOn);
-        bandOn.col = c; repaint();
+        rA.reset(); thA.reset(); dA.reset();
+        rA = std::make_unique<SA> (proc.apvts, bid (sel, "r"), rngK); thA = std::make_unique<SA> (proc.apvts, bid (sel, "th"), thrK); dA = std::make_unique<BA> (proc.apvts, bid (sel, "d"), dynOn);
+        setupKnob (rngK, c, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1); }, true, true); setupKnob (thrK, c, [] (double v) { return juce::String (v, 0); }, true);
+        bandOn.col = c; dynOn.col = c; dynOn.onStateChange = [this] { repaint(); }; repaint();
     }
     // −1 nada · 0–5 bandas · 6 LOW CUT · 7 HIGH CUT
     int hit (juce::Point<float> p) const
@@ -159,8 +173,9 @@ private:
         {
             const int t = juce::roundToInt (val (bid (h, "t"))); const char* nm[4] = { "Bell", "Low Shelf", "High Shelf", "Notch" };
             for (int i = 0; i < 4; ++i) m.addItem (1 + i, nm[i], true, i == t);
-            m.addSeparator(); m.addItem (10, "Quitar banda");
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sp, h] (int r) { if (! sp) return; if (r >= 1 && r <= 4) sp->setNow (sp->bid (h, "t"), (float) (r - 1)); if (r == 10) sp->setNow (sp->bid (h, "on"), 0); sp->repaint(); });
+            m.addSeparator(); m.addItem (11, juce::String::fromUTF8 ("Dinámica"), true, val (bid (h, "d")) > 0.5f); m.addItem (10, "Quitar banda");
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sp, h] (int r) { if (! sp) return; if (r >= 1 && r <= 4) sp->setNow (sp->bid (h, "t"), (float) (r - 1)); if (r == 10) sp->setNow (sp->bid (h, "on"), 0);
+                if (r == 11) sp->setNow (sp->bid (h, "d"), sp->val (sp->bid (h, "d")) > 0.5f ? 0.f : 1.f); sp->repaint(); });
         }
         else
         {
@@ -173,7 +188,7 @@ private:
 
     void timerCallback() override
     {
-        proc.sweetWatch = inst;
+        proc.sweetWatch = inst; thrK.setEnabled (! autoB.getToggleState()); thrK.setAlpha (autoB.getToggleState() ? 0.35f : 1.f);
         pull (proc.sweetFifo[inst], ring, rp, spec); pull (proc.sweetPreFifo[inst], ringPre, rpPre, specPre);
         repaint (graph().expanded (6).toNearestInt());
     }
@@ -226,9 +241,25 @@ private:
             for (float x = r.getX(); x <= r.getRight(); x += 3.f) { const float y = db2y ((float) dn::SweetTrick::bandDb (b, x2f (x))); if (x == r.getX()) { p.startNewSubPath (x, y); fl.startNewSubPath (x, db2y (0)); } p.lineTo (x, y); fl.lineTo (x, y); }
             fl.lineTo (r.getRight(), db2y (0)); fl.closeSubPath(); g.setColour (c.withAlpha (k == sel ? 0.16f : 0.07f)); g.fillPath (fl); g.setColour (c.withAlpha (0.45f)); g.strokePath (p, juce::PathStrokeType (1.f));
         }
-        // curva total (idéntica al DSP)
-        juce::Path tot; for (float x = r.getX(); x <= r.getRight(); x += 2.f) { const float y = db2y ((float) dn::SweetTrick::totalDb (S, x2f (x))); x == r.getX() ? tot.startNewSubPath (x, y) : tot.lineTo (x, y); }
-        glowStroke (g, tot, col, 2.4f, 12);
+        // zona dinámica de cada banda: entre su ganancia fija y fija + RANGE
+        bool anyDyn = false; auto live = S;
+        for (int k = 0; k < 6; ++k)
+        {
+            auto b = S.b[(size_t) k]; if (! b.on || ! b.dyn || b.type == 3) continue; anyDyn = true; const auto c = bandCol (k);
+            live.b[(size_t) k].g += proc.sweetDyn[inst][k].load();
+            juce::Path z; auto b2 = b; b2.g += b.range;
+            for (float x = r.getX(); x <= r.getRight(); x += 3.f) { const float y = db2y ((float) dn::SweetTrick::bandDb (b, x2f (x))); x == r.getX() ? z.startNewSubPath (x, y) : z.lineTo (x, y); }
+            for (float x = r.getRight(); x >= r.getX(); x -= 3.f) z.lineTo (x, db2y ((float) dn::SweetTrick::bandDb (b2, x2f (x))));
+            z.closeSubPath(); g.setColour (c.withAlpha (0.13f)); g.fillPath (z);
+            juce::Path e; for (float x = r.getX(); x <= r.getRight(); x += 3.f) { const float y = db2y ((float) dn::SweetTrick::bandDb (b2, x2f (x))); x == r.getX() ? e.startNewSubPath (x, y) : e.lineTo (x, y); }
+            const float dl[2] = { 4, 4 }; juce::PathStrokeType (1.f).createDashedStroke (e, e, dl, 2); g.setColour (c.withAlpha (0.6f)); g.fillPath (e);
+        }
+        // curva total (idéntica al DSP); con bandas dinámicas: la fija tenue y la que suena ahora brillante
+        juce::Path tot, now;
+        for (float x = r.getX(); x <= r.getRight(); x += 2.f) { const float f = x2f (x), y = db2y ((float) dn::SweetTrick::totalDb (S, f)); x == r.getX() ? tot.startNewSubPath (x, y) : tot.lineTo (x, y);
+            if (anyDyn) { const float y2 = db2y ((float) dn::SweetTrick::totalDb (live, f)); x == r.getX() ? now.startNewSubPath (x, y2) : now.lineTo (x, y2); } }
+        if (anyDyn) { g.setColour (col.withAlpha (0.35f)); g.strokePath (tot, juce::PathStrokeType (1.2f)); glowStroke (g, now, col, 2.4f, 12); }
+        else glowStroke (g, tot, col, 2.4f, 12);
         // puntos
         for (int c = 0; c < 2; ++c)
         {
@@ -240,8 +271,9 @@ private:
         {
             if (! S.b[(size_t) k].on) continue; const auto n = node (k); const auto c = bandCol (k); const float rr = k == sel ? 11.f : 9.f;
             g.setColour (c.withAlpha (0.25f)); g.fillEllipse (n.x - rr - 4, n.y - rr - 4, (rr + 4) * 2, (rr + 4) * 2);
+            if (S.b[(size_t) k].dyn) { g.setColour (c); juce::Path ring; ring.addEllipse (n.x - rr - 6, n.y - rr - 6, (rr + 6) * 2, (rr + 6) * 2); const float dl[2] = { 3, 3 }; juce::PathStrokeType (1.4f).createDashedStroke (ring, ring, dl, 2); g.fillPath (ring); }
             g.setColour (c); g.fillEllipse (n.x - rr, n.y - rr, rr * 2, rr * 2); g.setColour (juce::Colours::black); g.setFont (font (11, true)); g.drawText (juce::String (k + 1), juce::Rectangle<float> (n.x - rr, n.y - rr, rr * 2, rr * 2), juce::Justification::centred);
-            if (k == sel || hover == k || drag == k) { const auto& b = S.b[(size_t) k]; label (g, hzFmt (b.f) + (b.type == 3 ? juce::String() : "  " + juce::String (b.g, 1) + " dB") + "  Q " + juce::String (b.q, 2), n.translated (0, n.y < r.getCentreY() ? 26.f : -26.f)); }
+            if (k == sel || hover == k || drag == k) { const auto& b = S.b[(size_t) k]; label (g, hzFmt (b.f) + (b.type == 3 ? juce::String() : "  " + juce::String (b.g, 1) + " dB") + "  Q " + juce::String (b.q, 2) + (b.dyn ? juce::String::fromUTF8 ("  · DYN ") + (b.type == 3 ? juce::String() : juce::String (b.range, 1) + " dB") : juce::String()), n.translated (0, n.y < r.getCentreY() ? 26.f : -26.f)); }
         }
         g.restoreState();
     }
@@ -252,6 +284,7 @@ private:
     }
 
     DonatelloRackProcessor& proc; int inst; std::function<void()> onClose; juce::Colour col { 0xfff59e0b };
+    juce::Slider rngK, thrK, atkK, relK; juce::TextButton autoB; PowerButton dynOn { juce::Colour (0xfff59e0b) }; std::unique_ptr<SA> rA, thA, atkA, relA; std::unique_ptr<BA> dA, autoA;
     juce::TextButton closeB; juce::Slider fK, gK, qK, lcK, hcK, mixK; juce::ComboBox typeC, lcSlC, hcSlC; PowerButton bandOn { juce::Colour (0xfff59e0b) }, lcOn { juce::Colours::white }, hcOn { juce::Colours::white };
     std::unique_ptr<SA> fA, gA, qA, lcA, hcA, mixA; std::unique_ptr<CA> tA, lcSlA, hcSlA; std::unique_ptr<BA> onA, lcOnA, hcOnA;
     int sel = 0, drag = -1, hover = -1; bool dragged = false; juce::Point<float> fine0;

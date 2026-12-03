@@ -7,8 +7,12 @@
 
 namespace dn {
 
-struct SweetBand { bool on = false; int type = 0; float f = 1000, g = 0, q = 1; };   // type: 0 Bell · 1 Low Shelf · 2 High Shelf · 3 Notch
-struct SweetSettings { float amt = 0.5f; bool lcOn = false; float lc = 80; int lcSl = 1; bool hcOn = false; float hc = 16000; int hcSl = 1; std::array<SweetBand, 6> b {}; };
+// type: 0 Bell · 1 Low Shelf · 2 High Shelf · 3 Notch
+// DINÁMICO (dyn): la banda escucha solo su zona (detector propio) y suma RANGE dB cuando esa zona pasa del umbral
+//   (proporcional: todo el RANGE a 12 dB por encima). Umbral AUTO = nivel habitual de esa zona (media de ~3 s) + 3 dB.
+struct SweetBand { bool on = false; int type = 0; float f = 1000, g = 0, q = 1; bool dyn = false; float range = -6, thr = -24; };
+struct SweetSettings { float amt = 0.5f; bool lcOn = false; float lc = 80; int lcSl = 1; bool hcOn = false; float hc = 16000; int hcSl = 1; std::array<SweetBand, 6> b {};
+                       float atk = 10, rel = 120; bool autoThr = true; };
 
 class SweetTrick
 {
@@ -91,6 +95,7 @@ public:
                 for (int k = 0; k < nc[0]; ++k) { l = cutF[0][k].process (l); if (R) r = cutF[1][k].process (r); }
                 for (int b = 0; b < 6; ++b) { l = f[0][b].process (l); if (R) r = f[1][b].process (r); }
                 l *= comp; r *= comp;
+                if (nd) { const float m = 0.5f * (l + (R ? r : l)); for (int k = 0; k < nd; ++k) { const int b = dact[k]; const float a = std::fabs (det[b].process (m)); env[b] += (a - env[b]) * (a > env[b] ? atkK : relK); } }
                 for (int k = 0; k < nb; ++k) { const int b = act[k]; l = eqF[0][b].process (l); if (R) r = eqF[1][b].process (r); }
                 for (int k = 0; k < nc[1]; ++k) { l = cutF[0][4 + k].process (l); if (R) r = cutF[1][4 + k].process (r); }
                 L[i] = l; if (R) R[i] = r;
@@ -108,15 +113,34 @@ private:
     int stepEq (float bT)
     {
         const float k = 1.f - std::exp (-32.f / (0.025f * (float) fs));      // ~25 ms
-        int nb = 0;
+        int nb = 0; nd = 0;
+        atkK = 1.f - std::exp (-1.f / (clampf (eq.atk, 0.5f, 200.f) * 0.001f * (float) fs)); relK = 1.f - std::exp (-1.f / (clampf (eq.rel, 5.f, 3000.f) * 0.001f * (float) fs));
+        const float ltK = 1.f - std::exp (-32.f / (3.f * (float) fs));
         for (int b = 0; b < kEq; ++b)
         {
             auto& S = bs[b]; const auto& P = eq.b[(size_t) b];
             const bool want = bT > 0.5f && P.on && P.type == S.type;              // al cambiar de tipo: se apaga, cambia y vuelve
             S.fade += ((want ? 1.f : 0.f) - S.fade) * k; if (S.fade < 1e-4f && P.type != S.type) { S.type = P.type; S.lf = std::log (std::max (10.f, P.f)); S.q = P.q; eqF[0][b].reset(); eqF[1][b].reset(); }
-            if (S.fade < 1e-4f && ! want) { S.fade = 0; continue; }
+            if (S.fade < 1e-4f && ! want) { S.fade = 0; dynOff[b] = 0; S.dfade = 0; env[b] = 0; continue; }
             S.lf += (std::log (std::max (10.f, P.f)) - S.lf) * k; S.g += (P.g - S.g) * k; S.q += (P.q - S.q) * k;
-            const auto c = bandCoefs (S.type, std::exp (S.lf), (S.type == 3 ? -30.0 : S.g) * S.fade, S.q, fs); eqF[0][b].c = c; eqF[1][b].c = c; act[nb++] = b;
+            // dinámico: detector de la zona de la banda → cuánto del RANGE se aplica ahora (0…1)
+            S.dfade += ((P.dyn ? 1.f : 0.f) - S.dfade) * k; float dOff = 0;
+            if (S.dfade > 1e-4f)
+            {
+                const double fc = std::exp ((double) S.lf);
+                det[b].c = S.type == 1 ? makeBiquad (BqType::LowPass, std::min (fc * 1.2, fs * 0.45), fs, 0.7071, 0) : S.type == 2 ? makeBiquad (BqType::HighPass, std::min (fc * 0.85, fs * 0.45), fs, 0.7071, 0)
+                                       : makeBiquad (BqType::BandPass, std::min (fc, fs * 0.45), fs, std::max (0.5, (double) S.q), 0);
+                dact[nd++] = b;
+                const float eDb = (float) gainToDb (env[b] + 1e-9f);
+                if (eDb > -70.f) lt[b] += (eDb - lt[b]) * ltK;
+                const float th = eq.autoThr ? lt[b] + 3.f : P.thr, amt = clampf ((eDb - th) / 12.f, 0.f, 1.f);
+                S.r += (P.range - S.r) * k;
+                dOff = (S.type == 3 ? 1.f : S.r) * amt * S.dfade;                     // Notch: la profundidad sigue al detector
+            }
+            else { S.dfade = 0; env[b] = 0; det[b].reset(); }
+            dynOff[b] = S.type == 3 ? 0.f : dOff;
+            const double gEff = S.type == 3 ? (P.dyn ? -30.0 * (double) dOff - 30.0 * (1.0 - (double) S.dfade) : -30.0) : (double) S.g + dOff;
+            const auto c = bandCoefs (S.type, std::exp (S.lf), gEff * S.fade, S.q, fs); eqF[0][b].c = c; eqF[1][b].c = c; act[nb++] = b;
         }
         for (int c = 0; c < 2; ++c)
         {
@@ -132,7 +156,11 @@ private:
         }
         return nb;
     }
-    struct BandState { float fade = 0, lf = 6.9f, g = 0, q = 1; int type = 0; };
+    struct BandState { float fade = 0, lf = 6.9f, g = 0, q = 1, dfade = 0, r = -6; int type = 0; };
+    Biquad det[kEq]; float env[kEq] {}, lt[kEq] { -40, -40, -40, -40, -40, -40 }; int dact[kEq] {}, nd = 0; float atkK = 0.002f, relK = 0.0002f;
+public:
+    float dynOff[kEq] {};                                                         // dB que la parte dinámica suma ahora a cada banda (para la gráfica)
+private:
     struct CutState { float fade = 0, lf = 4.4f; int sl = 1; };
     SweetSettings eq; BandState bs[kEq]; CutState cs[2]; int act[kEq] {}, nc[2] {}; float byp = 1;
     std::array<std::array<Biquad, kEq>, 2> eqF; std::array<std::array<Biquad, 8>, 2> cutF;

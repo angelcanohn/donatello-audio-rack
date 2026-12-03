@@ -169,7 +169,9 @@ dn::SweetSettings DonatelloRackProcessor::sweetSettings (int i) const
 {
     const auto t = Type::Sweet; dn::SweetSettings S; S.amt = v (t, i, 1) / 100.f;
     S.lcOn = v (t, i, 2) > 0.5f; S.lc = v (t, i, 3); S.lcSl = juce::roundToInt (v (t, i, 4)); S.hcOn = v (t, i, 5) > 0.5f; S.hc = v (t, i, 6); S.hcSl = juce::roundToInt (v (t, i, 7));
-    for (int k = 0; k < 6; ++k) { auto& b = S.b[(size_t) k]; const int o = 8 + k * 5; b.on = v (t, i, o) > 0.5f; b.type = juce::roundToInt (v (t, i, o + 1)); b.f = v (t, i, o + 2); b.g = v (t, i, o + 3); b.q = v (t, i, o + 4); }
+    for (int k = 0; k < 6; ++k) { auto& b = S.b[(size_t) k]; const int o = 8 + k * 5; b.on = v (t, i, o) > 0.5f; b.type = juce::roundToInt (v (t, i, o + 1)); b.f = v (t, i, o + 2); b.g = v (t, i, o + 3); b.q = v (t, i, o + 4);
+                                  const int d = 38 + k * 3; b.dyn = v (t, i, d) > 0.5f; b.range = v (t, i, d + 1); b.thr = v (t, i, d + 2); }
+    S.atk = v (t, i, 56); S.rel = v (t, i, 57); S.autoThr = v (t, i, 58) > 0.5f;
     return S;
 }
 
@@ -194,6 +196,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             if (sweetWatch.load() == i) sweetPreFifo[i].push (L, R, n);
             sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].setEq (sweetSettings (i)); sweet[i].process (L, R, n);
             if (sweetWatch.load() == i) sweetFifo[i].push (L, R, n);
+            for (int k = 0; k < 6; ++k) sweetDyn[i][k] = sweet[i].dynOff[k];
             break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
