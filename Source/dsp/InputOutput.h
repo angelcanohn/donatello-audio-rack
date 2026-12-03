@@ -60,29 +60,33 @@ private:
 class OutputStage
 {
 public:
-    void prepare (double sampleRate) { fs = sampleRate; g.setTime (0.03, fs); g.v = 1; cS.setTime (0.03, fs); relK = (float) (1.0 - std::exp (-1.0 / (0.08 * fs))); for (auto& w : wS) w.setTime (0.02, fs); reset(); }
-    void reset() { for (auto& c : st) c = {}; env = 0; }
+    void prepare (double sampleRate) { fs = sampleRate; g.setTime (0.03, fs); g.v = 1; cS.setTime (0.03, fs); relK = (float) (1.0 - std::exp (-1.0 / (0.08 * fs))); for (auto& w : wS) w.setTime (0.01, fs); reset(); }
+    void reset() { for (auto& c : st) c = {}; env = 0; cS.v = cT; }
     void set (float gainDb, bool on_, bool clipOn = false, int mode = 0, float ceilDb = -0.3f)
-    { gT = on_ ? (float) dbToGain (gainDb) : 1.f; clip = on_ && clipOn; cMode = std::max (0, std::min (2, mode)); cT = (float) dbToGain (clampf (ceilDb, -24.f, 0.f)); }
+    { gT = on_ ? (float) dbToGain (gainDb) : 1.f; clip = on_ && clipOn; cMode = std::max (0, std::min (2, mode)); cT = (float) dbToGain (clampf (ceilDb, -24.f, 0.f));
+      bool idle = true; for (auto& w : wS) if (w.v > 1e-5f) idle = false; if (idle) cS.v = cT; }   // apagado: el techo salta directo al valor (no hay que suavizar nada)
     void process (float* L, float* R, int n, float& peakL, float& peakR)
     {
         float pl = 0, pr = 0, gr = 0;
         for (int i = 0; i < n; ++i)
         {
             const float gg = g.next (gT); float l = L[i] * gg, r = R ? R[i] * gg : 0.f;
-            float w[3]; bool any = false; for (int m = 0; m < 3; ++m) { w[m] = wS[m].next (clip && cMode == m ? 1.f : 0.f); if (w[m] < 1e-5f) { w[m] = 0; wS[m].v = 0; } else any = true; }
+            float w[3]; bool any = false; for (int m = 0; m < 3; ++m) { w[m] = wS[m].next (clip && cMode == m ? 1.f : 0.f); if (w[m] < 1e-5f) { w[m] = 0; wS[m].v = 0; } else { if (w[m] > 0.9995f) { w[m] = 1; wS[m].v = 1; } any = true; } }
             if (any)
             {
                 const float c = cS.next (cT); float yl = 0, yr = 0, wsum = 0;
                 float lg = 1; if (w[2] > 0) { const float a = std::max (std::fabs (l), std::fabs (r)) / (c * 0.98f); env = a > env ? a : env + (a - env) * relK; lg = env > 1.f ? 1.f / env : 1.f; }
+                // reducción real (curva estática, sin el retardo del antialiasing): solo cuenta lo que pasa del techo
+                const float pk = std::max (std::fabs (l), std::fabs (r));
                 for (int m = 0; m < 3; ++m) if (w[m] > 0)
                 {
                     const float k = m == 2 ? lg : 1.f;
                     yl += w[m] * c * adaa (st[m * 2], l * k / c, m == 0); if (R) yr += w[m] * c * adaa (st[m * 2 + 1], r * k / c, m == 0); wsum += w[m];
+                    const double u = pk * k / c, y = m == 0 ? std::fabs (fSoft (u)) : std::fabs (fHard (u));
+                    if (pk > 1e-6f) { const float d = (float) gainToDb (pk / std::max (1e-9, y * c)); if (d > 0.01f) gr = std::max (gr, d * w[m]); }
                 }
-                const float dl = std::fabs (l), dr = std::fabs (r);
                 l = l * (1.f - wsum) + yl; if (R) r = r * (1.f - wsum) + yr;
-                const float o = std::max (dl, dr), p = std::max (std::fabs (l), R ? std::fabs (r) : 0.f); if (o > 1e-6f && p > 1e-9f && o > p) gr = std::max (gr, (float) gainToDb (o / p));
+                { const float lim = c + (1.f - wsum) * std::max (0.f, pk - c); l = clampf (l, -lim, lim); r = clampf (r, -lim, lim); }   /* al encender, el techo entra con el fundido (sin clic) */   // techo absoluto (corrige el leve sobrepaso del antialiasing)
             }
             else for (auto& s : st) { s.x1 = 0; s.F1 = 0; }
             L[i] = l; pl = std::max (pl, std::fabs (l)); if (R) { R[i] = r; pr = std::max (pr, std::fabs (r)); }
@@ -97,11 +101,17 @@ public:
     static double FHard (double u) { const double a = std::fabs (u); return a <= 1 ? 0.5 * u * u : a - 0.5; }
 private:
     struct Adaa { double x1 = 0, F1 = 0; };
+    // ADAA solo sobre el RESIDUO (curva − identidad): por debajo del techo el residuo es 0 y la señal sale idéntica,
+    // sin el filtrado de media muestra que el ADAA aplicaría a toda la señal. Solo la parte recortada se antialiasa.
+    static double rSoft (double u) { return fSoft (u) - u; }  static double RSoft (double u) { return FSoft (u) - 0.5 * u * u; }
+    static double rHard (double u) { return fHard (u) - u; }  static double RHard (double u) { return FHard (u) - 0.5 * u * u; }
     static float adaa (Adaa& s, float x, bool soft)
     {
-        const double F = soft ? FSoft (x) : FHard (x), d = (double) x - s.x1;
-        const double y = std::fabs (d) < 1e-5 ? (soft ? fSoft (0.5 * (x + s.x1)) : fHard (0.5 * (x + s.x1))) : (F - s.F1) / d;
-        s.x1 = x; s.F1 = F; return (float) y;
+        const double F = soft ? RSoft (x) : RHard (x), d = (double) x - s.x1;
+        double res;
+        if (F == 0.0 && s.F1 == 0.0) res = 0.0;                                                   // ambas muestras bajo el techo
+        else res = std::fabs (d) < 1e-5 ? (soft ? rSoft (0.5 * (x + s.x1)) : rHard (0.5 * (x + s.x1))) : (F - s.F1) / d;
+        s.x1 = x; s.F1 = F; return (float) (x + res);
     }
     double fs = 48000; Smooth g, cS, wS[3]; float gT = 1, cT = 0.966f, env = 0, relK = 0.0003f, lastGR = 0; bool clip = false; int cMode = 0; Adaa st[6];
 };

@@ -326,6 +326,20 @@ int main()
         for (size_t i = 24000; i < c.size(); ++i) { if (i > 24000) mj = std::max (mj, (double) std::fabs (c[i] - pv)); pv = c[i]; }
         CHECK (mj < 0.2, "OUTPUT clipper al activarse: salto máx %.3f (natural %.3f)", mj, 1.6 * 2 * 3.14159 * 150 / FS);
     }
+
+    {   // OUTPUT clipper encendido pero la señal por debajo del techo: sale idéntica y no marca reducción
+        for (int m = 0; m < 3; ++m)
+        {
+            OutputStage o; o.prepare (FS); o.set (0, true, true, m, -12); o.reset(); auto a = noise (48000, 0.05f), b = a, x = a; float pl, pr, grMax = 0;   // ruido a ≈ −32 dBFS de pico, techo −12
+            for (size_t i = 0; i < a.size(); i += 128) { o.process (a.data() + i, b.data() + i, (int) std::min ((size_t) 128, a.size() - i), pl, pr); grMax = std::max (grMax, o.getGRDb()); }
+            double d = 0; for (size_t i = 4800; i < a.size(); ++i) d = std::max (d, (double) std::fabs (a[i] - x[i]));
+            const char* nm[3] = { "SOFT", "HARD", "LIMIT" };
+            CHECK (d < 1e-6 && grMax < 0.01f, "OUTPUT clipper %s bajo el techo: señal idéntica (dif %g), reducción marcada %.2f dB", nm[m], d, grMax);
+        }
+        OutputStage o; o.prepare (FS); o.set (0, true, true, 1, -12); o.reset(); auto a = sine (FS, 100, (float) dbToGain (-6), 1.0), b = a; float pl, pr, g2 = 0;
+        for (size_t i = 0; i < a.size(); i += 128) { o.process (a.data() + i, b.data() + i, (int) std::min ((size_t) 128, a.size() - i), pl, pr); if (i > 4800) g2 = std::max (g2, o.getGRDb()); }
+        CHECK (std::fabs (g2 - 6) < 0.3, "OUTPUT clipper HARD: pico −6 dBFS con techo −12 → reducción marcada %.2f dB (esperado 6)", g2);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }
