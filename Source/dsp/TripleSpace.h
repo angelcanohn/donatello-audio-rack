@@ -63,6 +63,7 @@ public:
     {
         fs = sampleRate; dl.assign ((size_t) maxDelaySamples + 4, 0.f); w = 0; sm.setTime (0.06, fs); gs.setTime (0.015, fs);
         hp1.c = makeBiquad (BqType::HighPass, 170, fs, 0.55, 0); hp2.c = makeBiquad (BqType::HighPass, 110, fs, 0.7, 0);
+        dsHp.c = makeBiquad (BqType::HighPass, 4800, fs, 0.7071, 0); dsHp2.c = dsHp.c; dsLp.c = makeBiquad (BqType::LowPass, 4000, fs, 0.7071, 0); dsAtt = onePoleCoef (0.0008, fs); dsRel = onePoleCoef (0.07, fs); dsEnvS = dsEnvB = 0; dsG = 1; dsGA = onePoleCoef (0.001, fs); dsGR = onePoleCoef (0.02, fs);
         mud.c = makeBiquad (BqType::Peaking, 380, fs, 0.8, -2.5); harsh.c = makeBiquad (BqType::Peaking, 3200, fs, 1.1, -1.5); setTone (0); sm.v = 0.1f * (float) fs;
     }
     void setPreDelayMs (float ms) { preT = clampf (ms, 0, 250) / 1000.f * (float) fs; }
@@ -80,6 +81,7 @@ public:
         const float d = sm.next (preT), rp = (float) w - d; int i0 = (int) std::floor (rp); const float fr = rp - (float) i0;
         auto at = [&] (int i) { i %= N; if (i < 0) i += N; return dl[(size_t) i]; };
         float x = at (i0) + (at (i0 + 1) - at (i0)) * fr; w = (w + 1) % N;
+        x = deEss (x);
         x = hp1.process (x); x = hp2.process (x); x = mud.process (x); x = harsh.process (x); x = ls.process (x); x = hs.process (x); x = lp.process (x);
         if (lcF > 20.5f) x = ulc.process (x);
         if (hcF < 19900.f) x = ulp.process (x);
@@ -91,11 +93,44 @@ public:
         if (lcHz != lcF) { lcF = lcHz; ulc.c = makeBiquad (BqType::HighPass, juce_max (20.f, lcF), fs, 0.7071, 0); }
         if (hcHz != hcF) { hcF = hcHz; ulp.c = makeBiquad (BqType::LowPass, std::min ((double) hcF, fs * 0.45), fs, 0.7071, 0); }
     }
+    // DE-ESSER automático del envío: las "s" no alimentan la reverb (la señal seca no pasa por aquí).
+    // Banda sibilante (>4,8 kHz) frente a la señal completa: si la banda domina, se atenúa solo esa banda (máx. −14 dB).
+    inline float deEss (float x)
+    {
+        const float hi = dsHp2.process (dsHp.process (x)), split = x - dsLp.process (x);   // hi: detector · split: banda que se atenúa
+        const float aS = std::abs (hi), aB = std::abs (x);
+        dsEnvS += (aS - dsEnvS) * (aS > dsEnvS ? dsAtt : dsRel); dsEnvB += (aB - dsEnvB) * (aB > dsEnvB ? dsAtt : dsRel);
+        float tg = 1.f; if (dsEnvS > 1e-5f) { const float lim = 0.32f * dsEnvB + 2e-4f; if (dsEnvS > lim) tg = std::max (0.2f, lim / dsEnvS); }
+        dsG += (tg - dsG) * (tg < dsG ? dsGA : dsGR);
+        return x - split * (1.f - dsG);
+    }
+    float deEssGain() const { return dsG; }
     static float wetGain (float amountPct) { const float a = clampf (amountPct / 100.f, 0, 1); return 0.52f * std::pow (a, 1.6f); }
 private:
     double fs = 48000; std::vector<float> dl; int w = 0; float preT = 0, lastTone = 99; Smooth sm, gs;
-    Biquad hp1, hp2, mud, harsh, ls, hs, lp, ulc, ulp; float lcF = 20, hcF = 20000;
+    Biquad hp1, hp2, mud, harsh, ls, hs, lp, ulc, ulp, dsHp, dsHp2, dsLp; float lcF = 20, hcF = 20000, dsAtt = 0.02f, dsRel = 0.0003f, dsEnvS = 0, dsEnvB = 0, dsG = 1, dsGA = 0.02f, dsGR = 0.001f;
     static float juce_max (float a, float b) { return a > b ? a : b; }
+};
+
+// DUCK: mientras la voz suena, la reverb (solo la señal húmeda) baja; al callar vuelve suave según RELEASE.
+class TripleSpaceDucker
+{
+public:
+    void prepare (double sampleRate) { fs = sampleRate; att = onePoleCoef (0.006, fs); envR = onePoleCoef (0.04, fs); env = 0; g = 1; setRelease (400); }
+    void setRelease (float ms) { if (ms != relMs) { relMs = ms; rel = onePoleCoef (clampf (ms, 20, 3000) / 1000.0, fs); } }
+    void setAmount (float pct) { depthDb = clampf (pct, 0, 100) * 0.2f; }   // 100 % → hasta −20 dB
+    // x: nivel de la señal seca (|L|+|R|)/2; devuelve la ganancia para la señal húmeda
+    inline float next (float x)
+    {
+        env += (x - env) * (x > env ? att : envR);        // detector de nivel (pico suavizado)
+        const float db = (float) gainToDb (env + 1e-9f), amt = clampf ((db + 48.f) / 24.f, 0, 1);   // −48 dBFS: empieza · −24 dBFS: profundidad total
+        const float tg = depthDb <= 0 ? 1.f : (float) dbToGain (-depthDb * amt);
+        g += (tg - g) * (tg < g ? att : rel);                                           // baja rápido, se recupera con RELEASE
+        return g;
+    }
+    float gain() const { return g; }
+private:
+    double fs = 48000; float att = 0.003f, envR = 0.0005f, rel = 0.0001f, relMs = -1, env = 0, g = 1, depthDb = 0;
 };
 
 } // namespace dn

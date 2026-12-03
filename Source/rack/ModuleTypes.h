@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -27,23 +27,33 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Preamp,  "pre", "PREAMP 1073", "", 0xffd9674a, 250, false, false,   // retirado (INPUT cumple esa función)
             { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", 20, 70, 1, 40 },
             { "low", "Low", -16, 16, 0.1f, 0 }, { "mid", "Mid", -16, 16, 0.1f, 0 }, { "high", "High", -16, 16, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::PitchFix,"pf", "PITCH FIX", "NOTE TUNE", 0xff5aaee8, 320, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 100 },
+        { Type::PitchFix,"pf", "PITCH FIX", "NOTE TUNE", 0xff5aaee8, 320, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 100 },
             { "speed", "Speed", 0, 100, 0.1f, 60 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 }, { "sens", "Sensitivity", 0, 100, 0.1f, 50 },
             { "trans", "Transition", 0, 100, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Sweet,   "st", "SWEET TRICK", "ANALOG EQ", 0xfff59e0b, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 50 },
+        { Type::Sweet,   "st", "SWEET TRICK", "ANALOG EQ", 0xfff59e0b, 290, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 },
+            { "lcOn", "Low Cut", 0, 1, 1, 0, 1, true }, { "lc", "Low Cut Freq", 20, 1000, 1, 80, 0.4f }, { "lcSl", "Low Cut Slope", 0, 2, 1, 1, 1, false, 5 },
+            { "hcOn", "High Cut", 0, 1, 1, 0, 1, true }, { "hc", "High Cut Freq", 1000, 20000, 10, 16000, 0.4f }, { "hcSl", "High Cut Slope", 0, 2, 1, 1, 1, false, 5 },
+            { "b1on", "Band 1 On", 0, 1, 1, 0, 1, true }, { "b1t", "Band 1 Type", 0, 3, 1, 1, 1, false, 6 }, { "b1f", "Band 1 Freq", 20, 20000, 1, 100, 0.25f }, { "b1g", "Band 1 Gain", -24, 24, 0.01f, 0 }, { "b1q", "Band 1 Q", 0.1f, 18, 0.01f, 0.7, 0.3f },
+            { "b2on", "Band 2 On", 0, 1, 1, 0, 1, true }, { "b2t", "Band 2 Type", 0, 3, 1, 0, 1, false, 6 }, { "b2f", "Band 2 Freq", 20, 20000, 1, 250, 0.25f }, { "b2g", "Band 2 Gain", -24, 24, 0.01f, 0 }, { "b2q", "Band 2 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "b3on", "Band 3 On", 0, 1, 1, 0, 1, true }, { "b3t", "Band 3 Type", 0, 3, 1, 0, 1, false, 6 }, { "b3f", "Band 3 Freq", 20, 20000, 1, 800, 0.25f }, { "b3g", "Band 3 Gain", -24, 24, 0.01f, 0 }, { "b3q", "Band 3 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "b4on", "Band 4 On", 0, 1, 1, 0, 1, true }, { "b4t", "Band 4 Type", 0, 3, 1, 0, 1, false, 6 }, { "b4f", "Band 4 Freq", 20, 20000, 1, 2500, 0.25f }, { "b4g", "Band 4 Gain", -24, 24, 0.01f, 0 }, { "b4q", "Band 4 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "b5on", "Band 5 On", 0, 1, 1, 0, 1, true }, { "b5t", "Band 5 Type", 0, 3, 1, 0, 1, false, 6 }, { "b5f", "Band 5 Freq", 20, 20000, 1, 6000, 0.25f }, { "b5g", "Band 5 Gain", -24, 24, 0.01f, 0 }, { "b5q", "Band 5 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "b6on", "Band 6 On", 0, 1, 1, 0, 1, true }, { "b6t", "Band 6 Type", 0, 3, 1, 2, 1, false, 6 }, { "b6f", "Band 6 Freq", 20, 20000, 1, 12000, 0.25f }, { "b6g", "Band 6 Gain", -24, 24, 0.01f, 0 }, { "b6q", "Band 6 Q", 0.1f, 18, 0.01f, 0.7, 0.3f },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 },
             { "freq", "Frequency", 2000, 12000, 10, 6500, 0.5f }, { "listen", "Listen", 0, 1, 1, 0, 1, true },
             { "mode", "Mode", 0, 1, 1, 0, 1, true }, { "mix", "S Mix", 0, 100, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Triple,  "ts", "TRIPLE SPACE", "REVERB", 0xff0ea5e9, 290, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Amount", 0, 100, 0.1f, 35 },
-            { "pre", "Pre-Delay", 0, 250, 1, 100 }, { "tone", "Tone", -100, 100, 1, 0 }, { "dec", "Decay", 0.25f, 2.5f, 0.01f, 1 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::Triple,  "ts", "TRIPLE SPACE", "REVERB", 0xff0ea5e9, 310, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 35 },
+            { "pre", "Pre-Delay", 0, 250, 1, 100 }, { "tone", "Tone", -100, 100, 1, 0 }, { "dec", "Decay", 0.25f, 2.5f, 0.01f, 1 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
+            { "duck", "Duck", 0, 100, 0.1f, 0 }, { "drel", "Duck Release", 50, 2000, 1, 400, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Echo,    "ec", "ECHOLOGY", "MULTI DELAY", 0xffff8a1f, 360, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
             { "t1", "Slapback Time", 0, 7, 1, 2, 1, false, 0 }, { "t2", "Stereo Time", 0, 8, 1, 2, 1, false, 1 }, { "t3", "Long Time", 0, 8, 1, 2, 1, false, 2 },
             { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Exciter, "hx", "HARMONICS", "HARMONIC SATURATOR", 0xffd8c3a0, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "int", "Intensity", 0, 10, 0.01f, 5 }, { "output", "Output", -12, 12, 0.01f, 0 }, { "freq", "Focus", 0, 2, 1, 0 }, { "mix", "Mix", 0, 100, 0.1f, 50 } } },
-        { Type::NoiseRed,"nr", "NOISE SUPPRESSOR", "NS", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "ns", "Amount", 0, 100, 0.1f, 40 },
+        { Type::NoiseRed,"nr", "NOISE SUPPRESSOR", "NS", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "ns", "Mix", 0, 100, 0.1f, 40 },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Output,  "out", "OUTPUT", "", 0xff9b7bff, 190, true, true, { { "on", "On", 0, 1, 1, 1, 1, true }, { "gain", "Gain", -24, 12, 0.1f, 0 } } },
         { Type::Quad,    "qb", "QUAD BLEND", "PARALLEL VOCAL COMPRESSION", 0xffd6ad62, 650, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
@@ -51,24 +61,30 @@ inline const std::vector<TypeInfo>& catalog()
             { "cl", "Clean Voice", 0, 100, 0.1f, 100 }, { "drive", "Drive", 0, 30, 0.1f, 12 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         // OUT GAIN del limitador solo baja (−24…0 dB): compensa el GAIN sin pasar nunca del techo
         { Type::Limiter, "lm", "LIMITER", "BRICKWALL", 0xffef4444, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
-            { "gain", "Gain", 0, 24, 0.1f, 0 }, { "ceil", "Ceiling", -12, 0, 0.1f, -1 }, { "rel", "Release", 10, 1000, 1, 100, 0.4f }, { "out", "Out Gain", -24, 0, 0.01f, 0 } } },
+            { "gain", "Gain", 0, 24, 0.1f, 0 }, { "ceil", "Ceiling", -12, 0, 0.1f, -1 }, { "rel", "Release", 10, 1000, 1, 100, 0.4f },
+            { "auto", "Auto Gain", 0, 1, 1, 0, 1, true }, { "out", "Out Gain", -24, 0, 0.01f, 0 } } },
         { Type::HardTune,"ht", "URBAN TUNE", "HARD TUNE", 0xffd946ef, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "robot", "Robot", 0, 100, 0.1f, 100 }, { "key", "Key", 0, 11, 1, 0, 1, false, 3 }, { "scale", "Scale", 0, 2, 1, 0, 1, false, 4 },
-            { "amt", "Amount", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+            { "amt", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::Doubler, "ad", "ANALOG DOUBLER", "TAPE ADT", 0xff34d399, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "mix", "Mix", 0, 100, 0.1f, 50 }, { "width", "Width", 0, 100, 0.1f, 70 }, { "time", "Timing", 5, 60, 0.1f, 24, 0.6f }, { "drift", "Drift", 0, 100, 0.1f, 35 },
+            { "speed", "Speed", 0, 100, 0.1f, 30 }, { "warm", "Warmth", 0, 100, 0.1f, 30 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Limiter, Type::Output }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[5] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[7] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
                                            { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
                                            { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
-                                           { "Chromatic", "Major", "Minor" } };
+                                           { "Chromatic", "Major", "Minor" },
+                                           { "12 dB/oct", "24 dB/oct", "48 dB/oct" },
+                                           { "Bell", "Low Shelf", "High Shelf", "Notch" } };
     return T[engine];
 }
 

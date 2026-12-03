@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/SweetEQ.h"
 using namespace rack;
 
 juce::AudioProcessorEditor* DonatelloRackProcessor::createEditor() { return new DonatelloRackEditor (*this); }
@@ -46,8 +47,8 @@ public:
             c->selected = c->position == ed.selected; c->onSelect = [this] (ui::ModuleCard& card) { ed.selected = card.position; for (auto& k : cards) { k->selected = k.get() == &card; k->repaint(); } ed.repaint(); };
             c->onDragStart = [this] (ui::ModuleCard& card, const juce::MouseEvent&) { ed.startDragging ("move:" + juce::String (card.position), &card, juce::ScaledImage (card.createComponentSnapshot (card.getLocalBounds(), true, 0.6f)), true); };
         }
-        for (size_t i = 0; i + 1 < cards.size(); ++i) { auto g = std::make_unique<AddButton>(); g->small = true; const int pos = (int) i; g->onClick = [this, pos] { ed.openPicker (pos); }; addAndMakeVisible (*g); gaps.push_back (std::move (g)); }
-        add = std::make_unique<AddButton>(); add->onClick = [this, n = (int) ch.size()] { ed.openPicker (n); }; addAndMakeVisible (*add);
+        for (size_t i = 0; i + 2 < cards.size(); ++i) { auto g = std::make_unique<AddButton>(); g->small = true; const int pos = (int) i; g->onClick = [this, pos] { ed.openPicker (pos); }; addAndMakeVisible (*g); gaps.push_back (std::move (g)); }
+        add = std::make_unique<AddButton>(); add->onClick = [this] { ed.openPicker (proc.lastMovable()); }; addAndMakeVisible (*add);
         layout();
     }
     void layout()
@@ -57,8 +58,8 @@ public:
         {
             const int w = info (cards[i]->slot.type).width; cards[i]->setBounds (x, kTop, w, cardH); x += w;
             if (i < gaps.size()) { gaps[i]->setBounds (x, kTop + cardH / 2 - 40, 26, 80); x += 26; }
+            if (i + 2 == cards.size()) { add->setBounds (x + 6, kTop, 104, cardH); x += 116; }   // AÑADIR va antes de OUTPUT (fijo al final)
         }
-        add->setBounds (x + 6, kTop, 104, cardH); x += 120;
         setSize (x, cardH + kTop);
     }
     void tick() { for (auto& c : cards) c->tick(); }
@@ -71,7 +72,7 @@ public:
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("move:"); }
     int dropIndex (int x) const
     {
-        int idx = 0; for (size_t i = 1; i < cards.size(); ++i) if (x > cards[i]->getBounds().getCentreX()) idx = (int) i; return idx;   // posición en la cadena tras la que se inserta
+        int idx = 0; for (size_t i = 1; i + 1 < cards.size(); ++i) if (x > cards[i]->getBounds().getCentreX()) idx = (int) i; return idx;   // posición en la cadena tras la que se inserta
     }
     void itemDragMove (const SourceDetails& d) override { dragging = true; lastDrag = d.localPosition.toInt(); marker = dropIndex (d.localPosition.x); repaint(); if (! isTimerRunning()) startTimerHz (60); }
     void itemDragExit (const SourceDetails&) override { dragging = false; stopTimer(); marker = -1; repaint(); }
@@ -127,6 +128,7 @@ static void icon (G& g, Type t, R r, C c)
             for (int k = 1; k <= 2; ++k) { juce::Path a; const float rr = (float) k * s * 0.2f; a.addCentredArc (r.getX() + s * 0.6f, ct.y, rr, rr, 0, 0.5f, 2.6f, true); g.strokePath (a, st); } break;
         case Type::Limiter: g.drawLine (r.getX(), r.getY() + s * 0.2f, r.getRight(), r.getY() + s * 0.2f, 1.8f); for (int k = 0; k < 5; ++k) { const float hh = s * (k % 2 ? 0.8f : 0.55f); g.fillRoundedRectangle (r.getX() + (float) k * s * 0.22f, r.getBottom() - hh, s * 0.12f, hh, 1); } break;
         case Type::HardTune: p.startNewSubPath (r.getX(), r.getBottom()); for (int k = 0; k < 4; ++k) { const float y = r.getBottom() - (float) (k + 1) * s * 0.24f; p.lineTo (r.getX() + (float) k * s * 0.25f, y); p.lineTo (r.getX() + (float) (k + 1) * s * 0.25f, y); } g.strokePath (p, st); break;
+        case Type::Doubler: for (int k = 0; k < 2; ++k) { const float cx = r.getX() + s * (0.22f + 0.52f * (float) k); g.drawEllipse (cx - s * 0.2f, ct.y - s * 0.2f, s * 0.4f, s * 0.4f, 1.6f); g.fillEllipse (cx - 1.5f, ct.y - 1.5f, 3, 3); } break;
         case Type::Quad: for (int k = 0; k < 4; ++k) g.drawRoundedRectangle (r.getX() + (float) (k % 2) * s * 0.55f, r.getY() + (float) (k / 2) * s * 0.55f, s * 0.45f, s * 0.45f, 2, 1.6f); break;
         default: break;
     }
@@ -225,6 +227,22 @@ static void art (G& g, Type t, R r, C c, float tm)
             }
             break;
         }
+        case Type::Doubler:
+        {   // dos bobinas de cinta y dos ondas casi iguales, levemente desfasadas
+            const float rr = r.getHeight() * 0.2f;
+            for (int k = 0; k < 2; ++k)
+            {
+                const auto rc = juce::Point<float> (ct.x + (k ? 1.f : -1.f) * rr * 1.25f, r.getY() + rr + 4);
+                g.setColour (c.withAlpha (0.8f)); g.drawEllipse (rc.x - rr, rc.y - rr, rr * 2, rr * 2, 1.6f);
+                for (int j = 0; j < 3; ++j) { const float a = tm * (k ? 1.3f : 1.f) + (float) j * 2.094f; g.drawLine (rc.x, rc.y, rc.x + std::cos (a) * rr * 0.7f, rc.y + std::sin (a) * rr * 0.7f, 1.4f); }
+            }
+            for (int k = 0; k < 2; ++k)
+            {
+                juce::Path w; for (int j = 0; j <= 100; ++j) { const float u = (float) j / 100, y = ct.y + r.getHeight() * 0.22f + std::sin (u * 22 + (float) k * 0.5f) * std::sin (u * 3.1f) * r.getHeight() * 0.16f; j ? w.lineTo (r.getX() + u * r.getWidth(), y) : w.startNewSubPath (r.getX(), y); }
+                if (k) glowLine (g, w, c, 1.4f); else { g.setColour (juce::Colours::white.withAlpha (0.35f)); g.strokePath (w, juce::PathStrokeType (1.f)); }
+            }
+            break;
+        }
         case Type::Output:
         {
             for (int ch = 0; ch < 2; ++ch) { const float x = ct.x - 14 + (float) ch * 18, lvl = ch ? 0.72f : 0.8f; for (int k = 0; k < 10; ++k) { const float y = r.getBottom() - 6 - (float) (k + 1) * r.getHeight() * 0.085f; const bool lit = (float) k / 10 < lvl;
@@ -234,9 +252,9 @@ static void art (G& g, Type t, R r, C c, float tm)
         default: break;
     }
 }
-static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; default: return ""; } }
-static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); default: return juce::Colour (info (t).colour); } }
+static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
+static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
+static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
 }
 
 class ModulePicker : public juce::Component, private juce::Timer
@@ -348,6 +366,12 @@ RackRoot::~RackRoot() { proc.apvts.state.removeListener (this); setLookAndFeel (
 
 void RackRoot::rebuild() { const int x = view.getViewPositionX(); content->rebuild (view.getHeight() - 14); view.setViewPosition (x, 0); repaint(); }
 
+void RackRoot::openSweetEQ (int inst)
+{
+    juce::Component::SafePointer<RackRoot> safe (this);
+    eqWin = std::make_unique<ui::SweetEQ> (proc, inst, [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->eqWin.reset(); safe->repaint(); } }); });
+    addAndMakeVisible (*eqWin); eqWin->setBounds (getLocalBounds()); eqWin->grabKeyboardFocus();
+}
 void RackRoot::openPicker (int pos)
 {
     juce::Component::SafePointer<RackRoot> safe (this);
@@ -497,6 +521,7 @@ void RackRoot::resized()
     next.setBounds (top.removeFromRight (40)); prev.setBounds (top.removeFromRight (40)); top.removeFromRight (12); presets.setBounds (top.removeFromRight (juce::jlimit (150, 280, getWidth() - 780)));
     view.setBounds (4, 82, getWidth() - 8, getHeight() - 82 - 86);
     if (picker) picker->setBounds (getLocalBounds());
+    if (eqWin) eqWin->setBounds (getLocalBounds());
     rebuild();
 }
 

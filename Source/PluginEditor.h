@@ -6,7 +6,7 @@
 class RackContent;
 class ModulePicker;
 
-class RackRoot : public juce::Component, public juce::DragAndDropContainer, private juce::Timer, private juce::ValueTree::Listener
+class RackRoot : public juce::Component, public ui::OverlayHost, public juce::DragAndDropContainer, private juce::Timer, private juce::ValueTree::Listener
 {
 public:
     explicit RackRoot (DonatelloRackProcessor&);
@@ -17,6 +17,7 @@ public:
     void handleCommandMessage (int) override { rebuild(); refreshPresets(); }
     void rebuild();
     void openPicker (int insertPos);
+    void openSweetEQ (int inst) override;
     void toast (const juce::String& s) { toastText = s; toastUntil = juce::Time::getMillisecondCounter() + 2200; repaint(); }
 
 private:
@@ -42,7 +43,7 @@ private:
     int animTarget = -1, hoverNav = -1, downView = 0, dragMode = 0; bool dragged = false;
 
     DonatelloRackProcessor& proc; ui::Look look;
-    juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker;
+    juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker; std::unique_ptr<juce::Component> eqWin;
     juce::ComboBox presets; juce::TextButton prev { "<" }, next { ">" }, ab { "A / B" }, more { "..." };
     juce::String toastText; juce::uint32 toastUntil = 0;
 public:

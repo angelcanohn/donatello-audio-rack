@@ -3,6 +3,7 @@
 //    la ganancia ya ha bajado del todo cuando llega el pico → ninguna muestra pasa del techo (sin distorsión de ataque)
 //  · RELEASE: vuelta suave (exponencial) cuando el pico ha pasado · estéreo enlazado
 //  · GAIN empuja la señal contra el techo (más volumen); CEILING es el nivel máximo de salida
+//  · AUTO GAIN: compensa el GAIN a la salida (rampa de 40 ms, sin clics) → escuchas cómo limita sin que suba el volumen
 #pragma once
 #include "Common.h"
 #include <array>
@@ -15,14 +16,15 @@ class Limiter
 public:
     static constexpr int L = 64;
     static int latency() { return L - 1; }
-    void prepare (double sampleRate) { fs = sampleRate; reset(); }
+    void prepare (double sampleRate) { fs = sampleRate; mkK = 1.f - std::exp (-1.f / (0.04f * (float) fs)); reset(); }
     void reset()
     {
         for (auto& d : dl) d.fill (0.f); hold.fill (1.f); box.fill (1.f);
-        p = 0; boxSum = L; sm = 1; grOut = 0;
+        p = 0; boxSum = L; sm = 1; grOut = 0; mk = mkT;
     }
-    void set (bool on_, float gainDb, float ceilingDb, float releaseMs)
+    void set (bool on_, float gainDb, float ceilingDb, float releaseMs, bool autoGain = false)
     {
+        mkT = autoGain ? (float) dbToGain (-gainDb) : 1.f;
         on = on_; gIn = (float) dbToGain (gainDb); ceil = (float) dbToGain (clampf (ceilingDb, -30, 0));
         relK = 1.f - std::exp (-1.f / (clampf (releaseMs, 1, 3000) * 0.001f * (float) fs));
     }
@@ -46,7 +48,8 @@ public:
             const int r = (p + 1) % L;                     // escrita hace L−1 muestras: alineada con el final de la rampa
             const float gg = on ? g : 1.f, yl = dl[0][(size_t) r] * gg, yr = dl[1][(size_t) r] * gg;
             p = r;
-            Lc[i] = on ? clampf (yl, -ceil, ceil) : yl; if (Rc) Rc[i] = on ? clampf (yr, -ceil, ceil) : yr;
+            mk += ((on ? mkT : 1.f) - mk) * mkK;
+            Lc[i] = on ? clampf (yl, -ceil, ceil) * mk : yl * mk; if (Rc) Rc[i] = on ? clampf (yr, -ceil, ceil) * mk : yr * mk;
             worst = std::min (worst, g);
         }
         grOut = on ? (float) -gainToDb (worst) : 0.f;
@@ -54,7 +57,7 @@ public:
 
 private:
     double fs = 48000; std::array<std::array<float, L>, 2> dl {}; std::array<float, L> hold {}, box {};
-    int p = 0; double boxSum = L; float sm = 1, grOut = 0, gIn = 1, ceil = 0.89f, relK = 0.001f; bool on = true;
+    int p = 0; double boxSum = L; float sm = 1, grOut = 0, gIn = 1, mk = 1, mkT = 1, mkK = 0.0005f, ceil = 0.89f, relK = 0.001f; bool on = true;
 };
 
 } // namespace dn

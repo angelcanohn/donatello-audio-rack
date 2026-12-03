@@ -12,6 +12,7 @@
 #include "../Source/dsp/Exciter.h"
 #include "../Source/dsp/NoiseReduction.h"
 #include "../Source/dsp/Limiter.h"
+#include "../Source/dsp/AnalogDoubler.h"
 #include <atomic>
 #include "../Source/dsp/PitchFix.h"
 #include <cstdio>
@@ -233,6 +234,65 @@ int main()
             double g12[4]; for (int e = 0; e < 4; ++e) { QuadBlend q; q.prepare (FS); float lv[5] {}; lv[e] = 100; q.setLevels (lv[0], lv[1], lv[2], lv[3], 0); q.reset(); auto x = sine (FS, 1000, ref * 4, 2.0), L = x, R = x; double s = 0; int c = 0; for (size_t o = 0; o < L.size(); o += 64) { q.process (L.data() + o, R.data() + o, 64); if (o > 72000) { s += q.getGR (e); ++c; } } g12[e] = s / c; }
             CHECK (g12[0] > 12 && g12[3] > 12 && g12[1] < 10 && g12[2] < 10, "QuadBlend +12 dB: ENERGY %.1f · WARMTH %.1f · BODY %.1f · PUNCH %.1f dB de reducción", g12[0], g12[1], g12[2], g12[3]);
         }
+    }
+
+    auto sine = [] (double fs, double f, float amp, double secs) { std::vector<float> v ((size_t) (fs * secs)); for (size_t i = 0; i < v.size(); ++i) v[i] = amp * (float) std::sin (2 * kPi * f * i / fs); return v; };
+    // ======================== cambios v-dic: AUTO GAIN · Sweet LC/HC + EQ · Triple DUCK/de-esser · Analog Doubler
+    {   // LIMITER AUTO GAIN: con +12 dB de GAIN la salida queda al nivel de la entrada (y nunca pasa el techo)
+        Limiter lm; lm.prepare (FS); lm.set (true, 12, -1, 100, true); auto L = sine (FS, 440, 0.05f, 2.0), R = L, x = L; runBlocks (lm, L, R);
+        const int D = Limiter::latency(); double pk = 0; for (auto v : L) pk = std::max (pk, (double) std::fabs (v));
+        const double d = rmsDb (L, 48000 + (size_t) D, L.size()) - rmsDb (x, 48000, x.size() - (size_t) D);
+        Limiter l2; l2.prepare (FS); l2.set (true, 12, -1, 100, false); auto L2 = sine (FS, 440, 0.05f, 2.0), R2 = L2; runBlocks (l2, L2, R2); const double d2 = rmsDb (L2, 48000 + (size_t) D, L2.size()) - rmsDb (x, 48000, x.size() - (size_t) D);
+        CHECK (std::fabs (d) < 0.3 && std::fabs (d2 - 12) < 0.3 && pk < 0.9, "Limiter AUTO GAIN: salida %+.2f dB (sin AUTO %+.2f dB), pico %.3f", d, d2, pk);
+        // activar AUTO GAIN en marcha: sin saltos (la ganancia se mueve en ~40 ms)
+        Limiter l3; l3.prepare (FS); l3.set (true, 12, -1, 100, false); auto S = sine (FS, 200, 0.05f, 1.0), T = S; double mx = 0; float prev = 0;
+        for (size_t o = 0; o < S.size(); o += 128) { if (o == 24000) l3.set (true, 12, -1, 100, true); l3.process (S.data() + o, T.data() + o, 128); }
+        for (size_t i = 1; i < S.size(); ++i) { mx = std::max (mx, (double) std::fabs (S[i] - prev)); prev = S[i]; }
+        CHECK (mx < 0.03, "Limiter AUTO GAIN al activarse: salto máximo entre muestras %.4f (seno 200 Hz)", mx);
+    }
+    {   // SWEET TRICK: todo apagado = señal intacta · LOW/HIGH CUT · bandas = lo que dibuja la gráfica
+        SweetTrick st; st.prepare (FS); st.setAmount (0); SweetSettings S; st.setEq (S); st.reset(); auto L = noise (48000, .3f), R = L, L0 = L; runBlocks (st, L, R);
+        double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i])); CHECK (d == 0, "Sweet: MIX 0 y EQ apagado = señal exacta (dif %g)", d);
+        auto meas = [&] (SweetSettings Q, double f) { SweetTrick t; t.prepare (FS); t.setAmount (Q.amt * 100); t.setEq (Q); t.reset(); auto a = sine (FS, f, 0.1f, 1.5), b = a, x = a; runBlocks (t, a, b); return rmsDb (a, 36000, a.size()) - rmsDb (x, 36000, x.size()); };
+        SweetSettings A; A.amt = 0; A.lcOn = true; A.lc = 200; A.lcSl = 1; A.hcOn = true; A.hc = 6000; A.hcSl = 2;
+        const double a50 = meas (A, 50), a1k = meas (A, 1000), a16k = meas (A, 16000);
+        CHECK (a50 < -40 && std::fabs (a1k) < 0.3 && a16k < -60, "Sweet LOW CUT 200/24 dB + HIGH CUT 6k/48 dB: 50 Hz %.1f · 1 kHz %+.2f · 16 kHz %.1f dB", a50, a1k, a16k);
+        SweetSettings B; B.amt = 0.5f; B.b[0] = { true, 0, 1000, 6, 1 }; B.b[1] = { true, 1, 120, -4, 0.7f }; B.b[2] = { true, 3, 5000, 0, 4 };
+        double worst = 0; for (double f : { 80.0, 300.0, 1000.0, 2500.0, 5000.0, 9000.0 }) worst = std::max (worst, std::fabs (meas (B, f) - SweetTrick::totalDb (B, f)));
+        CHECK (worst < 0.35, "Sweet EQ (Pultec 50%% + Bell + Shelf + Notch): DSP = gráfica (error máx %.2f dB)", worst);
+        // encender/apagar bandas y cambiar tipo en marcha: sin clics
+        SweetTrick t; t.prepare (FS); t.setAmount (0); SweetSettings C; t.setEq (C); t.reset(); auto a = sine (FS, 150, 0.3f, 1.0), b = a; double mj = 0; float pv = 0;
+        for (size_t o = 0; o < a.size(); o += 128) { if (o == 9600) { C.b[0] = { true, 0, 150, 12, 2 }; C.lcOn = true; C.lc = 120; t.setEq (C); } if (o == 24000) { C.b[0].type = 3; C.lcSl = 2; t.setEq (C); } if (o == 38400) { C = {}; t.setEq (C); } t.process (a.data() + o, b.data() + o, 128); }
+        for (size_t i = 1; i < a.size(); ++i) { mj = std::max (mj, (double) std::fabs (a[i] - pv)); pv = a[i]; }
+        CHECK (mj < 0.25, "Sweet EQ en marcha (activar banda +12, cambiar a Notch, pendiente, apagar): salto máx %.3f (seno 150 Hz 0.3 → máx natural %.3f)", mj, 0.3 * 2 * 3.14159 * 150 / FS * 4);
+    }
+    {   // TRIPLE SPACE: DUCK y de-esser solo actúan sobre la húmeda
+        TripleSpaceDucker dk; dk.prepare (FS); dk.setAmount (100); dk.setRelease (300);
+        float g = 1; for (int i = 0; i < 24000; ++i) g = dk.next (0.3f * std::fabs (std::sin (i * 0.05f)));        // voz fuerte
+        const float gLoud = g; int rec = 0; for (int i = 0; i < 96000; ++i) { g = dk.next (0); if (g > 0.9f && ! rec) rec = i; }
+        CHECK (gLoud < 0.15f && rec > 4800 && rec < 48000, "Triple DUCK 100%%: húmeda a %.1f dB mientras suena, se recupera al 90%% en %.0f ms (RELEASE 300 ms)", 20 * std::log10 (gLoud), rec / 48.0);
+        TripleSpaceDucker d0; d0.prepare (FS); d0.setAmount (0); float g0 = 1; for (int i = 0; i < 24000; ++i) g0 = d0.next (0.5f); CHECK (g0 == 1.f, "Triple DUCK 0%% = sin efecto (%.3f)", g0);
+        auto sib = [&] (double f) { TripleSpaceWetEQ w; w.prepare (FS, 13000); w.setPreDelayMs (0); double si = 0, so = 0; for (int i = 0; i < 48000; ++i) { const float x = 0.3f * (float) std::sin (2 * 3.14159265 * f * i / FS); const float y = w.deEss (x); if (i > 24000) { si += x * x; so += y * y; } } return 10 * std::log10 (so / si); };
+        const double s7k = sib (7500), s500 = sib (500), s200 = sib (200);
+        CHECK (s7k < -9 && std::fabs (s500) < 0.5 && std::fabs (s200) < 0.5, "Triple de-esser del envío: «s» 7,5 kHz %.1f dB · voz 500 Hz %+.2f · 200 Hz %+.2f dB", s7k, s500, s200);
+    }
+    {   // ANALOG DOUBLER
+        AnalogDoubler a; a.prepare (FS); a.setMix (0); a.reset(); auto L = noise (48000, .3f), R = L, L0 = L, R0 = R; runBlocks (a, L, R);
+        double d = 0; for (size_t i = 0; i < L.size(); ++i) d = std::max (d, (double) std::fabs (L[i] - L0[i]) + std::fabs (R[i] - R0[i])); CHECK (d == 0, "Doubler MIX 0 = señal exacta (dif %g)", d);
+        auto run = [&] (float width, float drift, std::vector<float>& l, std::vector<float>& r) { AnalogDoubler b; b.prepare (FS); b.setMix (60); b.setWidth (width); b.setDrift (drift); b.setSpeed (40); b.setWarmth (30); b.setTiming (24); b.reset(); l = sine (FS, 220, 0.3f, 12.0); r = l; runBlocks (b, l, r); };
+        std::vector<float> l, r; run (100, 50, l, r); double sl = 0, sr = 0, slr = 0, mj = 0; bool fin = true;
+        for (size_t i = 24000; i < l.size(); ++i) { sl += l[i] * l[i]; sr += r[i] * r[i]; slr += l[i] * r[i]; fin &= std::isfinite (l[i]) && std::isfinite (r[i]); if (i) mj = std::max (mj, (double) std::fabs (l[i] - l[i - 1])); }
+        const double corr = slr / std::sqrt (sl * sr);
+        std::vector<float> l0, r0; run (0, 50, l0, r0); double dm = 0; for (size_t i = 0; i < l0.size(); ++i) dm = std::max (dm, (double) std::fabs (l0[i] - r0[i]));
+        CHECK (fin && corr < 0.97 && dm < 1e-6 && mj < 0.06, "Doubler: WIDTH 100 correlación L/R %.3f · WIDTH 0 mono (dif %g) · sin clics (salto máx %.4f)", corr, dm, mj);
+        // no es un chorus: el retardo deriva de forma NO periódica → la autocorrelación de la envolvente de la diferencia no tiene picos fuertes
+        std::vector<float> e; for (size_t i = 24000; i + 480 < l.size(); i += 480) { double s = 0; for (size_t k = 0; k < 480; ++k) s += std::fabs (l[i + k] - r[i + k]); e.push_back ((float) s); }
+        double mean = 0; for (auto v : e) mean += v; mean /= (double) e.size(); double v0 = 0; for (auto v : e) v0 += (v - mean) * (v - mean);
+        double pkAc = 0; bool crossed = false; for (size_t lag = 1; lag < e.size() / 3; ++lag) { double s = 0; for (size_t i = 0; i + lag < e.size(); ++i) s += (e[i] - mean) * (e[i + lag] - mean); s /= v0; if (s < 0) crossed = true; if (crossed) pkAc = std::max (pkAc, s); }   // tras el primer cruce por cero: un LFO vuelve a ~1
+        CHECK (pkAc < 0.6, "Doubler: modulación aleatoria (pico de autocorrelación %.2f, un LFO de chorus daría ~1)", pkAc);
+        // nivel: MIX al 100 %% no salta de volumen más de ~3 dB
+        AnalogDoubler c; c.prepare (FS); c.setMix (100); c.reset(); auto m = noise (96000, .2f), mr = m, m0 = m; runBlocks (c, m, mr); const double lv = rmsDb (m, 24000, m.size()) - rmsDb (m0, 24000, m0.size());
+        CHECK (std::fabs (lv) < 3, "Doubler MIX 100%%: nivel %+.2f dB respecto a la voz", lv);
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

@@ -24,9 +24,9 @@ DonatelloRackProcessor::DonatelloRackProcessor()
 {
     for (const auto& T : catalog())
         for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
-            for (size_t p = 0; p < T.params.size() && p < 14; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
+            for (size_t p = 0; p < T.params.size() && p < (size_t) kMaxP; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
     for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 512 });
-    chainTree();
+    chainTree(); ensureOutput();
     apvts.state.addListener (this);
     publishChain();
     startThread (juce::Thread::Priority::low);
@@ -63,25 +63,39 @@ void DonatelloRackProcessor::resetInstance (Type t, int inst)
 
 bool DonatelloRackProcessor::addModule (Type t, int position)
 {
-    if (! info (t).available || t == Type::Input) return false;
+    if (! info (t).available || t == Type::Input || t == Type::Output) return false;
     const int inst = freeInstance (t); if (inst < 0) return false;
     resetInstance (t, inst);
     juce::ValueTree m ("M"); m.setProperty ("type", (int) t, nullptr).setProperty ("inst", inst, nullptr);
-    auto c = chainTree(); c.addChild (m, juce::jlimit (0, c.getNumChildren(), position), nullptr); return true;
+    auto c = chainTree(); c.addChild (m, juce::jlimit (0, lastMovable(), position), nullptr); return true;
 }
 
 bool DonatelloRackProcessor::duplicateModule (int position)
 {
     auto c = chainTree(); if (position < 0 || position >= c.getNumChildren()) return false;
-    const Type t = (Type) (int) c.getChild (position)["type"]; const int src = c.getChild (position)["inst"];
+    const Type t = (Type) (int) c.getChild (position)["type"]; if (t == Type::Output) return false; const int src = c.getChild (position)["inst"];
     const int inst = freeInstance (t); if (inst < 0) return false;
     for (const auto& d : info (t).params) if (auto* a = param (t, src, d.id)) if (auto* b = param (t, inst, d.id)) b->setValueNotifyingHost (a->getValue());
     juce::ValueTree m ("M"); m.setProperty ("type", (int) t, nullptr).setProperty ("inst", inst, nullptr);
     c.addChild (m, position + 1, nullptr); return true;
 }
 
-void DonatelloRackProcessor::removeModule (int position) { auto c = chainTree(); if (position >= 0 && position < c.getNumChildren()) c.removeChild (position, nullptr); }
-void DonatelloRackProcessor::moveModule (int from, int to) { auto c = chainTree(); if (from >= 0 && from < c.getNumChildren()) c.moveChild (from, juce::jlimit (0, c.getNumChildren() - 1, to), nullptr); }
+bool DonatelloRackProcessor::isFixed (int position) { auto c = chainTree(); return position >= 0 && position < c.getNumChildren() && (int) c.getChild (position)["type"] == (int) Type::Output; }
+int DonatelloRackProcessor::lastMovable() { auto c = chainTree(); const int n = c.getNumChildren(); return n > 0 && isFixed (n - 1) ? n - 1 : n; }
+void DonatelloRackProcessor::removeModule (int position) { auto c = chainTree(); if (position >= 0 && position < c.getNumChildren() && ! isFixed (position)) c.removeChild (position, nullptr); }
+void DonatelloRackProcessor::moveModule (int from, int to)
+{
+    auto c = chainTree(); if (from < 0 || from >= c.getNumChildren() || isFixed (from)) return;
+    c.moveChild (from, juce::jlimit (0, juce::jmax (0, lastMovable() - 1), to), nullptr);
+}
+/* OUTPUT fijo: exactamente uno, siempre al final (sesiones viejas sin OUTPUT reciben uno neutro a 0 dB) */
+void DonatelloRackProcessor::ensureOutput()
+{
+    auto c = chainTree(); int found = -1;
+    for (int i = c.getNumChildren(); --i >= 0;) if ((int) c.getChild (i)["type"] == (int) Type::Output) { if (found < 0) found = i; else { c.removeChild (i, nullptr); --found; } }
+    if (found < 0) { juce::ValueTree m ("M"); m.setProperty ("type", (int) Type::Output, nullptr).setProperty ("inst", 0, nullptr); c.addChild (m, -1, nullptr); }
+    else if (found != c.getNumChildren() - 1) c.moveChild (found, c.getNumChildren() - 1, nullptr);
+}
 
 void DonatelloRackProcessor::publishChain()
 {
@@ -104,10 +118,10 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     for (int i = 0; i < kInstances; ++i)
     {
         pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
-        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
-        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
+        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
     }
-    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock);
+    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (1, samplesPerBlock);
     for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
     xfStep = (float) (1.0 / (0.012 * sr)); notify();
 }
@@ -151,6 +165,14 @@ int DonatelloRackProcessor::SpecFifo::pull (float* dst, int max)
     std::copy (buf.begin() + s1, buf.begin() + s1 + z1, dst); std::copy (buf.begin() + s2, buf.begin() + s2 + z2, dst + z1); fifo.finishedRead (z1 + z2); return z1 + z2;
 }
 
+dn::SweetSettings DonatelloRackProcessor::sweetSettings (int i) const
+{
+    const auto t = Type::Sweet; dn::SweetSettings S; S.amt = v (t, i, 1) / 100.f;
+    S.lcOn = v (t, i, 2) > 0.5f; S.lc = v (t, i, 3); S.lcSl = juce::roundToInt (v (t, i, 4)); S.hcOn = v (t, i, 5) > 0.5f; S.hc = v (t, i, 6); S.hcSl = juce::roundToInt (v (t, i, 7));
+    for (int k = 0; k < 6; ++k) { auto& b = S.b[(size_t) k]; const int o = 8 + k * 5; b.on = v (t, i, o) > 0.5f; b.type = juce::roundToInt (v (t, i, o + 1)); b.f = v (t, i, o + 2); b.g = v (t, i, o + 3); b.q = v (t, i, o + 4); }
+    return S;
+}
+
 void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int n, double bpm)
 {
     const int i = s.inst; auto on = [&] { return v (s.type, i, 0) > 0.5f; };
@@ -168,7 +190,11 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
         case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
-        case Type::Sweet: sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].process (L, R, n); break;
+        case Type::Sweet:
+            if (sweetWatch.load() == i) sweetPreFifo[i].push (L, R, n);
+            sweet[i].setOn (on()); sweet[i].setAmount (v (s.type, i, 1)); sweet[i].setEq (sweetSettings (i)); sweet[i].process (L, R, n);
+            if (sweetWatch.load() == i) sweetFifo[i].push (L, R, n);
+            break;
         case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
             if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
@@ -179,10 +205,13 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
             t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3)); t.wet.setCuts (v (s.type, i, 5), v (s.type, i, 6));
+            t.duck.setAmount (v (s.type, i, 7)); t.duck.setRelease (v (s.type, i, 8));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
-            for (int k = 0; k < n; ++k) { s0[k] = t.wet.process (L[k], R ? R[k] : L[k]); s1[k] = s0[k]; }
+            float* dk = duckBuf.getWritePointer (0);
+            for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); s0[k] = t.wet.process (l, r); s1[k] = s0[k]; }
             juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
-            for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue(); L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }
+            for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue() * dk[k]; L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }   // DUCK solo sobre la húmeda
+            duckGR[i] = (float) -dn::gainToDb (t.duck.gain());
             break;
         }
         case Type::Echo:
@@ -197,7 +226,9 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             break;
         case Type::HardTune: ht[i].setHard (true, 120.f * std::pow (1.f - v (s.type, i, 1) / 100.f, 2.f));   // ROBOT 100 % = escalón inmediato · 0 % = 120 ms
             ht[i].set (on(), (int) v (s.type, i, 2), (int) v (s.type, i, 3), v (s.type, i, 4), 100, 50, 0); ht[i].process (L, R, n); break;
-        case Type::Limiter: { lim[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); lim[i].process (L, R, n); const float g = lim[i].getGRDb(); if (g > grLim[i].load()) grLim[i] = g; break; }
+        case Type::Doubler: dbl[i].setOn (on()); dbl[i].setMix (v (s.type, i, 1)); dbl[i].setWidth (v (s.type, i, 2)); dbl[i].setTiming (v (s.type, i, 3)); dbl[i].setDrift (v (s.type, i, 4));
+                            dbl[i].setSpeed (v (s.type, i, 5)); dbl[i].setWarmth (v (s.type, i, 6)); dbl[i].process (L, R, n); break;
+        case Type::Limiter: { lim[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4) > 0.5f); lim[i].process (L, R, n); const float g = lim[i].getGRDb(); if (g > grLim[i].load()) grLim[i] = g; break; }
         case Type::Output: { float pl, pr; output.set (v (s.type, 0, 1), on()); output.process (L, R, n, pl, pr); outL = std::max (pl, outL.load() * 0.92f); outR = std::max (pr, outR.load() * 0.92f); break; }
         default: break;
     }
@@ -210,7 +241,7 @@ void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c) buffer.copyFrom (c, 0, buffer, 0, 0, total);
     if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) if (auto b = pos->getBpm()) hostBpm = *b;
     const double bpm = hostBpm.load();
-    if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); }
+    if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); duckBuf.setSize (1, total, false, false, true); }
 
     for (int off = 0; off < total; off += blockSize)
     {
@@ -262,6 +293,7 @@ void DonatelloRackProcessor::restoreState (const juce::ValueTree& t)
     apvts.state.removeListener (this); apvts.replaceState (t); apvts.state.addListener (this);
     currentPreset = t.getProperty ("preset", "Default").toString();
     { auto c = chainTree(); for (int i = c.getNumChildren(); --i >= 0;) { const int ty = (int) c.getChild (i)["type"]; if (ty <= 0 || ty >= kTypes || ! info ((Type) ty).available) c.removeChild (i, nullptr); } }   // módulos retirados
+    ensureOutput();
     publishChain();
     if (auto* ed = dynamic_cast<juce::Component*> (getActiveEditor())) ed->postCommandMessage (1);
 }
@@ -293,7 +325,7 @@ bool DonatelloRackProcessor::loadPreset (const juce::String& name)
 void DonatelloRackProcessor::loadDefault()
 {
     for (auto* p : getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p)) r->setValueNotifyingHost (r->getDefaultValue());
-    chainTree().removeAllChildren (nullptr); currentPreset = "Default";
+    chainTree().removeAllChildren (nullptr); ensureOutput(); currentPreset = "Default";
 }
 void DonatelloRackProcessor::toggleAB()
 {

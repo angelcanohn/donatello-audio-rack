@@ -171,6 +171,21 @@ public:
             return;
         }
         if (st != juce::Slider::LinearHorizontal) { LookAndFeel_V4::drawLinearSlider (g, x, y, w, h, pos, 0, 0, st, s); return; }
+        if (s.getProperties()["big"])   // OUT GAIN de cada módulo: fader grande con escala y marca de 0 dB
+        {
+            const float cy = (float) y + (float) h * 0.5f, x0 = (float) x, x1 = (float) (x + w);   // pos ya viene dentro de [x, x+w]
+            const auto acc = s.findColour (juce::Slider::trackColourId);
+            g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle (x0 - 4, cy - 4.f, x1 - x0 + 8, 8, 4.f);
+            g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (x0 - 4, cy - 4.f, x1 - x0 + 8, 8, 4.f, 1);
+            const float z = (float) s.valueToProportionOfLength (0.0), zx = x0 + (x1 - x0) * z, tx = juce::jlimit (x0, x1, pos);
+            g.setColour (acc.withAlpha (0.8f)); g.fillRoundedRectangle (juce::jmin (zx, tx), cy - 2.f, std::abs (tx - zx), 4, 2.f);
+            g.setColour (juce::Colours::white.withAlpha (0.25f)); for (int k = 0; k <= 12; ++k) { const float xx = x0 + (x1 - x0) * (float) k / 12; g.fillRect (xx - 0.5f, cy + 7.f, 1.f, 4.f); }
+            g.setColour (juce::Colours::white.withAlpha (0.6f)); g.fillRect (zx - 0.75f, cy + 6.f, 1.5f, 7.f);
+            juce::ColourGradient tb (juce::Colour (0xff50545c), tx, cy - 13, juce::Colour (0xff141518), tx, cy + 13, false); g.setGradientFill (tb); g.fillRoundedRectangle (tx - 10, cy - 13, 20, 26, 5);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (tx - 10, cy - 13, 20, 26, 5, 1);
+            g.setColour (juce::Colours::white.withAlpha (0.95f)); g.fillRect (tx - 1.f, cy - 10.f, 2.f, 20.f);
+            return;
+        }
         const float cy = (float) y + (float) h * 0.42f;
         g.setColour (juce::Colour (0xff0b0c0e)); g.fillRoundedRectangle ((float) x, cy - 2.5f, (float) w, 5, 2.5f);
         g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle ((float) x, cy - 2.5f, (float) w, 5, 2.5f, 1);

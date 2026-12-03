@@ -7,6 +7,7 @@
 #include "dsp/Silk.h"
 #include "dsp/Echology.h"
 #include "dsp/TripleSpace.h"
+#include "dsp/AnalogDoubler.h"
 #include "dsp/InputOutput.h"
 #include "dsp/Preamp1073.h"
 #include "dsp/Exciter.h"
@@ -61,6 +62,7 @@ public:
     bool savePreset (const juce::String& name);
     bool loadPreset (const juce::String& name);
     void loadDefault();
+    void ensureOutput(); bool isFixed (int position); int lastMovable();
     juce::String currentPreset { "Default" };
     void toggleAB();
     bool abIsB = false;
@@ -73,7 +75,9 @@ public:
     std::atomic<double> hostBpm { 120 };
     // espectro de entrada de cada SILK (FIFO de un productor / un consumidor)
     struct SpecFifo { juce::AbstractFifo fifo { 8192 }; std::vector<float> buf = std::vector<float> (8192); void push (const float* L, const float* R, int n); int pull (float* dst, int max); };
-    SpecFifo silkFifo[rack::kInstances];
+    SpecFifo silkFifo[rack::kInstances], sweetFifo[rack::kInstances], sweetPreFifo[rack::kInstances];
+    std::atomic<int> sweetWatch { -1 };   // instancia de Sweet Trick cuyo analizador está abierto
+    dn::SweetSettings sweetSettings (int inst) const;
     std::atomic<int> silkWatch { -1 };   // instancia de Silk cuyo espectro se está mostrando
 
 private:
@@ -86,7 +90,8 @@ private:
     juce::ValueTree captureState();
     void restoreState (const juce::ValueTree&);
 
-    std::atomic<float>* P[rack::kTypes][rack::kInstances][14] {};
+    static constexpr int kMaxP = 48;
+    std::atomic<float>* P[rack::kTypes][rack::kInstances][kMaxP] {};
     float v (rack::Type t, int i, int p) const { auto* a = P[(int) t][i][p]; return a ? a->load() : 0.f; }
     void processSlot (const rack::Slot&, float* L, float* R, int n, double bpm);
     double echoSeconds (int inst, int engine, double bpm) const;
@@ -97,11 +102,12 @@ private:
 public:
     dn::PitchFix pf[rack::kInstances], ht[rack::kInstances];   // ht = URBAN TUNE (modo duro)
     std::atomic<float> grLim[rack::kInstances] {};
+    std::atomic<float> duckGR[rack::kInstances] {};   // TRIPLE SPACE: reducción actual de la reverb por DUCK (dB)
 private:
-    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances];
-    struct Triple { dn::TripleSpaceWetEQ wet; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
+    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances];
+    struct Triple { dn::TripleSpaceWetEQ wet; dn::TripleSpaceDucker duck; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain; std::atomic<float> want { 1 }, loaded { -1 }; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];
-    juce::AudioBuffer<float> tsBuf, dryBuf;
+    juce::AudioBuffer<float> tsBuf, dryBuf, duckBuf;
     juce::SmoothedValue<float> outS[rack::kTypes][rack::kInstances];   // OUT GAIN de cada módulo
 
     // cadena publicada al hilo de audio sin bloqueos
