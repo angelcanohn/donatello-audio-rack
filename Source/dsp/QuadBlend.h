@@ -75,6 +75,7 @@ public:
             pPres[c].c = bq (BqType::Peaking, 8000, 0.7, 2.5);
         }
         dcK = (float) (1.0 - std::exp (-2 * kPi * 8.0 / f2));
+        for (int e = 0; e < kEngines; ++e) mkG[e] = std::pow (10.f, mk[e] / 20);   // ganancias de compensación fijas: una sola vez
         wSm = onePoleCoef (0.02, fs);
         reset();
     }
@@ -108,16 +109,28 @@ public:
             if (! on) { L[i] = dl; if (R) R[i] = dr; continue; }
             for (int e = 0; e < kEngines; ++e) wCur[e] += (wTgt[e] - wCur[e]) * wSm;
             cCur += (cTgt - cCur) * wSm; dCur += (dTgt - dCur) * wSm;
+            bool any = false;
+            for (int e = 0; e < kEngines; ++e)
+            {
+                const bool a = wTgt[e] > 0 || wCur[e] > 1e-6f;
+                if (! a) wCur[e] = 0;
+                if (a && ! act[e]) resetEngine (e);
+                act[e] = a; any |= a;
+            }
+            if (! any)   // los cuatro motores en 0 %: solo la voz limpia (retrasada); los sobremuestreadores arrancan limpios después
+            { if (osLive) { os[0].reset(); os[1].reset(); osLive = false; } L[i] = dl * cCur; if (R) R[i] = dr * cCur; grM[0] = std::max (grM[0], 0.f); continue; }
+            osLive = true;
 
             float ul[2], ur[2]; os[0].up (xl * dCur, ul[0], ul[1]); os[1].up (xr * dCur, ur[0], ur[1]);
             float sl[2], sr[2];
             for (int h = 0; h < 2; ++h)
             {
                 float a = ul[h], b = ur[h], yl = 0, yr = 0, ol, orr;
-                energy (a, b, ol, orr); yl += ol * wCur[0]; yr += orr * wCur[0];
-                warmth (a, b, ol, orr); yl += ol * wCur[1]; yr += orr * wCur[1];
-                body   (a, b, ol, orr); yl += ol * wCur[2]; yr += orr * wCur[2];
-                punch  (a, b, ol, orr); yl += ol * wCur[3]; yr += orr * wCur[3];
+                // un motor en 0 % no suena: no se calcula (al volver a subirlo arranca limpio)
+                if (act[0]) { energy (a, b, ol, orr); yl += ol * wCur[0]; yr += orr * wCur[0]; }
+                if (act[1]) { warmth (a, b, ol, orr); yl += ol * wCur[1]; yr += orr * wCur[1]; }
+                if (act[2]) { body   (a, b, ol, orr); yl += ol * wCur[2]; yr += orr * wCur[2]; }
+                if (act[3]) { punch  (a, b, ol, orr); yl += ol * wCur[3]; yr += orr * wCur[3]; }
                 sl[h] = yl; sr[h] = yr;
             }
             const float inv = 1 / dCur, cl = os[0].down (sl[0], sl[1]) * inv, cr = os[1].down (sr[0], sr[1]) * inv;
@@ -137,6 +150,14 @@ public:
     static float curvePunch (float ov) { if (ov <= -0.5f) return 0; if (ov < 0.5f) return 0.985f * (ov + 0.5f) * (ov + 0.5f) / 2; return 0.985f * ov; }
 
 private:
+    void resetEngine (int e)
+    {
+        if (e == 0) { eEnv = 0; eGr = 0; ePres[0].reset(); ePres[1].reset(); dcs[0] = dcs[1] = 0; }
+        if (e == 1) { wMs = 0; wGr = 0; wLow[0].reset(); wLow[1].reset(); wHigh[0].reset(); wHigh[1].reset(); dcs[2] = dcs[3] = 0; }
+        if (e == 2) { bMs = 0; bGrF = 0; bGrS = 0; bMem = 0; bMid[0].reset(); bMid[1].reset(); bLp[0].reset(); bLp[1].reset(); dcs[4] = dcs[5] = 0; }
+        if (e == 3) { pEnv = 0; pGr = 0; pPres[0].reset(); pPres[1].reset(); dcs[6] = dcs[7] = 0; }
+    }
+    bool act[kEngines] { true, true, true, true }, osLive = true; float mkG[kEngines] { 1, 1, 1, 1 };
     static inline float db (float x) { return 20 * std::log10 (x + 1e-9f); }
     static inline float g (float grDb) { return std::pow (10.f, -grDb / 20); }
     inline float dcBlock (int k, float x) { dcs[k] += (x - dcs[k]) * dcK; return x - dcs[k]; }
@@ -151,7 +172,7 @@ private:
         auto sat = [d] (float x) { const float u = d * (x + 0.18f * x * x); return std::tanh (u) / d; };
         float ya = sat (a * G), yb = sat (b * G);
         ya = dcBlock (0, ePres[0].process (ya)); yb = dcBlock (1, ePres[1].process (yb));
-        const float M = std::pow (10.f, mk[0] / 20); oa = ya * M; ob = yb * M;
+        const float M = mkG[0]; oa = ya * M; ob = yb * M;
     }
     // WARMTH — mu variable: detector RMS rápido, ataque 0,2 ms, liberación 300 ms, saturación push-pull (impares) muy suave
     void warmth (float a, float b, float& oa, float& ob)
@@ -163,7 +184,7 @@ private:
         auto sat = [d] (float x) { const float u = d * (x + 0.04f * x * x); return std::tanh (u) / d; };
         float ya = wHigh[0].process (wLow[0].process (sat (a * G))), yb = wHigh[1].process (wLow[1].process (sat (b * G)));
         ya = dcBlock (2, ya); yb = dcBlock (3, yb);
-        const float M = std::pow (10.f, mk[1] / 20); oa = ya * M; ob = yb * M;
+        const float M = mkG[1]; oa = ya * M; ob = yb * M;
     }
     // BODY — nivelador: RMS de 10 ms, ataque 25 ms, recuperación de 1 s + componente lenta que crece cuanto más tiempo comprime
     float bGr() const { return 0.65f * bGrF + 0.35f * bGrS; }
@@ -179,7 +200,7 @@ private:
         auto sat = [d] (float x) { const float u = d * (x + 0.14f * x * x); return std::tanh (u) / d; };          // válvula simple: pares
         float ya = bLp[0].process (bMid[0].process (sat (a * G))), yb = bLp[1].process (bMid[1].process (sat (b * G)));
         ya = dcBlock (4, ya); yb = dcBlock (5, yb);
-        const float M = std::pow (10.f, mk[2] / 20); oa = ya * M; ob = yb * M;
+        const float M = mkG[2]; oa = ya * M; ob = yb * M;
     }
     // PUNCH — limitación extrema: detector de pico, 1 ms / 50 ms, 2.º + 3.er armónico controlados, presencia a 8 kHz
     void punch (float a, float b, float& oa, float& ob)
@@ -191,7 +212,7 @@ private:
         auto sat = [] (float x) { const float u = 2.4f * (x + 0.06f * x * x - 0.10f * x * x * x); return std::tanh (u) / 2.4f; };
         float ya = pPres[0].process (sat (a * G)), yb = pPres[1].process (sat (b * G));
         ya = dcBlock (6, ya); yb = dcBlock (7, yb);
-        const float M = std::pow (10.f, mk[3] / 20); oa = ya * M; ob = yb * M;
+        const float M = mkG[3]; oa = ya * M; ob = yb * M;
     }
 
     double fs = 48000, f2 = 96000; bool on = true;

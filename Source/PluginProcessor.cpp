@@ -25,7 +25,7 @@ DonatelloRackProcessor::DonatelloRackProcessor()
     for (const auto& T : catalog())
         for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
             for (size_t p = 0; p < T.params.size() && p < (size_t) kMaxP; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
-    for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 512 });
+    for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 2048 });
     chainTree(); ensureOutput();
     apvts.state.addListener (this);
     publishChain();

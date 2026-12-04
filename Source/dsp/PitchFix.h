@@ -86,7 +86,7 @@ private:
     float read (int c, float dd) const
     {
         const float rp = (float) w - dd; const float fl = std::floor (rp), fr = rp - fl; const int i0 = (int) fl;
-        auto at = [&] (int k) { k %= BUF; if (k < 0) k += BUF; return buf[(size_t) c][(size_t) k]; };
+        const float* bb = buf[(size_t) c].data(); auto at = [bb] (int k) { return bb[k & (BUF - 1)]; };   // BUF es potencia de 2: & = módulo (también negativos)
         if (fr < 1e-6f) return at (i0);
         const float y0 = at (i0 - 1), y1 = at (i0), y2 = at (i0 + 1), y3 = at (i0 + 2);
         return y1 + 0.5f * fr * (y2 - y0 + fr * (2 * y0 - 5 * y1 + 4 * y2 - y3 + fr * (3 * (y1 - y2) + y3 - y0)));
@@ -110,7 +110,14 @@ private:
         double run = 0; int best = -1;
         for (int tau = 1; tau <= maxLag; ++tau)
         {
-            double s = 0; for (int i = 0; i < W / 2; ++i) { const float df = x[i] - x[i + tau]; s += (double) df * df; }
+            // 4 acumuladores dobles independientes (el compilador los vectoriza); mismo resultado salvo redondeo de 1e-16
+            const float* xt = x + tau; double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+            for (int i = 0; i < W / 2; i += 4)
+            {
+                const float d0 = x[i] - xt[i], d1 = x[i + 1] - xt[i + 1], d2 = x[i + 2] - xt[i + 2], d3 = x[i + 3] - xt[i + 3];
+                s0 += (double) d0 * d0; s1 += (double) d1 * d1; s2 += (double) d2 * d2; s3 += (double) d3 * d3;
+            }
+            const double s = (s0 + s1) + (s2 + s3);
             run += s; dsum[(size_t) tau] = (float) (s * tau / (run + 1e-12));
         }
         for (int tau = minLag; tau <= maxLag; ++tau) if (dsum[(size_t) tau] < 0.15f) { while (tau + 1 <= maxLag && dsum[(size_t) tau + 1] < dsum[(size_t) tau]) ++tau; best = tau; break; }

@@ -64,10 +64,33 @@ inline void skinTitle (juce::Graphics& g, const juce::String& s, juce::Rectangle
     else g.setColour (juce::Colours::white);
     g.fillPath (p);
 }
+// sombra de la tarjeta: la misma que DropShadow (máscara del rectángulo redondeado + desenfoque de caja, radio 22),
+// pero la máscara desenfocada se calcula UNA vez por tamaño y se reutiliza (antes se recalculaba en cada repintado
+// de cada medidor: era ~3/4 del trabajo de la interfaz). Mismo resultado píxel a píxel.
+inline void cardShadow (juce::Graphics& g, juce::Rectangle<float> r, float rad)
+{
+    constexpr int radius = 22; const juce::Point<float> frac (r.getX() - std::floor (r.getX()), r.getY() - std::floor (r.getY()));
+    struct Entry { juce::Image img; juce::Point<int> pos; };
+    static std::map<juce::String, Entry> cache;
+    const auto key = juce::String (r.getWidth(), 2) + "x" + juce::String (r.getHeight(), 2) + "@" + juce::String (frac.x, 3) + "," + juce::String (frac.y, 3) + "/" + juce::String (rad, 1);
+    auto it = cache.find (key);
+    if (it == cache.end())
+    {
+        if (cache.size() > 64) cache.clear();
+        juce::Path sh; sh.addRoundedRectangle (juce::Rectangle<float> (frac.x, frac.y + 6, r.getWidth(), r.getHeight()), rad);
+        const auto area = sh.getBounds().getSmallestIntegerContainer().expanded (radius + 1);
+        juce::Image pathImage { juce::Image::SingleChannel, area.getWidth(), area.getHeight(), true };
+        { juce::Graphics g2 (pathImage); g2.setColour (juce::Colours::white); g2.fillPath (sh, juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY())); }
+        juce::Image blurred; juce::ImageEffects::applySingleChannelBoxBlurEffect (radius, pathImage, blurred);
+        it = cache.emplace (key, Entry { blurred, area.getPosition() }).first;
+    }
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.drawImageAt (it->second.img, (int) std::floor (r.getX()) + it->second.pos.x, (int) std::floor (r.getY()) + it->second.pos.y, true);
+}
 inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false, int skin = 0)
 {
     const float rad = 14;
-    { juce::Path sh; sh.addRoundedRectangle (r.translated (0, 6), rad); juce::DropShadow (juce::Colours::black.withAlpha (0.55f), 22, {}).drawForPath (g, sh); }
+    cardShadow (g, r, rad);
     if (skin == 1)
     {
         juce::ColourGradient cu (juce::Colour (0xff9a4a32), r.getX(), r.getY(), juce::Colour (0xff4b1d12), r.getRight(), r.getBottom(), false);
