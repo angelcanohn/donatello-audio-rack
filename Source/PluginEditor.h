@@ -12,6 +12,7 @@ public:
     explicit RackRoot (DonatelloRackProcessor&);
     ~RackRoot() override;
     std::function<void (float)> onScale;   // tamaño de la ventana (0,6 – 1,5)
+    std::function<void (int)> onWantWidth;   // pide a la ventana un ancho mínimo (en unidades de diseño); 0 = volver al ancho anterior
     void paint (juce::Graphics&) override;
     void resized() override;
     void handleCommandMessage (int) override { rebuild(); refreshPresets(); }
@@ -32,6 +33,8 @@ private:
     juce::Rectangle<int> flowArea() const { return { 16, getHeight() - 74, getWidth() - 32, 58 }; }
     // navegador global (abajo): mapa de todo el rack con la ventana visible, como el «universo» de un DAW
     juce::Rectangle<float> navMap() const { const auto f = flowArea().toFloat(); return { f.getX() + 56, f.getY() + 8, f.getWidth() - 56 - 100, f.getHeight() - 16 }; }
+    float navPinW() const { return juce::jmin (110.f, navMap().getWidth() * 0.14f); }
+    juce::Rectangle<float> navMid() const { const auto m = navMap(); return m.reduced (navPinW() + 6, 0); }   // INPUT y OUTPUT fijos en los extremos del mapa
     std::array<juce::Rectangle<float>, 3> navButtons() const;   // inicio · final · añadir
     float navScale() const;
     juce::Rectangle<float> navFrame() const;
@@ -68,6 +71,11 @@ public:
     explicit DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p), root (p)
     {
         addAndMakeVisible (root);
+        root.onWantWidth = [this] (int w)
+        {
+            if (w > 0) { if (savedW == 0) savedW = getWidth(); const int want = juce::roundToInt ((float) w * scale); if (getWidth() < want) setSize (want, getHeight()); }
+            else if (savedW > 0) { setSize (savedW, getHeight()); savedW = 0; }
+        };
         root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); setSize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
         setResizable (true, true); setResizeLimits (480, 300, 4000, 1600);
         const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72); scale = s;
@@ -80,5 +88,5 @@ public:
         root.setTransform (juce::AffineTransform::scale (scale)); root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / scale), kBaseH);
     }
 private:
-    DonatelloRackProcessor& proc; RackRoot root; float scale = 1;
+    DonatelloRackProcessor& proc; RackRoot root; float scale = 1; int savedW = 0;
 };

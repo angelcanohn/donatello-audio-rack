@@ -1,7 +1,7 @@
 // SWEET TRICK · EQ paramétrico a pantalla completa (se abre con clic en la gráfica de la tarjeta)
 //  · Analizador de espectro en tiempo real (entrada tenue, salida rellena) con inclinación de 4,5 dB/oct, como los EQ modernos.
 //  · Curva total idéntica al DSP (truco Pultec + LOW CUT / HIGH CUT + 6 bandas) y la curva de cada banda en su color.
-//  · Doble clic en un hueco: crea una banda ahí · arrastrar un punto: frecuencia/ganancia · rueda: Q
+//  · Un clic en un hueco: crea una banda ahí · arrastrar un punto: frecuencia/ganancia · rueda: Q
 //    doble clic en un punto: quita la banda · clic derecho: tipo / pendiente / quitar · Alt/Opción + arrastrar: ajuste fino.
 //  Todo son parámetros del plugin (automatizables desde el DAW); cada gesto se envía con begin/endChangeGesture.
 #pragma once
@@ -59,7 +59,7 @@ public:
         g.fillAll (juce::Colours::black.withAlpha (0.62f));
         const auto pn = panel().toFloat(); g.setColour (juce::Colour (0xff131417)); g.fillRoundedRectangle (pn, 14); g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (pn, 14, 1.2f);
         g.setColour (ui::text()); g.setFont (font (20, true)); g.drawText ("SWEET TRICK  " + juce::String::fromUTF8 ("·") + "  EQ", pn.withHeight (56).reduced (24, 0), juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Doble clic: crear banda · Arrastrar: frecuencia/ganancia · Rueda: Q · Clic derecho: tipo / dinámico · Esc para cerrar"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
+        if (pn.getWidth() > 1180) g.setColour (ui::dim()); else g.setColour (juce::Colours::transparentBlack); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Clic: crear banda · Arrastrar: frecuencia/ganancia · Rueda: Q · Clic derecho: tipo / dinámico · Esc para cerrar"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
         paintGraph (g);
         // franja inferior
         const auto st = strip().toFloat(); g.setColour (juce::Colour (0xff0d0e11)); g.fillRoundedRectangle (st, 10);
@@ -75,9 +75,19 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (! panel().contains (e.getPosition())) { if (onClose) onClose(); return; }
-        const int h = hit (e.position); drag = h; dragged = false; fine0 = e.position;
+        int h = hit (e.position); drag = h; dragged = false; fine0 = e.position;
         if (h >= 0 && h < 6) select (h);
         if (e.mods.isPopupMenu()) { if (h >= 0) menu (h); drag = -1; return; }
+        if (h < 0 && graph().contains (e.position))                                 // un clic en un hueco: crea una banda ahí y ya se puede arrastrar
+        {
+            int k = -1; for (int b = 0; b < 6; ++b) if (val (bid (b, "on")) < 0.5f) { k = b; break; }
+            if (k >= 0)
+            {
+                const float f = x2f (e.position.x), gd = juce::jlimit (-24.f, 24.f, y2db (e.position.y));
+                setNow (bid (k, "t"), f < 45 ? 1.f : f > 14000 ? 2.f : 0.f); setNow (bid (k, "f"), f); setNow (bid (k, "g"), gd); setNow (bid (k, "q"), f < 45 || f > 14000 ? 0.71f : 1.f); setNow (bid (k, "on"), 1);
+                select (k); h = drag = k; createdAt = juce::Time::getMillisecondCounter(); repaint();
+            }
+        }
         if (h >= 0 && h < 6) { gesture (bid (h, "f"), true); if (val (bid (h, "t")) < 2.5f) gesture (bid (h, "g"), true); }
         if (h == 6) gesture (rack::pid (T, inst, "lc"), true); if (h == 7) gesture (rack::pid (T, inst, "hc"), true);
     }
@@ -100,13 +110,9 @@ public:
     {
         if (! graph().contains (e.position)) return;
         const int h = hit (e.position);
+        if (juce::Time::getMillisecondCounter() - createdAt < 600) return;                             // el doble clic que acaba de crear la banda no la borra
         if (h >= 0 && h < 6) { setNow (bid (h, "on"), 0); repaint(); return; }                      // quitar banda
         if (h == 6 || h == 7) { const auto id = rack::pid (T, inst, h == 6 ? "lcOn" : "hcOn"); setNow (id, val (id) > 0.5f ? 0.f : 1.f); return; }
-        int k = -1; for (int b = 0; b < 6; ++b) if (val (bid (b, "on")) < 0.5f) { k = b; break; }
-        if (k < 0) return;                                                                              // ya hay 6 bandas
-        const float f = x2f (e.position.x), gd = juce::jlimit (-24.f, 24.f, y2db (e.position.y));
-        setNow (bid (k, "t"), f < 45 ? 1.f : f > 14000 ? 2.f : 0.f); setNow (bid (k, "f"), f); setNow (bid (k, "g"), gd); setNow (bid (k, "q"), f < 45 || f > 14000 ? 0.71f : 1.f); setNow (bid (k, "on"), 1);
-        select (k); repaint();
     }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
@@ -287,7 +293,7 @@ private:
     juce::Slider rngK, thrK, atkK, relK; juce::TextButton autoB; PowerButton dynOn { juce::Colour (0xfff59e0b) }; std::unique_ptr<SA> rA, thA, atkA, relA; std::unique_ptr<BA> dA, autoA;
     juce::TextButton closeB; juce::Slider fK, gK, qK, lcK, hcK, mixK; juce::ComboBox typeC, lcSlC, hcSlC; PowerButton bandOn { juce::Colour (0xfff59e0b) }, lcOn { juce::Colours::white }, hcOn { juce::Colours::white };
     std::unique_ptr<SA> fA, gA, qA, lcA, hcA, mixA; std::unique_ptr<CA> tA, lcSlA, hcSlA; std::unique_ptr<BA> onA, lcOnA, hcOnA;
-    int sel = 0, drag = -1, hover = -1; bool dragged = false; juce::Point<float> fine0;
+    int sel = 0, drag = -1, hover = -1; bool dragged = false; juce::uint32 createdAt = 0; juce::Point<float> fine0;
     juce::dsp::FFT fft { kOrder }; juce::dsp::WindowingFunction<float> win { (size_t) kN, juce::dsp::WindowingFunction<float>::hann };
     std::array<float, kN> ring {}, ringPre {}; int rp = 0, rpPre = 0; std::array<float, kN / 2> spec {}, specPre {};
 };
