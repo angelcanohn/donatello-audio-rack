@@ -585,17 +585,18 @@ int main()
     }
     // ---------- SMACK!! (bombo / redoblante)
     {
-        auto drum = [&] (bool snare) { std::vector<float> x ((size_t) FS * 4); std::mt19937 r (2); std::uniform_real_distribution<float> u (-1, 1); Biquad bp; bp.c = makeBiquad (BqType::BandPass, 4000, FS, 0.8, 0);
+        auto drum = [&] (int dr) { const bool snare = dr == 1; std::vector<float> x ((size_t) FS * 4); std::mt19937 r (2); std::uniform_real_distribution<float> u (-1, 1); Biquad bp; bp.c = makeBiquad (BqType::BandPass, 4000, FS, 0.8, 0);
             for (int k = 0; k < 8; ++k) { const size_t o = (size_t) (k * 0.5 * FS); double ph = 0; for (size_t i = 0; i < (size_t) (FS * 0.45) && o + i < x.size(); ++i) { const double t = i / FS;
-                if (! snare) { const double f = 50 + 60 * std::exp (-t * 30); ph += 2 * kPi * f / FS; x[o + i] += (float) (0.5 * std::sin (ph) * std::exp (-t * 7) + 0.15 * u (r) * std::exp (-t * 400)); }
+                if (dr == 2) { const double f = 95 + 25 * std::exp (-t * 12); ph += 2 * kPi * f / FS; x[o + i] += (float) (0.4 * std::sin (ph) * std::exp (-t * 4) + 0.12 * bp.process (u (r)) * std::exp (-t * 60)); }
+                else if (! snare) { const double f = 50 + 60 * std::exp (-t * 30); ph += 2 * kPi * f / FS; x[o + i] += (float) (0.5 * std::sin (ph) * std::exp (-t * 7) + 0.15 * u (r) * std::exp (-t * 400)); }
                 else { ph += 2 * kPi * 190 / FS; x[o + i] += (float) (0.25 * std::sin (ph) * std::exp (-t * 18) + 0.25 * bp.process (u (r)) * std::exp (-t * 14) + 0.1 * u (r) * std::exp (-t * 25)); } } }
             return x; };
         auto band = [&] (const std::vector<float>& x, double lo, double hi, double t0, double t1) { Biquad a, b; a.c = makeBiquad (BqType::HighPass, lo, FS, 0.7, 0); b.c = makeBiquad (BqType::LowPass, hi, FS, 0.7, 0); double e = 0; int n = 0;
             for (size_t i = 0; i < x.size(); ++i) { const float y = b.process (a.process (x[i])); const double t = std::fmod (i / FS, 0.5); if (i > (size_t) FS && t >= t0 && t < t1) { e += (double) y * y; ++n; } } return 10 * std::log10 (e / n + 1e-30); };
-        auto runS = [&] (const std::vector<float>& x, bool sn, float p, float b, float c, float su, float sm, float mix = 100, bool on = true) { Smack s; s.prepare (FS); s.set (on, sn, p, b, c, su, sm, 0, mix); auto L = x, R = x; runBlocks (s, L, R, 256); return L; };
-        for (int sn = 0; sn < 2; ++sn)
+        auto runS = [&] (const std::vector<float>& x, int sn, float p, float b, float c, float su, float sm, float mix = 100, bool on = true) { Smack s; s.prepare (FS); s.set (on, sn, p, b, c, su, sm, 0, mix); auto L = x, R = x; runBlocks (s, L, R, 256); return L; };
+        for (int sn = 0; sn < 3; ++sn)
         {
-            const auto x = drum (sn); const char* nm = sn ? "redoblante" : "bombo"; const double bl = sn ? 150 : 40, bh = sn ? 260 : 75;
+            const auto x = drum (sn); const char* nm = sn == 2 ? "toms" : sn ? "redoblante" : "bombo"; const double bl = sn == 2 ? 75 : sn ? 150 : 40, bh = sn == 2 ? 135 : sn ? 260 : 75;
             { const auto z = runS (x, sn, 0, 0, 0, 0, 0), zo = runS (x, sn, 80, 80, 80, 50, 80, 100, false), zm = runS (x, sn, 80, 80, 80, 50, 80, 0); double d = 0; for (size_t i = 0; i < x.size(); ++i) d = std::max ({ d, (double) std::fabs (z[i] - x[i]), (double) std::fabs (zo[i] - x[i]), (double) std::fabs (zm[i] - x[i]) });
               CHECK (d == 0, "SMACK %s: todo en 0 / apagado / MIX 0 = intacto (dif %g)", nm, d); }
             { const auto P = runS (x, sn, 100, 0, 0, 0, 0); const double at = band (P, 20, 20000, 0, 0.008) - band (x, 20, 20000, 0, 0.008), tl = band (P, 20, 20000, 0.1, 0.3) - band (x, 20, 20000, 0.1, 0.3);

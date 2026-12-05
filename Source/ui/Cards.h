@@ -986,20 +986,21 @@ public:
         knobs[5]->setTooltip (juce::String::fromUTF8 ("SMASH: compresión paralela fuerte con saturación: el tamaño y la potencia"));
         knobs[6]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla con la batería original"));
         snP = proc.param (s.type, s.inst, "snare");
-        const char* nm[2] = { "KICK", "SNARE" };
-        for (int i = 0; i < 2; ++i)
+        const char* nm[3] = { "KICK", "SNARE", "TOMS" };
+        for (int i = 0; i < 3; ++i)
         {
             auto* b = modeB.add (new juce::TextButton (nm[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
             b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.9f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
-            b->onClick = [this, i] { snP->beginChangeGesture(); snP->setValueNotifyingHost ((float) i); snP->endChangeGesture(); syncMode(); };
-            b->setTooltip (i ? juce::String::fromUTF8 ("Afinado para redoblante") : juce::String::fromUTF8 ("Afinado para bombo"));
+            b->onClick = [this, i] { snP->beginChangeGesture(); snP->setValueNotifyingHost (snP->convertTo0to1 ((float) i)); snP->endChangeGesture(); syncMode(); };
+            b->setTooltip (juce::String::fromUTF8 (i == 0 ? "Afinado para bombo" : i == 1 ? "Afinado para redoblante" : "Afinado para toms (TUNE: del tom de piso al tom agudo)"));
         }
         syncMode();
     }
-    void syncMode() { const bool sn = snP->getValue() > 0.5f; modeB[0]->setToggleState (! sn, juce::dontSendNotification); modeB[1]->setToggleState (sn, juce::dontSendNotification); }
+    int drum() const { return juce::roundToInt (snP->convertFrom0to1 (snP->getValue())); }
+    void syncMode() { const int d = drum(); for (int i = 0; i < 3; ++i) modeB[i]->setToggleState (d == i, juce::dontSendNotification); }
     void layout() override
     {
-        const int w = getWidth(), bw = (w - 28 - 6) / 2; modeB[0]->setBounds (14, 98, bw, 24); modeB[1]->setBounds (20 + bw, 98, bw, 24);
+        const int w = getWidth(), bw = (w - 28 - 8) / 3; for (int i = 0; i < 3; ++i) modeB[i]->setBounds (14 + i * (bw + 4), 98, bw, 24);
         knobs[0]->setBounds (w / 2 - 60, 134, 120, 120);
         knobs[1]->setBounds (16, 136, 50, 50); knobs[2]->setBounds (w - 66, 136, 50, 50);
         knobs[3]->setBounds (16, 216, 50, 50); knobs[4]->setBounds (w - 66, 216, 50, 50);
@@ -1009,7 +1010,7 @@ public:
     void tick() override
     {
         const float h = proc.skHit[slot.inst].exchange (0.f); hit = h > hit ? h : std::max (h, hit * 0.86f);
-        if ((snP->getValue() > 0.5f) != modeB[1]->getToggleState()) syncMode();
+        if (! modeB[drum()]->getToggleState()) syncMode();
         repaint (burstArea().expanded (4).toNearestInt());
     }
     void paint (juce::Graphics& g) override

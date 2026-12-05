@@ -1,4 +1,4 @@
-// SMACK!! — realzador de batería (bombo o redoblante): que suene enorme y potente.
+// SMACK!! — realzador de batería (bombo, redoblante o toms): que suene enorme y potente.
 //  · PUNCH: realza el golpe (detector de transitorios: envolvente rápida contra lenta) — hasta +12 dB en el ataque
 //  · BODY: tono que se dispara con cada golpe (resonador afinado: bombo ~55 Hz, redoblante ~190 Hz; TUNE ±12 semitonos)
 //  · CRACK: el ataque brillante solo en el golpe (bombo: el click del mazo 3–5 kHz · redoblante: bordonera/aro 2–7 kHz)
@@ -23,10 +23,10 @@ public:
         cfg = -1; reset();
     }
     void reset() { for (auto& c : ch) c = {}; tEnv = smE = 0; fE = sE = hit = cEnv = bEnv = 0; hitM = 0; }
-    // pcts en %, sustain −100…100, tune en semitonos, snare = modo redoblante
-    void set (bool on_, bool snare_, float punch, float body, float crack, float sustain, float smash, float tune, float mix)
+    // pcts en %, sustain −100…100, tune en semitonos, drum: 0 bombo · 1 redoblante · 2 toms
+    void set (bool on_, int drum_, float punch, float body, float crack, float sustain, float smash, float tune, float mix)
     {
-        on = on_; snare = snare_; tP = punch / 100.f; tB = body / 100.f; tC = crack / 100.f; tS = sustain / 100.f; tSm = smash / 100.f; tM = mix / 100.f; tn = clampf (tune, -12, 12);
+        on = on_; drum = std::clamp (drum_, 0, 2); tP = punch / 100.f; tB = body / 100.f; tC = crack / 100.f; tS = sustain / 100.f; tSm = smash / 100.f; tM = mix / 100.f; tn = clampf (tune, -12, 12);
     }
     float getHit() const { return hitM; }   // 0…1: qué tan fuerte fue el último golpe (para la luz)
 
@@ -35,7 +35,7 @@ public:
         hitM = 0;
         const float on1 = on ? 1.f : 0.f;
         if (! on && mxS.v < 1e-5f) { mxS.v = 0; return; }
-        const float key = (snare ? 1.f : 0.f) + tn * 0.01f;
+        const float key = (float) drum + tn * 0.01f;
         if (key != cfg) configure();
         for (int i = 0; i < n; ++i)
         {
@@ -56,9 +56,9 @@ public:
             {
                 auto& s = ch[c]; const float x = c ? xr : xl;
                 // BODY: resonador afinado, alimentado por la señal y abierto solo con el golpe
-                const float bd = s.body.process (x) * bEnv * b * (snare ? 2.2f : 4.8f);
+                const float bd = s.body.process (x) * bEnv * b * pick (4.8f, 2.2f, 3.6f);
                 // CRACK: banda aguda solo en el ataque
-                const float ck = s.crack2.process (s.crack1.process (x)) * cEnv * cr * (snare ? 3.0f : 7.0f);
+                const float ck = s.crack2.process (s.crack1.process (x)) * cEnv * cr * pick (7.0f, 3.0f, 4.5f);
                 y[c] += bd + ck;
             }
             // ---- SMASH: compresión paralela fuerte (umbral fijo −26 dBFS, 10:1, ataque 1 ms, suelta 70 ms) + saturación suave
@@ -76,17 +76,18 @@ private:
     void configure()
     {
         const double st = std::pow (2.0, tn / 12.0);
-        const double fb = (snare ? 190.0 : 55.0) * st, fc1 = snare ? 2200.0 : 2800.0, fc2 = snare ? 7500.0 : 5500.0;
-        for (auto& c : ch) { c.body.c = makeBiquad (BqType::BandPass, fb, fs, snare ? 4.0 : 5.0, 0); c.crack1.c = makeBiquad (BqType::HighPass, fc1, fs, 0.7071, 0); c.crack2.c = makeBiquad (BqType::LowPass, fc2, fs, 0.7071, 0); }
-        det.c = makeBiquad (BqType::HighPass, snare ? 120.0 : 30.0, fs, 0.7071, 0);
-        smAk = onePoleCoef (0.001, fs); smRk = onePoleCoef (0.07, fs); tK = onePoleCoef (snare ? 0.05 : 0.08, fs);
-        cfg = (snare ? 1.f : 0.f) + tn * 0.01f;
+        const double fb = pick (55.0, 190.0, 100.0) * st, fc1 = pick (2800.0, 2200.0, 1600.0), fc2 = pick (5500.0, 7500.0, 5000.0);   // toms: cuerpo ~100 Hz, ataque del palo 1,6–5 kHz
+        for (auto& c : ch) { c.body.c = makeBiquad (BqType::BandPass, fb, fs, pick (5.0, 4.0, 4.5), 0); c.crack1.c = makeBiquad (BqType::HighPass, fc1, fs, 0.7071, 0); c.crack2.c = makeBiquad (BqType::LowPass, fc2, fs, 0.7071, 0); }
+        det.c = makeBiquad (BqType::HighPass, pick (30.0, 120.0, 50.0), fs, 0.7071, 0);
+        smAk = onePoleCoef (0.001, fs); smRk = onePoleCoef (0.07, fs); tK = onePoleCoef (pick (0.08, 0.05, 0.10), fs);   // toms: el golpe dura más antes de la cola
+        cfg = (float) drum + tn * 0.01f;
     }
     struct Ch { Biquad body, crack1, crack2; } ch[2];
     double fs = 48000; Biquad det;
     float fA = 0, fR = 0, sA = 0, sR = 0, tR = 0, cA = 0, cR = 0, bA = 0, bR = 0, smAk = 0, smRk = 0;
     float tEnv = 0, tK = 0.001f, fE = 0, sE = 0, hit = 0, cEnv = 0, bEnv = 0, smE = 0, hitM = 0, cfg = -1, tn = 0;
-    float tP = 0.5f, tB = 0.4f, tC = 0.4f, tS = 0, tSm = 0.3f, tM = 1; bool on = true, snare = false;
+    float tP = 0.5f, tB = 0.4f, tC = 0.4f, tS = 0, tSm = 0.3f, tM = 1; bool on = true; int drum = 0;
+    template <class T> T pick (T kick, T snare, T tom) const { return drum == 1 ? snare : drum == 2 ? tom : kick; }
     Smooth pS, bS, crS, suS, smS, mxS;
 };
 

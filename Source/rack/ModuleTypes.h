@@ -117,7 +117,7 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Glass, "gl", "GLASS", "TRANSPARENT COMP", 0xff93c5fd, 260, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "squeeze", "Squeeze", 0, 100, 0.1f, 30 }, { "gain", "Gain", -6, 24, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         // SMACK!!: realzador de batería (bombo / redoblante). Índices: 0 on · 1 snare · 2 punch · 3 body · 4 crack · 5 sustain · 6 smash · 7 tune · 8 mix · 9 out
-        { Type::Smack, "smk", "SMACK!!", "DRUM ENHANCER", 0xfff97316, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "snare", "Snare", 0, 1, 1, 0, 1, true },
+        { Type::Smack, "smk", "SMACK!!", "DRUM ENHANCER", 0xfff97316, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "snare", "Drum", 0, 2, 1, 0 },   // 0 bombo · 1 redoblante · 2 toms (id «snare» por compatibilidad)
             { "punch", "Punch", 0, 100, 0.1f, 40 }, { "body", "Body", 0, 100, 0.1f, 30 }, { "crack", "Crack", 0, 100, 0.1f, 30 }, { "sustain", "Sustain", -100, 100, 0.1f, 0 },
             { "smash", "Smash", 0, 100, 0.1f, 25 }, { "tune", "Tune", -12, 12, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, -6 } } },
     };
