@@ -186,6 +186,33 @@ public:
         const auto col = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("col", (juce::int64) 0xff3ddbb4));
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2); const float d = std::min (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
         const auto c = r.getCentre(); const float rad = d / 2, ang = a0 + pos * (a1 - a0); const bool dark = hw == 1;
+        if (hw >= 3)
+        {   // estilos de equipo clásico (la escala con números la dibuja la ventana)
+            const float kr = rad * (hw == 5 ? 0.62f : 0.7f);
+            { juce::Path sh; sh.addEllipse (c.x - kr, c.y - kr + d * 0.06f, kr * 2, kr * 2); juce::DropShadow (juce::Colours::black.withAlpha (0.55f), (int) (d * 0.12f), { 2, 3 }).drawForPath (g, sh); }
+            if (hw == 4)
+            {   // perilla con faldón cromado (FET): aro negro estriado + faldón de metal + tapa cromada
+                const float sr = rad * 0.9f; juce::ColourGradient sk (juce::Colour (0xffe6e7ea), c.x - sr, c.y - sr, juce::Colour (0xff6f7279), c.x + sr, c.y + sr, false);
+                g.setGradientFill (sk); g.fillEllipse (c.x - sr, c.y - sr, sr * 2, sr * 2); g.setColour (juce::Colours::black.withAlpha (0.35f)); g.drawEllipse (c.x - sr, c.y - sr, sr * 2, sr * 2, 1.f);
+                g.setColour (juce::Colour (0xff141416)); g.fillEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+                for (int k = 0; k < 28; ++k) { const float a = (float) k * juce::MathConstants<float>::twoPi / 28; g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawLine (c.x + kr * 0.82f * std::sin (a), c.y - kr * 0.82f * std::cos (a), c.x + kr * std::sin (a), c.y - kr * std::cos (a), 1.f); }
+                const float cr = kr * 0.62f; juce::ColourGradient cap (juce::Colours::white, c.x - cr * 0.5f, c.y - cr * 0.6f, juce::Colour (0xff7d8088), c.x + cr * 0.6f, c.y + cr, true); g.setGradientFill (cap); g.fillEllipse (c.x - cr, c.y - cr, cr * 2, cr * 2);
+                g.setColour (juce::Colours::white.withAlpha (0.9f)); g.drawLine (c.x + sr * 0.72f * std::sin (ang), c.y - sr * 0.72f * std::cos (ang), c.x + sr * 0.98f * std::sin (ang), c.y - sr * 0.98f * std::cos (ang), juce::jmax (2.f, d * 0.03f));   // marca en el faldón
+                return;
+            }
+            // 3: perilla «cabeza de gallina» (OPTO) · 5: selector de pala (RATIO)
+            juce::Path body; body.addEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+            juce::Path tip; const float tl = hw == 5 ? rad * 1.0f : rad * 0.98f, tw = kr * (hw == 5 ? 0.42f : 0.5f);
+            tip.startNewSubPath (-tw, 0); tip.lineTo (-tw * 0.55f, -tl); tip.quadraticTo (0, -tl - tw * 0.25f, tw * 0.55f, -tl); tip.lineTo (tw, 0); tip.closeSubPath();
+            tip.applyTransform (juce::AffineTransform::rotation (ang).translated (c.x, c.y)); body.addPath (tip);
+            if (hw == 5) { juce::Path tail; tail.addRoundedRectangle (-tw * 0.8f, 0, tw * 1.6f, kr * 1.15f, tw * 0.5f); tail.applyTransform (juce::AffineTransform::rotation (ang).translated (c.x, c.y)); body.addPath (tail); }
+            { juce::DropShadow (juce::Colours::black.withAlpha (0.5f), (int) (d * 0.08f), { 2, 3 }).drawForPath (g, body); }
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3d3e43), c.x - kr, c.y - kr, juce::Colour (0xff070708), c.x + kr, c.y + kr, false)); g.fillPath (body);
+            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.strokePath (body, juce::PathStrokeType (1.f));
+            if (hw == 5) { const float rr = kr * 0.18f; g.setColour (juce::Colour (0xffb9bcc2)); g.fillEllipse (c.x - rr, c.y - rr, rr * 2, rr * 2); }   // tornillo central
+            g.setColour (juce::Colours::white.withAlpha (0.95f)); g.drawLine (c.x + kr * 0.25f * std::sin (ang), c.y - kr * 0.25f * std::cos (ang), c.x + tl * 0.95f * std::sin (ang), c.y - tl * 0.95f * std::cos (ang), juce::jmax (2.f, d * 0.03f));
+            return;
+        }
         // marcas de la escala (grabadas)
         const auto tick = dark ? juce::Colours::white.withAlpha (0.55f) : juce::Colour (0xff1a1a1c).withAlpha (0.7f);
         for (int k = 0; k <= 10; ++k) { const float a = a0 + (a1 - a0) * (float) k / 10, r0 = rad * 0.86f, r1 = rad * (k % 5 == 0 ? 1.0f : 0.95f);

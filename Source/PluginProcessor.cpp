@@ -203,7 +203,9 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             break;
         case Type::Dual:  { dn::DualComp::Adv a; a.fetOn = v (s.type, i, 2) > 0.5f; a.fetIn = v (s.type, i, 3); a.ratio = juce::jlimit (0, 4, juce::roundToInt (v (s.type, i, 4))); a.atkMs = v (s.type, i, 5); a.relMs = v (s.type, i, 6);
                             a.optoOn = v (s.type, i, 7) > 0.5f; a.peak = v (s.type, i, 8); a.limit = v (s.type, i, 9) > 0.5f; a.emph = v (s.type, i, 10); a.scHp = v (s.type, i, 11); a.makeup = v (s.type, i, 12) > 0.5f; dual[i].setAdvanced (a); }
-                          dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
+                          { auto rms = [&] { double q = 0; for (int k = 0; k < n; ++k) q += (double) L[k] * L[k] + (R ? (double) R[k] * R[k] : (double) L[k] * L[k]); return (float) (10 * std::log10 (q / (2.0 * n) + 1e-12)); };   // nivel para los VU (IN / OUT)
+                            dcIn[i] = rms(); dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); dcOut[i] = rms(); }
+                          grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
             if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
             { dn::Silk::Adv a; a.thr = v (s.type, i, 6); a.range = v (s.type, i, 7) < 0 ? -1.f : v (s.type, i, 7); a.bw = v (s.type, i, 8); a.atkMs = v (s.type, i, 9); a.relMs = v (s.type, i, 10); a.wide = v (s.type, i, 11) > 0.5f; a.holdMs = v (s.type, i, 12); silk[i].setAdvanced (a); }
