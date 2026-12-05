@@ -779,7 +779,7 @@ public:
     }
 
 private:
-    void tickAdv() override { const float g = proc.grSilk[inst].load(); gr = g > gr ? g : std::max (g, gr - 0.5f); hist.erase (hist.begin()); hist.push_back (gr); repaint (graph().toNearestInt()); }
+    void tickAdv() override { const float g = proc.grSilkA[inst].exchange (0.f); gr = g > gr ? g : std::max (g, gr - 0.5f); hist.erase (hist.begin()); hist.push_back (gr); repaint (graph().toNearestInt()); }
     static float sx (juce::Rectangle<float> r, double f) { return r.getX() + r.getWidth() * (float) (std::log (f / 500) / std::log (40.0)); }   // 500 Hz … 20 kHz
     float dbY (juce::Rectangle<float> r, double db) const { return r.getY() + 10 + (r.getHeight() - 26) * (float) juce::jlimit (0.0, 1.0, -db / 24.0); }
     void paintGraph (juce::Graphics& g, juce::Rectangle<float> r) override

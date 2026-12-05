@@ -580,7 +580,7 @@ public:
     {
         const int w = (getWidth() - 32) / 2; for (int i = 0; i < 2; ++i) modeB[i]->setBounds (14 + i * (w + 4), 106, w, 24);
         if (! mute()) knobs[0]->setBounds (getWidth() / 2 - 84, 138, 140, 140);
-        else { knobs[0]->setBounds (getWidth() / 4 - 48, 150, 96, 96); knobs[1]->setBounds (getWidth() * 3 / 4 - 48, 150, 96, 96); }
+        else { knobs[0]->setBounds (10, 152, 88, 88); knobs[1]->setBounds (106, 152, 88, 88); }   // deja sitio al medidor DS
     }
     juce::Rectangle<float> specArea() const { return { 14, 326, (float) getWidth() - 28, (float) getHeight() - 386 }; }
     float f2x (float f) const { const auto r = specArea(); return r.getX() + r.getWidth() * std::log (f / 1000.f) / std::log (16.f); }
@@ -596,16 +596,16 @@ public:
             for (int i = 0; i < 1024; ++i) { const float db = juce::Decibels::gainToDecibels (d[(size_t) i] / 512.f, -120.f); spec[(size_t) i] = std::max (db, spec[(size_t) i] - 1.8f); }
         }
         if (mute() != shownMute) syncMode();
-        const float g = proc.grSilk[slot.inst].load(); gr = g > gr ? g : std::max (g, gr - 0.5f);
+        const float g = proc.grSilk[slot.inst].exchange (0.f); gr = g > gr ? g : std::max (g, gr - 0.5f);
         repaint (specArea().expanded (4, 30).toNearestInt());
     }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
-        if (! mute())
-        {
-            label (g, "DE-ESS", { getWidth() / 2 - 84, 280, 140, 24 }, 17);
-            // medidor DS (reducción de las S, como en los de-esser de una perilla): 0 · 3 · 6 · 12 · 24 dB
+        if (! mute()) label (g, "DE-ESS", { getWidth() / 2 - 84, 280, 140, 24 }, 17);
+        else { label (g, "SENSIBILIDAD", { knobs[0]->getX() - 6, 254, knobs[0]->getWidth() + 12, 20 }, 12.f); label (g, "MIX S", { knobs[1]->getX(), 254, knobs[1]->getWidth(), 20 }, 12.5f);
+               g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (knobs[1]->getX() - 10, 274, knobs[1]->getWidth() + 20, 16), juce::Justification::centred); }
+        {   // medidor DS (reducción de las S) en los dos modos: 0 · 3 · 6 · 12 · 24 dB
             const juce::Rectangle<float> mr ((float) getWidth() - 30, 156, 10, 122); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (mr, 5);
             auto y4 = [&] (float db) { return mr.getY() + mr.getHeight() * juce::jlimit (0.f, 1.f, std::log2 (1 + db / 3) / std::log2 (9.f)); };
             if (gr > 0.05f) { g.setColour (juce::Colour (0xffec4899)); g.fillRoundedRectangle (mr.withHeight (y4 (gr) - mr.getY()).reduced (1.5f, 1), 3.5f); }
@@ -613,8 +613,6 @@ public:
             for (int d : { 0, 3, 6, 12, 24 }) g.drawText (juce::String (d), juce::Rectangle<float> (mr.getX() - 22, y4 ((float) d) - 6, 18, 12), juce::Justification::centredRight);
             g.setFont (font (10, true)); g.drawText ("DS", juce::Rectangle<float> (mr.getX() - 6, mr.getY() - 16, 22, 12), juce::Justification::centred);
         }
-        else { label (g, "SENSIBILIDAD", { 0, 254, getWidth() / 2, 20 }, 12.5f); label (g, "MIX S", { getWidth() / 2, 254, getWidth() / 2, 20 }, 12.5f);
-               g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (getWidth() / 2, 274, getWidth() / 2, 16), juce::Justification::centred); }
         const auto r = specArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
         g.setColour (juce::Colours::white.withAlpha (0.06f)); for (float f : { 2000.f, 3000.f, 6500.f, 10000.f }) g.drawVerticalLine ((int) f2x (f), r.getY(), r.getBottom() - 16);
         g.setFont (font (11, true)); g.setColour (ui::text().withAlpha (0.8f));
