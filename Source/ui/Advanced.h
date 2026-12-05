@@ -1,7 +1,7 @@
 // Ventanas AVANZADAS a pantalla completa (se abren con el botón AVANZADO de cada tarjeta)
 //  · TRIPLE SPACE: estilo Pro-R — curva de tiempo de decaimiento por frecuencia (arrastrable) + EQ posterior
 //  · ECHOLOGY: estilo H-Delay — línea de tiempo de los ecos (arrastrar el primer eco = tiempo libre) + controles por motor
-//  · DUAL COMP: FET (input, ratio, attack, release) + OPTO (peak reduction, limit, emphasis) con historial de reducción
+//  · DUAL COMP: FET (input, ratio, attack, release) + OPTO (peak reduction, limit, gain) con historial de reducción
 //  · SILK: umbral, rango, ancho de banda, tiempos y banda completa, con la curva de la banda que se atenúa
 // Todo son parámetros del plugin (automatizables). Los valores por defecto suenan exactamente como antes.
 #pragma once
@@ -587,12 +587,12 @@ public:
         for (auto* s : { input, atk, rel, out }) s->getProperties().set ("hw", 4);
         ratio->getProperties().set ("hw", 5); ratio->setRotaryParameters (juce::MathConstants<float>::pi * 1.55f, juce::MathConstants<float>::pi * 2.45f, true);
         peak = &mk ("oPk", ink, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, false, true);
-        emph = &mk ("oEmp", ink, [] (double v) { return v < 0.5 ? juce::String ("OFF") : pct0 (v); });
+        emph = &mk ("oGain", ink, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; });   // GAIN (como en un LA-2A)
         for (auto* s : { peak, emph }) s->getProperties().set ("hw", 3);
         mix = &mk ("amt", col, pct0); sc = &mk ("scHp", col, [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v) + " Hz"; });
         for (auto* s : { mix, sc }) s->getProperties().set ("hw", 4);
-        const char* sw[4] = { "fOn", "oOn", "oLim", "mkOn" };
-        for (int k = 0; k < 4; ++k) { addAndMakeVisible (bat[k]); batA[k] = std::make_unique<BA> (proc.apvts, pid (T, inst, sw[k]), bat[k]); bat[k].onStateChange = [this] { repaint(); }; }
+        const char* sw[3] = { "fOn", "oOn", "oLim" };
+        for (int k = 0; k < 3; ++k) { addAndMakeVisible (bat[k]); batA[k] = std::make_unique<BA> (proc.apvts, pid (T, inst, sw[k]), bat[k]); bat[k].onStateChange = [this] { repaint(); }; }
         bat[2].setTooltip ("Arriba: LIMIT · abajo: COMPRESS");
         for (int u = 0; u < 2; ++u) for (int m = 0; m < 3; ++m)
         {
@@ -642,7 +642,7 @@ private:
         }
         {   // GENERAL
             const auto u = unit (2); const int s = juce::jmin (56, u.getHeight() - 40), y = u.getCentreY() - s / 2 + 8, x0 = u.getX() + kEar + 40;
-            mix->setBounds (x0, y, s, s); sc->setBounds (x0 + 260, y, s, s); bat[3].setBounds (x0 + 540, u.getCentreY() - 22, 30, 50);
+            mix->setBounds (x0, y, s, s); sc->setBounds (x0 + 260, y, s, s);
         }
     }
     void paintCustom (juce::Graphics& g) override
@@ -663,7 +663,7 @@ private:
         // ---- OPTO
         const auto u1 = unit (1).toFloat(); faceplate (g, u1, Cream, juce::String::fromUTF8 ("DONATELLO  ·  OPTICAL LEVELING AMPLIFIER"));
         swLabel (g, bat[2], "LIMIT", "COMPRESS", ink); swLabel (g, bat[1], "ON", "OFF", ink);
-        scale (g, emph, { "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100" }, ink, true); label (g, emph, "EMPHASIS", ink, 14);
+        scale (g, emph, { "-6", "0", "+6", "+12", "+18", "+24" }, ink, true); label (g, emph, "GAIN", ink, 14);
         scale (g, peak, { "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100" }, ink, true); label (g, peak, "PEAK REDUCTION", ink, 14);
         { const auto v = vu (1).expanded (14); g.setColour (juce::Colour (0xff111113)); g.fillRoundedRectangle (v, 6); g.setColour (juce::Colours::black); g.drawRoundedRectangle (v, 6, 2.f); }
         drawVU (g, vu (1), 1);
@@ -673,8 +673,6 @@ private:
         for (auto [s, t] : { std::pair<juce::Slider*, const char*> { mix, "MIX" }, { sc, "SIDECHAIN HPF" } })
         { const auto b = s->getBounds().toFloat(); g.setColour (wh); g.setFont (font (12, true)); g.drawText (t, juce::Rectangle<float> (b.getRight() + 14, b.getY() + 6, 180, 16), juce::Justification::centredLeft);
           g.setColour (juce::Colour (0xffffc46b)); g.setFont (font (12)); g.drawText (s->getTextFromValue (s->getValue()), juce::Rectangle<float> (b.getRight() + 14, b.getY() + 26, 180, 16), juce::Justification::centredLeft); }
-        { const auto b = bat[3].getBounds().toFloat(); g.setColour (wh); g.setFont (font (12, true)); g.drawText ("AUTO MAKEUP", juce::Rectangle<float> (b.getRight() + 14, b.getY() + 6, 200, 16), juce::Justification::centredLeft);
-          g.setColour (juce::Colour (0xffffc46b)); g.setFont (font (12)); g.drawText (bat[3].getToggleState() ? "ENCENDIDO" : "APAGADO (manual con OUTPUT)", juce::Rectangle<float> (b.getRight() + 14, b.getY() + 26, 260, 16), juce::Justification::centredLeft); }
     }
     // número de escala alrededor de una perilla (posiciones repartidas en el recorrido)
     void scale (juce::Graphics& g, juce::Slider* s, std::initializer_list<const char*> labs, juce::Colour c, bool big)
@@ -759,7 +757,7 @@ private:
         repaint (vu (0).expanded (16).toNearestInt()); repaint (vu (1).expanded (16).toNearestInt());
     }
     juce::Slider *input = nullptr, *atk = nullptr, *rel = nullptr, *ratio = nullptr, *out = nullptr, *peak = nullptr, *emph = nullptr, *mix = nullptr, *sc = nullptr;
-    BatSwitch bat[4]; std::unique_ptr<BA> batA[4]; juce::OwnedArray<juce::TextButton> meterB; int meterMode[2] { 1, 1 };
+    BatSwitch bat[3]; std::unique_ptr<BA> batA[3]; juce::OwnedArray<juce::TextButton> meterB; int meterMode[2] { 1, 1 };
     float fv = 0, ov = 0, lvlIn = -60, lvlOut = -60, lvlMid = -60, needle[2] { 0, 0 };
 };
 

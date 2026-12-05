@@ -15,13 +15,14 @@ public:
         { const Adv a = adv; adv = Adv(); setAdvanced (a); }   // recalcula los coeficientes avanzados a la nueva frecuencia de muestreo
         reset();
     }
-    void reset() { scL.reset(); scR.reset(); scL2.reset(); scR2.reset(); empZ = 0; am = 0; fEnv = 0; oMs = 0; of = 0; os = 0; mem = 0; mk = 0; dcL = dcR = 0; inS = 0; ref = -90; warm = 0; age = 0; lIn = lPre = 1e-9; grF = grO = 0; }
+    void reset() { scL.reset(); scR.reset(); scL2.reset(); scR2.reset(); empZ = 0; am = 0; fEnv = 0; oMs = 0; of = 0; os = 0; mem = 0; mk = 0; gCur = gTgt; dcL = dcR = 0; inS = 0; ref = kRef; warm = 0; age = 0; lIn = lPre = 1e-9; grF = grO = 0; }
     void setAmount (float pct) { target = clampf (pct / 100.f, 0, 1); }
     void setOn (bool o) { on = o; }
     // AVANZADO. Con los valores por defecto el sonido es exactamente el de siempre (mismos coeficientes).
-    struct Adv { bool fetOn = true; float fetIn = 0; int ratio = 0; float atkMs = 1.2f, relMs = 1000; bool optoOn = true; float peak = 0; bool limit = false; float emph = 0, scHp = 20; bool makeup = true; };
+    struct Adv { bool fetOn = true; float fetIn = 0; int ratio = 0; float atkMs = 1.2f, relMs = 1000; bool optoOn = true; float peak = 0; bool limit = false; float emph = 0, scHp = 20; bool makeup = false; float gain = 0; };   // makeup: retirado (se ignora) · gain: GAIN manual del OPTO en dB
     void setAdvanced (const Adv& a)
     {
+        gTgt = (float) dbToGain (clampf (a.gain, -6, 24));
         if (a.atkMs != adv.atkMs) fA = std::abs (a.atkMs - 1.2f) < 1e-3f ? onePoleCoef (0.0012, fs) : onePoleCoef (clampf (a.atkMs, 0.02f, 5) / 1000.0, fs);
         if (a.relMs != adv.relMs) fR = std::abs (a.relMs - 1000.f) < 0.05f ? onePoleCoef (1.0, fs) : onePoleCoef (clampf (a.relMs, 20, 3000) / 1000.0, fs);
         if (a.scHp != adv.scHp && a.scHp > 20.5f) scL.c = scR.c = scL2.c = scR2.c = makeBiquad (BqType::HighPass, a.scHp, fs, 0.7071, 0);
@@ -44,7 +45,7 @@ public:
             am += (tgt - am) * amK;
             const float iL = L[i], iR = R ? R[i] : iL, e2 = std::max (iL * iL, iR * iR);
             inS += (e2 - inS) * sK; const float sDb = 10 * std::log10 (inS + 1e-12f);
-            if (sDb > -55) { if (warm < 12000) { ++warm; if (sDb > ref) ref = sDb; } else ref += (sDb - ref) * (sDb > ref ? rUp : rDn); }
+            (void) sDb;   // umbral FIJO (como un 1176 / LA-2A de verdad): ya no se adapta al volumen de la voz, así no hay cambios de volumen solos
             // etapa 1: FET 1176 (4:1, realimentado)
             const float fThr = ref + fOff - adv.fetIn, fW = adv.ratio == 4 ? 6.f : 2.f, lf = 20 * std::log10 (fEnv + 1e-9f), ovF = lf - fThr, rs = kRs[adv.ratio];
             float gF = ovF <= -fW / 2 ? 0 : ovF < fW / 2 ? rs * (ovF + fW / 2) * (ovF + fW / 2) / (2 * fW) : rs * ovF; if (gF > 30) gF = 30;
@@ -66,9 +67,8 @@ public:
               if (adv.scHp > 20.5f) { dl = scL2.process (dl); dr = scR2.process (dr); }
               if (adv.emph > 0) { const float m = 0.5f * (dl + dr); empZ = empA * empZ + (1 - empA) * m; const float hi = (m - empZ) * adv.emph * 0.04f; dl += hi; dr += hi; }   // EMPHASIS: los agudos comprimen más
               oMs += (std::max (dl * dl, dr * dr) - oMs) * oDet; }
-            const float g = std::pow (10.f, mk / 20); xL *= g; xR *= g;
+            gCur += (gTgt - gCur) * sK; xL *= gCur; xR *= gCur;                                   // GAIN manual (fijo: nunca se mueve solo)
             xL -= d3 * xL * xL * xL; xR -= d3 * xR * xR * xR;                                       // válvula de salida
-            if (! adv.makeup) mk = 0; else if (sDb > -60) { lIn += (e2 - lIn) * lK; lPre += (std::max (xL * xL, xR * xR) - lPre) * lK; mk += 10 * std::log10 (lIn / lPre) * (age < 96000 ? mkK * 4 : mkK); ++age; mk = clampf (mk, 0, 18); }
             dcL += (xL - dcL) * dcK; dcR += (xR - dcR) * dcK; xL -= dcL; xR -= dcR;
             const float w = am < 0.02f ? am / 0.02f : 1.f;
             L[i] = w < 1 ? iL + (softCeiling (xL) - iL) * w : softCeiling (xL);
@@ -82,7 +82,8 @@ private:
     Adv adv; Biquad scL, scR, scL2, scR2; float empA = 0.7f, empZ = 0;
     double fs = 48000; float target = 0.5f; bool on = true;
     float fA, fR, oDet, oA, oRf, memK, memD, amK, mkK, sK, rUp, rDn, lK, dcK;
-    float am, fEnv, oMs, of, os, mem, mk, dcL, dcR, inS, ref, lIn, lPre, grF, grO, grFm = 0, grOm = 0; int warm, age;
+    static constexpr float kRef = -16.f;   // nivel de referencia fijo (dBFS, potencia de pico en 50 ms) para MIX / INPUT / PEAK REDUCTION
+    float am, fEnv, oMs, of, os, mem, mk, dcL, dcR, inS, ref, lIn, lPre, grF, grO, grFm = 0, grOm = 0, gCur = 1, gTgt = 1; int warm, age;
 };
 
 } // namespace dn

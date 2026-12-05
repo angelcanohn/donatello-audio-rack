@@ -212,7 +212,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             for (int k = 0; k < 6; ++k) sweetDyn[i][k] = sweet[i].dynOff[k];
             break;
         case Type::Dual:  { dn::DualComp::Adv a; a.fetOn = v (s.type, i, 2) > 0.5f; a.fetIn = v (s.type, i, 3); a.ratio = juce::jlimit (0, 4, juce::roundToInt (v (s.type, i, 4))); a.atkMs = v (s.type, i, 5); a.relMs = v (s.type, i, 6);
-                            a.optoOn = v (s.type, i, 7) > 0.5f; a.peak = v (s.type, i, 8); a.limit = v (s.type, i, 9) > 0.5f; a.emph = v (s.type, i, 10); a.scHp = v (s.type, i, 11); a.makeup = v (s.type, i, 12) > 0.5f; dual[i].setAdvanced (a); }
+                            a.optoOn = v (s.type, i, 7) > 0.5f; a.peak = v (s.type, i, 8); a.limit = v (s.type, i, 9) > 0.5f; a.emph = 0; a.scHp = v (s.type, i, 11); a.makeup = false; a.gain = v (s.type, i, 13); /* EMPHASIS y AUTO MAKEUP retirados · GAIN manual */ dual[i].setAdvanced (a); }
                           { auto rms = [&] { double q = 0; for (int k = 0; k < n; ++k) q += (double) L[k] * L[k] + (R ? (double) R[k] * R[k] : (double) L[k] * L[k]); return (float) (10 * std::log10 (q / (2.0 * n) + 1e-12)); };   // nivel para los VU (IN / OUT)
                             dcIn[i] = rms(); dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); dcOut[i] = rms(); }
                           grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;

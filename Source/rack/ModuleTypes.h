@@ -48,7 +48,8 @@ inline const std::vector<TypeInfo>& catalog()
             { "fOn", "FET On", 0, 1, 1, 1, 1, true }, { "fIn", "FET Input", -20, 20, 0.1f, 0 }, { "fRat", "FET Ratio", 0, 4, 1, 0, 1, false, 8 },
             { "fAtk", "FET Attack", 0.02f, 5, 0.01f, 1.2f, 0.4f }, { "fRel", "FET Release", 50, 2000, 1, 1000, 0.4f },
             { "oOn", "Opto On", 0, 1, 1, 1, 1, true }, { "oPk", "Opto Peak Reduction", -20, 20, 0.1f, 0 }, { "oLim", "Opto Limit", 0, 1, 1, 0, 1, true }, { "oEmp", "Opto Emphasis", 0, 100, 0.1f, 0 },
-            { "scHp", "Sidechain HPF", 20, 300, 1, 20, 0.5f }, { "mkOn", "Auto Makeup", 0, 1, 1, 1, 1, true },
+            { "scHp", "Sidechain HPF", 20, 300, 1, 20, 0.5f }, { "mkOn", "Auto Makeup (retirado)", 0, 1, 1, 0, 1, true },   // ya no se usa: sin compensación automática
+            { "oGain", "Opto Gain", -6, 24, 0.1f, 0 },   // GAIN manual del OPTO (como en un LA-2A)
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "De-Ess", 0, 100, 0.1f, 50 },
             { "freq", "Frequency", 2000, 12000, 10, 6500, 0.5f }, { "listen", "Listen", 0, 1, 1, 0, 1, true },

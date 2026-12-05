@@ -44,7 +44,16 @@ int main()
         const size_t T = (size_t) FS * 10; std::vector<float> x (T); std::mt19937 r2 (3); std::uniform_real_distribution<float> u (-1, 1); float lp = 0;
         for (size_t i = 0; i < T; ++i) { const double t = i / FS, syl = std::pow (std::max (0.0, std::sin (2 * kPi * 3.3 * t)), 2) * (0.4 + 0.6 * std::fabs (std::sin (2 * kPi * .37 * t))); lp += (u (r2) - lp) * .15f; x[i] = (float) ((lp * 1.6 * syl + 0.25 * std::sin (2 * kPi * 180 * t) * syl) * 0.5); }
         for (float a : { 25.f, 50.f, 100.f }) { DualComp c; c.prepare (FS); c.setAmount (a); auto L = x, R = x; runBlocks (c, L, R); const double diff = rmsDb (L, (size_t) FS * 3, T) - rmsDb (x, (size_t) FS * 3, T);
-            CHECK (std::fabs (diff) < 1.0, "DualComp %.0f%%: sonoridad igualada (%+.2f dB)", a, diff); }
+            CHECK (diff < 0 && diff > -20, "DualComp %.0f%%: comprime, sin compensación automática (%+.2f dB)", a, diff); }
+        {   // sin AUTO MAKEUP el volumen no se mueve solo: misma frase repetida = mismo nivel al principio y al final
+            DualComp c; c.prepare (FS); c.setAmount (50); auto L = x, R = x; runBlocks (c, L, R);
+            const size_t P = (size_t) (FS / 3.3 * 10); double worst = 0; const double r0 = rmsDb (L, P, 2 * P) - rmsDb (x, P, 2 * P);
+            for (size_t s0 = 2 * P; s0 + P <= T; s0 += P) worst = std::max (worst, std::fabs ((rmsDb (L, s0, s0 + P) - rmsDb (x, s0, s0 + P)) - r0));
+            CHECK (worst < 0.5, "DualComp sin saltos de volumen: la ganancia no deriva con el tiempo (máx %.2f dB)", worst);
+            DualComp::Adv g6; g6.gain = 6; DualComp c2; c2.prepare (FS); c2.setAdvanced (g6); c2.setAmount (100); DualComp c0; c0.prepare (FS); c0.setAmount (100);
+            auto A = x, B = x, A0 = x, B0 = x; runBlocks (c2, A, B); runBlocks (c0, A0, B0); const double gd = rmsDb (A, (size_t) FS * 3, T) - rmsDb (A0, (size_t) FS * 3, T);
+            CHECK (std::fabs (gd - 6) < 0.6, "DualComp GAIN +6 dB → %+.2f dB", gd);
+        }
         DualComp c; c.prepare (FS); c.setAmount (0); auto L = x, R = x; runBlocks (c, L, R); double d = 0; for (size_t i = 0; i < T; ++i) d = std::max (d, (double) std::fabs (L[i] - x[i])); CHECK (d == 0, "DualComp 0%% intacto (dif %g)", d);
         // techo
         std::vector<float> h (48000 * 2); for (size_t i = 0; i < h.size(); ++i) h[i] = (std::sin (2 * kPi * 100 * i / FS) > 0 ? 1.f : -1.f) * 1.5f; DualComp c2; c2.prepare (FS); c2.setAmount (100); auto H = h, H2 = h; runBlocks (c2, H, H2);
@@ -424,8 +433,8 @@ int main()
         CHECK (f2 > f0 + 2, "DualComp FET INPUT +10: más reducción (%.1f vs %.1f dB)", f2, f0);
         CHECK (f3 == 0 && o3 == 0, "DualComp FET y OPTO apagados: sin reducción (%.1f / %.1f)", f3, o3);
         DualComp::Adv sc = d; sc.scHp = 250; float f4, o4; auto Ls = run (sc, f4, o4); bool fin = true; for (auto v : Ls) fin &= std::isfinite (v);
-        DualComp::Adv lm = d; lm.limit = true; lm.peak = 8; lm.emph = 100; float f5, o5; run (lm, f5, o5);
-        CHECK (fin && o5 > o0, "DualComp OPTO LIMIT + PEAK + EMPHASIS: más reducción óptica (%.1f vs %.1f dB)", o5, o0);
+        DualComp::Adv lm = d; lm.limit = true; lm.peak = 8; float f5, o5; run (lm, f5, o5);
+        CHECK (fin && o5 > o0, "DualComp OPTO LIMIT + PEAK: más reducción óptica (%.1f vs %.1f dB)", o5, o0);
     }
     {   // SILK: THRESHOLD, RANGE, banda completa
         const size_t T = (size_t) FS * 4; std::vector<float> x (T); std::mt19937 r3 (5); std::uniform_real_distribution<float> u (-1, 1); Biquad bp; bp.c = makeBiquad (BqType::BandPass, 7000, FS, 1.5, 0);
