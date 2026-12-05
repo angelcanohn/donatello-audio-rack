@@ -6,12 +6,21 @@ using namespace rack;
 juce::AudioProcessorEditor* DonatelloRackProcessor::createEditor() { return new DonatelloRackEditor (*this); }
 
 // ------------------------------------------------------------ botón «+» y huecos para insertar
-class AddButton : public juce::Component
+class AddButton : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    std::function<void()> onClick; bool small = false;
+    std::function<void()> onClick; bool small = false, compact = false;
     void paint (juce::Graphics& g) override
     {
+        if (compact)
+        {   // botón final compacto: círculo punteado con «+» (siempre visible, ocupa poco)
+            const auto c = getLocalBounds().toFloat().withSizeKeepingCentre (38, 38);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.08f : 0.03f)); g.fillEllipse (c);
+            juce::Path p; p.addEllipse (c); juce::Path d; const float dl[] = { 4, 4 }; juce::PathStrokeType (1.3f).createDashedStroke (d, p, dl, 2);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.7f : 0.4f)); g.fillPath (d);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.95f : 0.7f)); g.fillRect (c.getCentreX() - 8, c.getCentreY() - 0.9f, 16.f, 1.8f); g.fillRect (c.getCentreX() - 0.9f, c.getCentreY() - 8, 1.8f, 16.f);
+            return;
+        }
         auto r = getLocalBounds().toFloat().reduced (small ? 3.f : 6.f);
         if (small) { if (! hover) return; r = r.withSizeKeepingCentre (26, 26); g.setColour (juce::Colour (0xff22262d)); g.fillEllipse (r); g.setColour (juce::Colours::white.withAlpha (0.6f)); g.drawEllipse (r, 1.2f); }
         else
@@ -49,7 +58,7 @@ public:
             c->onDragStart = [this] (ui::ModuleCard& card, const juce::MouseEvent&) { ed.startDragging ("move:" + juce::String (card.position), &card, juce::ScaledImage (card.createComponentSnapshot (card.getLocalBounds(), true, 0.6f)), true); };
         }
         for (size_t i = 0; i + 2 < cards.size(); ++i) { auto g = std::make_unique<AddButton>(); g->small = true; const int pos = (int) i; g->onClick = [this, pos] { ed.openPicker (pos); }; addAndMakeVisible (*g); gaps.push_back (std::move (g)); }
-        add = std::make_unique<AddButton>(); add->onClick = [this] { ed.openPicker (proc.lastMovable()); }; addAndMakeVisible (*add);
+        add = std::make_unique<AddButton>(); add->compact = true; add->setTooltip (juce::String::fromUTF8 ("Añadir módulo")); add->onClick = [this] { ed.openPicker (proc.lastMovable()); }; addAndMakeVisible (*add);
         layout();
     }
     void layout()
@@ -62,7 +71,7 @@ public:
             const int w = info (cards[i]->slot.type).width; cards[i]->setBounds (x, kTop, w, cardH); x += w;
             if (i < gaps.size()) { gaps[i]->setBounds (x, kTop + cardH / 2 - 40, 26, 80); x += 26; }
         }
-        add->setBounds (x + 6, kTop, 104, cardH); x += 116;
+        add->setBounds (x + 2, kTop + cardH / 2 - 30, 46, 60); x += 52;
         if (ed.skin && ed.skDeco[ed.skin].isValid()) x += juce::roundToInt ((float) (cardH + kTop) * (float) ed.skDeco[ed.skin].getWidth() / (float) ed.skDeco[ed.skin].getHeight()) + 8;   // hueco final: la ilustración del skin se ve al llegar al final
         setSize (x, cardH + kTop);
     }
