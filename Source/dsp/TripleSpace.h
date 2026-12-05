@@ -25,7 +25,11 @@ struct TSShape
     double er = 1;                      // nivel de las primeras reflexiones (×)
     double dist = 0;                    // distancia 0…1: arranque más suave y reflexiones más lejanas
     double lo = 1, hi = 1;              // decaimiento de graves / agudos (× tiempo)
-    bool operator== (const TSShape& o) const { return k == o.k && w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2] && size == o.size && er == o.er && dist == o.dist && lo == o.lo && hi == o.hi; }
+    double dk[3] = { 1, 1, 1 };         // DECAY de cada capa (× DECAY general)
+    double sz[3] = { 1, 1, 1 };         // SIZE de cada capa (×)
+    double pre[3] = { 0, 0, 0 };        // PRE-DELAY propio de cada capa (segundos, se suma al general)
+    bool operator== (const TSShape& o) const { bool e = k == o.k && w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2] && size == o.size && er == o.er && dist == o.dist && lo == o.lo && hi == o.hi;
+        for (int s = 0; s < 3 && e; ++s) e = dk[s] == o.dk[s] && sz[s] == o.sz[s] && pre[s] == o.pre[s]; return e; }
     bool operator!= (const TSShape& o) const { return ! (*this == o); }
 };
 
@@ -61,10 +65,12 @@ inline void tsImpulse (double fs, const TSShape& X, std::vector<float>& L, std::
 {
     const auto& S = tsSpaces(); std::vector<float> a[3], b[3]; size_t len = 0;
     const uint32_t seeds[3] = { 101, 202, 303 };
-    for (int s = 0; s < 3; ++s) { if (X.w[s] <= 0) continue; tsComponent (fs, S[(size_t) s], X.k, seeds[s], a[s], b[s], X); len = std::max (len, a[s].size()); }
+    size_t off[3] = { 0, 0, 0 };
+    for (int s = 0; s < 3; ++s) { if (X.w[s] <= 0) continue; TSShape Y = X; Y.size = X.size * X.sz[s]; tsComponent (fs, S[(size_t) s], X.k * X.dk[s], seeds[s], a[s], b[s], Y);
+                                  off[s] = (size_t) std::lround (std::max (0.0, X.pre[s]) * fs); len = std::max (len, a[s].size() + off[s]); }
     if (len == 0) { L.assign (64, 0.f); R.assign (64, 0.f); return; }   // las tres a 0 %: reverb muda
     L.assign (len, 0.f); R.assign (len, 0.f);
-    for (int s = 0; s < 3; ++s) { if (a[s].empty()) continue; const float w = (float) std::sqrt (S[(size_t) s].w * X.w[s]); for (size_t i = 0; i < a[s].size(); ++i) { L[i] += a[s][i] * w; R[i] += b[s][i] * w; } }
+    for (int s = 0; s < 3; ++s) { if (a[s].empty()) continue; const float w = (float) std::sqrt (S[(size_t) s].w * X.w[s]); const size_t o = off[s]; for (size_t i = 0; i < a[s].size(); ++i) { L[i + o] += a[s][i] * w; R[i + o] += b[s][i] * w; } }
     double e = 0; for (size_t i = 0; i < len; ++i) e += (double) L[i] * L[i] + (double) R[i] * R[i];
     const float nm = (float) std::sqrt (2 / e); for (size_t i = 0; i < len; ++i) { L[i] *= nm; R[i] *= nm; }
 }
@@ -79,7 +85,7 @@ public:
         fs = sampleRate; dl.assign ((size_t) maxDelaySamples + 4, 0.f); w = 0; sm.setTime (0.06, fs); gs.setTime (0.015, fs);
         hp1.c = makeBiquad (BqType::HighPass, 170, fs, 0.55, 0); hp2.c = makeBiquad (BqType::HighPass, 110, fs, 0.7, 0);
         dsHp.c = makeBiquad (BqType::HighPass, 4800, fs, 0.7071, 0); dsHp2.c = dsHp.c; dsLp.c = makeBiquad (BqType::LowPass, 4000, fs, 0.7071, 0); dsAtt = onePoleCoef (0.0008, fs); dsRel = onePoleCoef (0.07, fs); dsEnvS = dsEnvB = 0; dsG = 1; dsGA = onePoleCoef (0.001, fs); dsGR = onePoleCoef (0.02, fs);
-        mud.c = makeBiquad (BqType::Peaking, 380, fs, 0.8, -2.5); harsh.c = makeBiquad (BqType::Peaking, 3200, fs, 1.1, -1.5); setTone (0); sm.v = 0.1f * (float) fs;
+        mud.c = makeBiquad (BqType::Peaking, 380, fs, 0.8, -2.5); harsh.c = makeBiquad (BqType::Peaking, 3200, fs, 1.1, -1.5); setTone (0); sm.v = 0.1f * (float) fs; { const auto b = eqB; eqB = {}; setEq (b); }
     }
     void setPreDelayMs (float ms) { preT = clampf (ms, 0, 250) / 1000.f * (float) fs; }
     void setTone (float t)                       // −100 (cálido) … +100 (brillante)
@@ -100,7 +106,23 @@ public:
         x = hp1.process (x); x = hp2.process (x); x = mud.process (x); x = harsh.process (x); x = ls.process (x); x = hs.process (x); x = lp.process (x);
         if (lcF > 20.5f) x = ulc.process (x);
         if (hcF < 19900.f) x = ulp.process (x);
+        for (int k = 0; k < nEq; ++k) x = eqF[(size_t) eqAct[k]].process (x);
         return x;
+    }
+    // EQ de la reverb: 4 bandas paramétricas sobre el envío (es lineal: igual que ecualizar la reverb, y en mono cuesta menos)
+    struct EqBand { bool on = false; int type = 0; float f = 1000, g = 0, q = 1; bool operator!= (const EqBand& o) const { return on != o.on || type != o.type || f != o.f || g != o.g || q != o.q; } };
+    void setEq (const std::array<EqBand, 4>& b)
+    {
+        nEq = 0;
+        for (size_t k = 0; k < 4; ++k)
+        {
+            if (b[k] != eqB[k] && b[k].on) { eqF[k].c = bandCoefs (b[k].type, std::min ((double) b[k].f, fs * 0.45), b[k].type == 3 ? -30.0 : b[k].g, b[k].q, fs); if (! eqB[k].on) eqF[k].reset(); }
+            eqB[k] = b[k]; if (b[k].on) eqAct[nEq++] = (int) k;
+        }
+    }
+    static BiquadCoefs bandCoefs (int type, double f, double g, double q, double fs)
+    {
+        switch (type) { case 1: return makeBiquad (BqType::LowShelf, f, fs, 0.7071, g); case 2: return makeBiquad (BqType::HighShelf, f, fs, 0.7071, g); default: return makeBiquad (BqType::Peaking, f, fs, q, g); }
     }
     // LOW CUT / HIGH CUT del usuario (solo sobre la reverb; en los extremos no actúan)
     void setCuts (float lcHz, float hcHz)
@@ -123,6 +145,7 @@ public:
     static float wetGain (float amountPct) { const float a = clampf (amountPct / 100.f, 0, 1); return 0.52f * std::pow (a, 1.6f); }
 private:
     double fs = 48000; std::vector<float> dl; int w = 0; float preT = 0, lastTone = 99; Smooth sm, gs;
+    std::array<EqBand, 4> eqB {}; std::array<Biquad, 4> eqF; int eqAct[4] {}, nEq = 0;
     Biquad hp1, hp2, mud, harsh, ls, hs, lp, ulc, ulp, dsHp, dsHp2, dsLp; float lcF = 20, hcF = 20000, dsAtt = 0.02f, dsRel = 0.0003f, dsEnvS = 0, dsEnvB = 0, dsG = 1, dsGA = 0.02f, dsGR = 0.001f;
     static float juce_max (float a, float b) { return a > b ? a : b; }
 };

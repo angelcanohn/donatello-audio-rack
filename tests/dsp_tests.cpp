@@ -406,6 +406,31 @@ int main()
         CHECK (g2 <= 3.05f && g0 > 3.5f, "Silk RANGE 3 dB: tope (%.1f, sin tope %.1f)", g2, g0);
         CHECK (g3 > 1, "Silk banda completa activa (%.1f dB)", g3);
     }
+
+    {   // REVERB por capas: PRE-DELAY propio, capa apagada, DECAY de capa, EQ de la reverb
+        TSShape X; X.k = 1; X.w[0] = X.w[1] = 0; X.pre[2] = 0.1; std::vector<float> L, R; tsImpulse (FS, X, L, R);
+        double e0 = 0; for (size_t i = 0; i < (size_t) (FS * 0.099); ++i) e0 += (double) L[i] * L[i];
+        CHECK (e0 == 0, "Reverb capa HALL con PRE-DELAY 100 ms: nada antes de 100 ms (%g)", e0);
+        TSShape A; A.k = 1; A.dk[2] = 2; std::vector<float> a, b; tsImpulse (FS, A, a, b); std::vector<float> c, d; tsImpulse (FS, 1.0, c, d);
+        CHECK (a.size() > c.size() * 1.5, "Reverb DECAY de HALL x2: cola más larga (%d vs %d muestras)", (int) a.size(), (int) c.size());
+        TripleSpaceWetEQ w; w.prepare (FS, 4800); std::array<TripleSpaceWetEQ::EqBand, 4> eb; eb[0].on = true; eb[0].type = 0; eb[0].f = 1000; eb[0].g = 12; eb[0].q = 1; w.setEq (eb);
+        TripleSpaceWetEQ w0; w0.prepare (FS, 4800);
+        double p1 = 0, p0 = 0; for (int i = 0; i < 48000; ++i) { const float x = (float) std::sin (2 * kPi * 1000 * i / FS) * 0.1f; const float y1 = w.process (x, x), y0 = w0.process (x, x); if (i > 24000) { p1 += (double) y1 * y1; p0 += (double) y0 * y0; } }
+        CHECK (10 * std::log10 (p1 / p0) > 10, "Reverb EQ banda +12 dB en 1 kHz: %+.1f dB", 10 * std::log10 (p1 / p0));
+    }
+    {   // DELAY: SERIAL, DUCKING total, MIX general, DUCK manual
+        auto run = [&] (std::function<void (Echology&)> cfg, std::vector<float>& L) { Echology e; e.prepare (FS); cfg (e); L.assign ((size_t) FS * 3, 0); auto R = L; L[(size_t) FS / 2] = R[(size_t) FS / 2] = 1; runBlocks (e, L, R); };
+        auto pkAt = [&] (const std::vector<float>& v, double t) { const size_t c = (size_t) ((0.5 + t) * FS); float m = 0; for (size_t i = c - 40; i < c + 40; ++i) m = std::max (m, std::fabs (v[i])); return m; };
+        std::vector<float> P, S; auto both = [] (Echology& e) { e.setAmount (0, 100); e.setAmount (1, 0); e.setAmount (2, 100); };
+        run ([&] (Echology& e) { both (e); }, P); run ([&] (Echology& e) { both (e); e.setGlobal (true, false, 0, 1); }, S);
+        CHECK (pkAt (S, 0.6) > pkAt (P, 0.6) + 0.01, "Delay SERIAL: eco del eco (slap 100 + long 500 = 600 ms: %.3f vs %.3f)", pkAt (S, 0.6), pkAt (P, 0.6));
+        std::vector<float> M; run ([&] (Echology& e) { both (e); e.setGlobal (false, false, 0, 0); }, M); float mx = 0; for (size_t i = (size_t) FS / 2 + 100; i < M.size(); ++i) mx = std::max (mx, std::fabs (M[i]));
+        CHECK (mx < 1e-6f, "Delay MIX general 0%%: sin ecos (%g)", mx);
+        auto loud = noise ((size_t) FS * 3, .5f);
+        auto wetE = [&] (bool td) { Echology e; e.prepare (FS); e.setAmount (2, 100); e.setGlobal (false, td, 100, 1); auto L = loud, R = loud; runBlocks (e, L, R); double s2 = 0; for (size_t i = (size_t) FS; i < L.size(); ++i) { const double d = L[i] - loud[i]; s2 += d * d; } return 10 * std::log10 (s2 + 1e-30); };
+        const double a0 = wetE (false), a1 = wetE (true);
+        CHECK (a1 < a0 - 10, "Delay DUCKING total 100%%: ecos %+.1f dB mientras suena la voz", a1 - a0);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }

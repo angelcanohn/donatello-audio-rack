@@ -109,7 +109,7 @@ private:
     dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances];
     // want: forma de la IR pedida por el audio (DECAY + avanzados); gen sube con cada cambio y el hilo de la IR la genera
     struct Triple { dn::TripleSpaceWetEQ wet; dn::TripleSpaceDucker duck; std::unique_ptr<juce::dsp::Convolution> conv; juce::SmoothedValue<float> gain;
-                    std::atomic<float> want[10] { {1}, {1}, {1}, {1}, {1}, {1}, {0}, {1}, {1}, {0} }; std::atomic<int> gen { 0 }, loadedGen { -1 }; dn::TSShape pub; bool pubSet = false; std::atomic<bool> used { false }; };
+                    std::atomic<float> want[20] { {1}, {1}, {1}, {1}, {1}, {1}, {0}, {1}, {1}, {0}, {1}, {1}, {1}, {1}, {1}, {1}, {0}, {0}, {0}, {0} }; std::atomic<int> gen { 0 }, loadedGen { -1 }; dn::TSShape pub; bool pubSet = false; std::atomic<bool> used { false }; };
     Triple triple[rack::kInstances];
     juce::AudioBuffer<float> tsBuf, dryBuf, duckBuf;
     juce::SmoothedValue<float> outS[rack::kTypes][rack::kInstances];   // OUT GAIN de cada módulo

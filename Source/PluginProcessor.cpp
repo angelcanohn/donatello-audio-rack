@@ -135,6 +135,7 @@ void DonatelloRackProcessor::run()
             auto& t = triple[i]; if (! t.used || sr <= 0) continue;
             const int g = t.gen.load(); if (g == t.loadedGen.load()) continue;
             dn::TSShape X; X.k = t.want[0]; X.w[0] = t.want[1]; X.w[1] = t.want[2]; X.w[2] = t.want[3]; X.size = t.want[4]; X.er = t.want[5]; X.dist = t.want[6]; X.lo = t.want[7]; X.hi = t.want[8];
+            for (int q = 0; q < 3; ++q) { X.dk[q] = t.want[10 + q]; X.sz[q] = t.want[13 + q]; X.pre[q] = t.want[16 + q]; }
             std::vector<float> L, R; dn::tsImpulse (sr, X, L, R);
             juce::AudioBuffer<float> ir (2, (int) L.size()); ir.copyFrom (0, 0, L.data(), (int) L.size()); ir.copyFrom (1, 0, R.data(), (int) R.size());
             t.conv->loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
@@ -213,15 +214,18 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             {   // forma de la IR: DECAY + ROOM/PLATE/HALL + SIZE + ER + DISTANCE + LOW/HIGH DECAY (índices 4 y 9…16)
                 dn::TSShape X; X.k = v (s.type, i, 4); X.w[0] = v (s.type, i, 9) / 100.0; X.w[1] = v (s.type, i, 10) / 100.0; X.w[2] = v (s.type, i, 11) / 100.0;
                 X.size = v (s.type, i, 12) / 100.0; X.er = v (s.type, i, 13) / 100.0; X.dist = v (s.type, i, 14) / 100.0; X.lo = v (s.type, i, 15) / 100.0; X.hi = v (s.type, i, 16) / 100.0;
+                for (int q = 0; q < 3; ++q) { if (v (s.type, i, 18 + q) < 0.5f) X.w[q] = 0; X.dk[q] = v (s.type, i, 21 + q); X.pre[q] = v (s.type, i, 24 + q) / 1000.0; X.sz[q] = v (s.type, i, 27 + q) / 100.0; }   // capas ROOM/PLATE/HALL
                 if (! t.pubSet || X != t.pub)
                 {
                     const bool onlyK = t.pubSet && std::abs (X.k - t.pub.k) < 0.005 && [&] { dn::TSShape Y = X; Y.k = t.pub.k; return Y == t.pub; }();
-                    if (! onlyK) { t.pub = X; t.pubSet = true; const float w[10] = { (float) X.k, (float) X.w[0], (float) X.w[1], (float) X.w[2], (float) X.size, (float) X.er, (float) X.dist, (float) X.lo, (float) X.hi, 0 }; for (int q = 0; q < 10; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
+                    if (! onlyK) { t.pub = X; t.pubSet = true; const float w[20] = { (float) X.k, (float) X.w[0], (float) X.w[1], (float) X.w[2], (float) X.size, (float) X.er, (float) X.dist, (float) X.lo, (float) X.hi, 0,
+                                                           (float) X.dk[0], (float) X.dk[1], (float) X.dk[2], (float) X.sz[0], (float) X.sz[1], (float) X.sz[2], (float) X.pre[0], (float) X.pre[1], (float) X.pre[2], 0 }; for (int q = 0; q < 20; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
                 }
                 else if (t.loadedGen.load() < 0) notify();
             }
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
+            { std::array<dn::TripleSpaceWetEQ::EqBand, 4> eb; for (int k = 0; k < 4; ++k) { const int o = 30 + k * 5; eb[(size_t) k].on = v (s.type, i, o) > 0.5f; eb[(size_t) k].type = juce::roundToInt (v (s.type, i, o + 1)); eb[(size_t) k].f = v (s.type, i, o + 2); eb[(size_t) k].g = v (s.type, i, o + 3); eb[(size_t) k].q = v (s.type, i, o + 4); } t.wet.setEq (eb); }
             t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3)); t.wet.setCuts (v (s.type, i, 5), v (s.type, i, 6));
             t.duck.setAmount (v (s.type, i, 7)); t.duck.setRelease (v (s.type, i, 8));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
@@ -236,9 +240,14 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Echo:
         {
             const double b = v (s.type, i, 7) > 0.5f ? bpm : (double) v (s.type, i, 8);
+            const int tone = juce::roundToInt (v (s.type, i, 42));   // TONE: 0 Clean · 1 Analog · 2 Tape (se suma a lo de cada motor)
             for (int e = 0; e < 3; ++e) { const int o = 11 + e * 8; dn::Echology::Adv a; const float fb = v (s.type, i, o); a.fb = fb < 0 ? -1.f : fb / 100.f; a.modDepth = v (s.type, i, o + 1); a.modRate = v (s.type, i, o + 2);
-                                          a.analog = v (s.type, i, o + 3); a.lofi = v (s.type, i, o + 4); a.hpf = v (s.type, i, o + 5); a.lpf = v (s.type, i, o + 6); echo[i].setAdvanced (e, a); }
-            echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
+                                          a.analog = v (s.type, i, o + 3); a.lofi = v (s.type, i, o + 4); a.hpf = v (s.type, i, o + 5); a.lpf = v (s.type, i, o + 6);
+                                          if (tone == 1) a.analog = std::max (a.analog, 45.f);
+                                          if (tone == 2) { a.analog = std::max (a.analog, 70.f); if (a.modDepth < 14.f) { a.modDepth = 14.f; a.modRate = 0.55f; } a.lpf = std::min (a.lpf, 9000.f); }
+                                          echo[i].setAdvanced (e, a); echo[i].setDuck (e, v (s.type, i, 38 + e)); }
+            echo[i].setGlobal (v (s.type, i, 41) > 0.5f, v (s.type, i, 43) > 0.5f, v (s.type, i, 44), v (s.type, i, 45) / 100.f);
+            echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 35 + e) > 0.5f ? v (s.type, i, 1 + e) : 0.f); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
             echo[i].process (L, R, n); break;
         }
         case Type::Quad:

@@ -62,6 +62,16 @@ inline const std::vector<TypeInfo>& catalog()
             { "rm", "Room Level", 0, 200, 0.1f, 100 }, { "pl", "Plate Level", 0, 200, 0.1f, 100 }, { "hl", "Hall Level", 0, 200, 0.1f, 100 },
             { "size", "Size", 50, 200, 0.1f, 100 }, { "er", "Early Reflections", 0, 200, 0.1f, 100 }, { "dist", "Distance", 0, 100, 0.1f, 0 },
             { "dLo", "Low Decay", 25, 400, 0.1f, 100, 0.5f }, { "dHi", "High Decay", 25, 400, 0.1f, 100, 0.5f }, { "width", "Width", 0, 200, 0.1f, 100 },
+            // capas ROOM / PLATE / HALL: encendido, decay (× del DECAY general), pre-delay propio y tamaño
+            { "rOn", "Room On", 0, 1, 1, 1, 1, true }, { "pOn", "Plate On", 0, 1, 1, 1, 1, true }, { "hOn", "Hall On", 0, 1, 1, 1, 1, true },
+            { "rDec", "Room Decay", 0.25f, 4, 0.01f, 1, 0.5f }, { "pDec", "Plate Decay", 0.25f, 4, 0.01f, 1, 0.5f }, { "hDec", "Hall Decay", 0.25f, 4, 0.01f, 1, 0.5f },
+            { "rPre", "Room Pre-Delay", 0, 200, 0.1f, 0, 0.5f }, { "pPre", "Plate Pre-Delay", 0, 200, 0.1f, 0, 0.5f }, { "hPre", "Hall Pre-Delay", 0, 200, 0.1f, 0, 0.5f },
+            { "rSz", "Room Size", 50, 200, 0.1f, 100 }, { "pSz", "Plate Size", 50, 200, 0.1f, 100 }, { "hSz", "Hall Size", 50, 200, 0.1f, 100 },
+            // EQ de la reverb: 4 bandas (Bell · Low Shelf · High Shelf · Notch), apagadas por defecto
+            { "q1on", "EQ 1 On", 0, 1, 1, 0, 1, true }, { "q1t", "EQ 1 Type", 0, 3, 1, 1, 1, false, 6 }, { "q1f", "EQ 1 Freq", 20, 20000, 1, 150, 0.25f }, { "q1g", "EQ 1 Gain", -18, 18, 0.01f, 0 }, { "q1q", "EQ 1 Q", 0.1f, 18, 0.01f, 0.7, 0.3f },
+            { "q2on", "EQ 2 On", 0, 1, 1, 0, 1, true }, { "q2t", "EQ 2 Type", 0, 3, 1, 0, 1, false, 6 }, { "q2f", "EQ 2 Freq", 20, 20000, 1, 600, 0.25f }, { "q2g", "EQ 2 Gain", -18, 18, 0.01f, 0 }, { "q2q", "EQ 2 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "q3on", "EQ 3 On", 0, 1, 1, 0, 1, true }, { "q3t", "EQ 3 Type", 0, 3, 1, 0, 1, false, 6 }, { "q3f", "EQ 3 Freq", 20, 20000, 1, 2500, 0.25f }, { "q3g", "EQ 3 Gain", -18, 18, 0.01f, 0 }, { "q3q", "EQ 3 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
+            { "q4on", "EQ 4 On", 0, 1, 1, 0, 1, true }, { "q4t", "EQ 4 Type", 0, 3, 1, 2, 1, false, 6 }, { "q4f", "EQ 4 Freq", 20, 20000, 1, 8000, 0.25f }, { "q4g", "EQ 4 Gain", -18, 18, 0.01f, 0 }, { "q4q", "EQ 4 Q", 0.1f, 18, 0.01f, 0.7, 0.3f },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Echo,    "ec", "ECHOLOGY", "MULTI DELAY", 0xffff8a1f, 360, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
@@ -70,6 +80,10 @@ inline const std::vector<TypeInfo>& catalog()
             { "fb1", "Feedback 1", -5, 95, 0.1f, -5 }, { "md1", "Mod Depth 1", 0, 100, 0.1f, 0 }, { "mr1", "Mod Rate 1", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an1", "Analog 1", 0, 100, 0.1f, 0 }, { "lf1", "LoFi 1", 0, 100, 0.1f, 0 }, { "hp1", "HPF 1", 20, 2000, 1, 20, 0.35f }, { "lp1", "LPF 1", 1000, 20000, 10, 20000, 0.4f }, { "tm1", "Free Time 1", 0, 2000, 0.1f, 0, 0.5f },
             { "fb2", "Feedback 2", -5, 95, 0.1f, -5 }, { "md2", "Mod Depth 2", 0, 100, 0.1f, 0 }, { "mr2", "Mod Rate 2", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an2", "Analog 2", 0, 100, 0.1f, 0 }, { "lf2", "LoFi 2", 0, 100, 0.1f, 0 }, { "hp2", "HPF 2", 20, 2000, 1, 20, 0.35f }, { "lp2", "LPF 2", 1000, 20000, 10, 20000, 0.4f }, { "tm2", "Free Time 2", 0, 2000, 0.1f, 0, 0.5f },
             { "fb3", "Feedback 3", -5, 95, 0.1f, -5 }, { "md3", "Mod Depth 3", 0, 100, 0.1f, 0 }, { "mr3", "Mod Rate 3", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an3", "Analog 3", 0, 100, 0.1f, 0 }, { "lf3", "LoFi 3", 0, 100, 0.1f, 0 }, { "hp3", "HPF 3", 20, 2000, 1, 20, 0.35f }, { "lp3", "LPF 3", 1000, 20000, 10, 20000, 0.4f }, { "tm3", "Free Time 3", 0, 2000, 0.1f, 0, 0.5f },
+            { "on1", "Slapback On", 0, 1, 1, 1, 1, true }, { "on2", "Stereo On", 0, 1, 1, 1, 1, true }, { "on3", "Long On", 0, 1, 1, 1, 1, true },
+            { "du1", "Duck 1", -5, 100, 0.1f, -5 }, { "du2", "Duck 2", -5, 100, 0.1f, -5 }, { "du3", "Duck 3", -5, 100, 0.1f, -5 },
+            { "serial", "Serial", 0, 1, 1, 0, 1, true }, { "tone", "Tone", 0, 2, 1, 0, 1, false, 9 },
+            { "dkOn", "Total Ducking On", 0, 1, 1, 0, 1, true }, { "dk", "Total Ducking", 0, 100, 0.1f, 25 }, { "wet", "Delay Mix", 0, 100, 0.1f, 100 },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Exciter, "hx", "HARMONICS", "HARMONIC SATURATOR", 0xffd8c3a0, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "int", "Intensity", 0, 10, 0.01f, 5 }, { "output", "Output", -12, 12, 0.01f, 0 }, { "freq", "Focus", 0, 2, 1, 0 }, { "mix", "Mix", 0, 100, 0.1f, 50 } } },
@@ -99,7 +113,7 @@ inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[9] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[10] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
                                            { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
                                            { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
@@ -107,7 +121,8 @@ inline const juce::StringArray& echoTimes (int engine)
                                            { "12 dB/oct", "24 dB/oct", "48 dB/oct" },
                                            { "Bell", "Low Shelf", "High Shelf", "Notch" },
                                            { "Soft", "Hard", "Limit" },
-                                           { "4:1", "8:1", "12:1", "20:1", "ALL" } };
+                                           { "4:1", "8:1", "12:1", "20:1", "ALL" },
+                                           { "Clean", "Analog", "Tape" } };
     return T[engine];
 }
 

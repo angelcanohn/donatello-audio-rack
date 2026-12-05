@@ -27,7 +27,7 @@ public:
         for (auto& e : buf) for (auto& ch : e) std::fill (ch.begin(), ch.end(), 0.f);
         for (auto& c : ap) for (auto& a : c) std::fill (a.b.begin(), a.b.end(), 0.f);
         for (auto& e : flt) for (auto& b : e) b.reset();
-        for (auto& e : lx) for (auto& c : e) for (auto& b : c) b.reset(); modPh = { 0, 0, 0 }; lofiHold = {}; lofiCnt = {};
+        for (auto& e : lx) for (auto& c : e) for (auto& b : c) b.reset(); modPh = { 0, 0, 0 }; lofiHold = {}; lofiCnt = {}; tdG = 1;
         w = 0; env = 0; v = { 0, 0, 0 }; dg = { 1, 1, 1 }; cv = { -1, -1, -1 };
     }
     void setAmount (int engine, float pct) { tg[(size_t) engine] = clampf (pct / 100.f, 0, 1); }
@@ -48,6 +48,10 @@ public:
         A = a; loopFx[e] = A.hpf > 20.5f || A.lpf < 19900.f || A.lofi > 0 || A.analog > 0;
     }
     const Adv& getAdvanced (int e) const { return adv[(size_t) e]; }
+    // DUCK de cada motor (−1 = automático, si no 0…100 % → hasta −20 dB) · SERIAL (cada motor alimenta al siguiente)
+    // DUCKING total sobre todos los ecos · MIX general de los ecos (1 = como siempre)
+    void setDuck (int e, float pct) { duckP[(size_t) e] = pct; }
+    void setGlobal (bool serialMode, bool totalDuck, float totalPct, float wetMix) { serial = serialMode; tdOn = totalDuck; tdDepth = clampf (totalPct, 0, 100) * 0.24f; wetM = clampf (wetMix, 0, 1); }
     // LOW CUT / HIGH CUT del usuario sobre los ecos (el directo no se toca; en los extremos no actúan)
     void setCuts (float lcHz, float hcHz)
     {
@@ -77,7 +81,7 @@ public:
             for (int e = 0; e < 3; ++e)
             {
                 mx[e] = (float) kE[e].mix * std::pow (v[e], 1.25f); fbk[e] = adv[(size_t) e].fb < 0 ? (float) kE[e].fb * std::pow (v[e], 0.8f) : adv[(size_t) e].fb;
-                const float td = std::pow (10.f, (float) (-kE[e].duck * v[e] * act / 20)); dg[e] += (td - dg[e]) * (td < dg[e] ? gA : gR);
+                const float td = duckP[(size_t) e] < 0 ? std::pow (10.f, (float) (-kE[e].duck * v[e] * act / 20)) : std::pow (10.f, -duckP[(size_t) e] * 0.2f * act / 20); dg[e] += (td - dg[e]) * (td < dg[e] ? gA : gR);
             }
             float mo[3] = { 0, 0, 0 };   // MODULATION: desplazamiento del cabezal de lectura (hasta ±3 ms), chorus/cinta
             for (int e = 0; e < 3; ++e) if (adv[(size_t) e].modDepth > 0) { modPh[e] += modInc[e]; if (modPh[e] > 6.2831853f) modPh[e] -= 6.2831853f; mo[e] = (1.f + std::sin (modPh[e])) * adv[(size_t) e].modDepth * 0.00015f * (float) fs; }
@@ -96,14 +100,14 @@ public:
             };
             auto sat = [] (float x) { return x > 1.5f ? 1.f : x < -1.5f ? -1.f : x - x * x * x / 6.75f; };
             // 1) slapback
-            const float s0 = rd (buf[0][0], 0); { float wv = flt[0][1].process (flt[0][0].process (m)); if (adv[0].fb > 0) wv = sat (wv + adv[0].fb * s0); buf[0][0][(size_t) w] = fx (0, 0, wv); }
+            const float s0 = rd (buf[0][0], 0); const float sw1 = serial ? mx[0] * s0 : 0.f; { float wv = flt[0][1].process (flt[0][0].process (m)); if (adv[0].fb > 0) wv = sat (wv + adv[0].fb * s0); buf[0][0][(size_t) w] = fx (0, 0, wv); }
             // 2) stereo ping-pong
-            const float pl = rd (buf[1][0], 1), pr = rd (buf[1][1], 1);
-            buf[1][0][(size_t) w] = fx (1, 0, sat (flt[1][1].process (flt[1][0].process (m)) + fbk[1] * pr)); buf[1][1][(size_t) w] = fx (1, 1, sat (fbk[1] * pl));
+            const float pl = rd (buf[1][0], 1), pr = rd (buf[1][1], 1); const float sw2 = serial ? sw1 + mx[1] * 0.5f * (pl + pr) : 0.f;
+            buf[1][0][(size_t) w] = fx (1, 0, sat (flt[1][1].process (flt[1][0].process (serial ? m + sw1 : m)) + fbk[1] * pr)); buf[1][1][(size_t) w] = fx (1, 1, sat (fbk[1] * pl));
             // 3) long estéreo, low cut dentro del lazo
             const float ll = rd (buf[2][0], 2), lr = rd (buf[2][1], 2), hl = flt[2][2].process (ll), hr = flt[2][4].process (lr);
-            buf[2][0][(size_t) w] = fx (2, 0, sat (flt[2][1].process (flt[2][0].process (xl)) + fbk[2] * hl));
-            buf[2][1][(size_t) w] = fx (2, 1, sat (flt[2][5].process (flt[2][3].process (xr)) + fbk[2] * hr));
+            buf[2][0][(size_t) w] = fx (2, 0, sat (flt[2][1].process (flt[2][0].process (serial ? xl + sw2 : xl)) + fbk[2] * hl));
+            buf[2][1][(size_t) w] = fx (2, 1, sat (flt[2][5].process (flt[2][3].process (serial ? xr + sw2 : xr)) + fbk[2] * hr));
             w = w + 1 == N ? 0 : w + 1;
             for (int e = 0; e < 3; ++e) if (XF[e] < 1) { XF[e] += xs; if (XF[e] >= 1) { XF[e] = 1; D[e] = NX[e]; } }
             // difusión del slapback (distinta por canal)
@@ -111,6 +115,8 @@ public:
             for (auto& A : ap[0]) { const float z = A.b[(size_t) A.i], y = z - 0.42f * sl; A.b[(size_t) A.i] = sl + 0.42f * y; A.i = A.i + 1 == (int) A.b.size() ? 0 : A.i + 1; sl = y; }
             for (auto& A : ap[1]) { const float z = A.b[(size_t) A.i], y = z - 0.42f * sr; A.b[(size_t) A.i] = sr + 0.42f * y; A.i = A.i + 1 == (int) A.b.size() ? 0 : A.i + 1; sr = y; }
             float wl = mx[0] * dg[0] * sl + mx[1] * dg[1] * pl + mx[2] * dg[2] * ll, wr = mx[0] * dg[0] * sr + mx[1] * dg[1] * pr + mx[2] * dg[2] * lr;
+            if (tdOn || tdG < 0.9999f) { const float tt = tdOn ? std::pow (10.f, -tdDepth * act / 20) : 1.f; tdG += (tt - tdG) * (tt < tdG ? gA : gR); wl *= tdG; wr *= tdG; }   // DUCKING total
+            if (wetM != 1.f) { wl *= wetM; wr *= wetM; }
             if (lcF > 20.5f) { wl = ucut[0][0].process (wl); wr = ucut[1][0].process (wr); }
             if (hcF < 19900.f) { wl = ucut[0][1].process (wl); wr = ucut[1][1].process (wr); }
             auto lim = [] (float x) { const float a = std::fabs (x); return a <= 0.9f ? x : (x < 0 ? -1.f : 1.f) * (0.9f + 0.1f * std::tanh ((a - 0.9f) / 0.1f)); };
@@ -124,6 +130,7 @@ private:
     std::array<float, 3> tg { 0.3f, 0.25f, 0.2f }, v {}, dg { 1, 1, 1 }, cv { -1, -1, -1 }, XF { 1, 1, 1 }, tSec {};
     std::array<int, 3> D {}, NX {};
     std::array<std::array<std::vector<float>, 2>, 3> buf; std::array<std::array<AP, 2>, 2> ap;
+    std::array<float, 3> duckP { -1, -1, -1 }; bool serial = false, tdOn = false; float tdDepth = 6, tdG = 1, wetM = 1;
     std::array<Adv, 3> adv {}; std::array<std::array<std::array<Biquad, 2>, 2>, 3> lx; bool loopFx[3] { false, false, false }; std::array<float, 3> modPh {}; float modInc[3] { 0, 0, 0 };
     std::array<std::array<float, 2>, 3> lofiHold {}; std::array<std::array<int, 2>, 3> lofiCnt {};
     std::array<std::array<Biquad, 6>, 3> flt; std::array<std::array<Biquad, 2>, 2> ucut; float lcF = 20, hcF = 20000;   // por motor: [hp,hs] envío L, [hp] lazo L, [hp,hs] envío R (long), [hp] lazo R
