@@ -1,5 +1,6 @@
 // SILK — de-esser.
-//  · Modo DINÁMICO: ecualización dinámica  y = x − (1−g)·BP(x). Sin latencia, solo actúa cuando hay sibilancia.
+//  · Modo DINÁMICO: de-esser de una perilla (DE-ESS + FOCUS). Detecta la S como «mucho agudo y poco cuerpo» y baja solo lo que hay
+//    por encima de FOCUS: y = x − (1−g)·HP(x). Las vocales (con cuerpo) no se tocan: sin bajones de volumen. Sin latencia.
 //  · Modo MUTE: detecta cada «S» (energía alta ≫ energía baja) y la silencia por completo; MIX devuelve la cantidad de S que se quiera.
 #pragma once
 #include "Common.h"
@@ -14,10 +15,11 @@ public:
         fs = sampleRate; auto k = [&] (double t) { return onePoleCoef (t, fs); };
         eA = k (0.0004); eR = k (0.012); gA = k (0.0006); gR = k (0.028); sm = k (0.02); hpA = (float) std::exp (-2 * kPi * 150 / fs);
         mA = k (0.0002); mR = k (0.006); gOpen = k (0.0008); gClose = k (0.02); holdN = (int) (0.012 * fs);
+        dl[0].c = dl[1].c = makeBiquad (BqType::LowPass, 1500, fs, 0.707, 0);   // cuerpo de la voz
         { const Adv a = adv; adv = Adv(); setAdvanced (a); }
         reset();
     }
-    void reset() { for (auto& b : ap) b.reset(); det.reset(); for (auto& b : mh) b.reset(); for (auto& b : ml) b.reset(); bE = fE = hx = hy = 0; gr = 0; am = 0; li = 0; fCur = -1; hE = lE = 0; gate = 0; hold = 0; mf = -1; mode = mTarget; }
+    void reset() { for (auto& c : st) for (auto& h : c) h = {}; for (auto& b : dh) b.reset(); for (auto& b : dl) b.reset(); for (auto& b : mh) b.reset(); for (auto& b : ml) b.reset(); bE = fE = hx = hy = 0; gr = 0; am = 0; li = 0; fCur = -1; hE = lE = 0; gate = 0; hold = 0; mf = -1; mode = mTarget; }
     void setMode (int m) { mTarget = m ? 1 : 0; }       // 0 dinámico · 1 mute
     void setMix (float pct) { mix = clampf (pct / 100.f, 0, 1); }
     float getGate() const { return gateM; }
@@ -39,6 +41,9 @@ public:
     float getGR() const { return grM; }
     static double qFor (double f) { return 2.2 - 1.2 * std::log (f / 2000) / std::log (6.0); }   // ancho de banda automático
 
+    // ---- modo DINÁMICO (estilo de-esser de una perilla): compara lo que hay por encima de FOCUS con el CUERPO de la voz (< 1,5 kHz).
+    //  Una vocal tiene mucho cuerpo → no se toca. Una S casi no tiene cuerpo → se baja SOLO la parte de arriba de FOCUS.
+    //  DE-ESS sube la sensibilidad y la profundidad a la vez. Sin latencia. 0 % = intacta.
     void process (float* L, float* R, int n)
     {
         if (mTarget != mode) { mode = mTarget; gr = 0; gate = 0; am = 0; }
@@ -47,21 +52,28 @@ public:
         const float tA = on ? target : 0.f, tL = (on && listen) ? 1.f : 0.f; grM = 0;
         if (tA <= 0 && am < 1e-4f && tL <= 0 && li < 1e-4f && gr < 1e-3f) { am = li = 0; return; }   // 0 %: intacta
         const float fN = fCur < 0 ? fTarget : std::exp (std::log (fCur) + (std::log (fTarget) - std::log (fCur)) * 0.25f);
-        if (std::fabs (fN - fCur) > 0.01f) { const double q = std::abs (adv.bw - 1.f) < 1e-4f ? qFor (fN) : qFor (fN) / adv.bw; const auto c = makeBiquad (BqType::BandPass, fN, fs, q, 0); ap[0].c = ap[1].c = c; det.c = makeBiquad (BqType::BandPass, fN, fs, q * 1.35, 0); fCur = fN; }
-        const float aB = am + (tA - am) * 0.5f, thr = -5 - 13 * std::pow (aB, 0.8f) + adv.thr, ratio = 2 + 4 * aB, cap = aB > 0 ? (adv.range < 0 ? 3 + 9 * aB : adv.range) : 0, knee = 6, sl = 1 - 1 / ratio;
+        if (std::fabs (fN - fCur) > 0.01f)
+        {
+            const double fc = clampf (fN * 0.6f / std::sqrt (std::max (0.25f, adv.bw)), 1500, 15000);   // BANDWIDTH ensancha hacia abajo
+            hpK = (float) std::exp (-2 * kPi * fc / fs);                                          // repisa de 1.er orden ×2 (y = LP + g·HP: con g = 1 es exactamente la señal)
+            dh[0].c = dh[1].c = makeBiquad (BqType::HighPass, fN * 0.75, fs, 0.707, 0); fCur = fN;
+        }
+        const float aB = am + (tA - am) * 0.5f, sA = std::pow (aB, 0.8f);
+        const float thr = 8 - 16 * sA + adv.thr, ratio = 2 + 6 * aB, cap = aB > 0 ? (adv.range < 0 ? 4 + 16 * aB : adv.range) : 0, knee = 6, sl = 1 - 1 / ratio;
         for (int i = 0; i < n; ++i)
         {
             am += (tA - am) * sm; li += (tL - li) * sm;
             const float xl = L[i], xr = R ? R[i] : xl, m = 0.5f * (xl + xr);
-            const float v = det.process (m); hy = hpA * (hy + m - hx); hx = m;
-            const float ab = std::fabs (v), af = std::fabs (hy);
-            bE += (ab - bE) * (ab > bE ? eA : eR); fE += (af - fE) * (af > fE ? eA : eR);
+            const float hi = std::fabs (dh[1].process (dh[0].process (m))), lo = std::fabs (dl[1].process (dl[0].process (m)));
+            bE += (hi - bE) * (hi > bE ? eA : eR); fE += (lo - fE) * (lo > fE ? eA : eR);
             float tgt = 0;
-            if (bE > 3e-4f) { const float r = 20 * std::log10 (bE / (fE + 1e-9f)), ov = r - thr; tgt = ov <= -knee / 2 ? 0 : ov < knee / 2 ? sl * (ov + knee / 2) * (ov + knee / 2) / (2 * knee) : sl * ov; if (tgt > cap) tgt = cap; }
+            if (bE > 3e-4f) { const float r = 20 * std::log10 ((bE + 1e-9f) / (fE + 1e-5f)), ov = r - thr; tgt = ov <= -knee / 2 ? 0 : ov < knee / 2 ? sl * (ov + knee / 2) * (ov + knee / 2) / (2 * knee) : sl * ov; if (tgt > cap) tgt = cap; }
             gr += (tgt - gr) * (tgt > gr ? gA : gR); grM = std::max (grM, gr);
-            const float g = std::pow (10.f, -gr / 20), k = 1 - g;
-            const float pl = ap[0].process (xl), pr = ap[1].process (xr);
-            const float yl = adv.wide ? xl * g : xl - k * pl, yr = adv.wide ? xr * g : xr - k * pr;   // banda completa: baja toda la señal en la S
+            const float g = std::pow (10.f, -gr / 20);
+            const float k2 = 1 - std::sqrt (g);                                                    // cada repisa hace la mitad (en dB)
+            auto shelf = [&] (float x, int c) { float h1 = hp1 (st[c][0], x), y = x - k2 * h1, h2 = hp1 (st[c][1], y); return std::pair<float, float> (y - k2 * h2, h1); };
+            const auto [sl_, pl] = shelf (xl, 0); const auto [sr_, pr] = R ? shelf (xr, 1) : std::pair<float, float> (sl_, pl);
+            const float yl = adv.wide ? xl * g : sl_, yr = adv.wide ? xr * g : sr_;                 // banda completa (avanzado): baja toda la señal en la S
             L[i] = li > 1e-4f ? yl + (pl * 1.4f - yl) * li : yl;
             if (R) R[i] = li > 1e-4f ? yr + (pr * 1.4f - yr) * li : yr;
         }
@@ -102,7 +114,8 @@ private:
     std::array<Biquad, 2> mh, ml;
     double fs = 48000; float target = 0.5f, fTarget = 6500, fCur = -1; bool on = true, listen = false;
     float eA, eR, gA, gR, sm, hpA, bE, fE, hx, hy, gr, am, li, grM = 0;
-    std::array<Biquad, 2> ap; Biquad det;
+    std::array<Biquad, 2> dh, dl; float hpK = 0.5f; struct HP1 { float x1 = 0, y1 = 0; } st[2][2];
+    float hp1 (HP1& h, float x) const { const float y = hpK * (h.y1 + x - h.x1); h.x1 = x; h.y1 = y; return y; }
 };
 
 } // namespace dn

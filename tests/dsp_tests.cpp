@@ -59,6 +59,26 @@ int main()
         runBlocks (s, L, R); double es = 0, eo = 0, vs = 0, vo = 0; for (size_t i = 0; i < T; ++i) { const double a = m1.process (x[i]), b = m2.process (L[i]); if (lab[i] == 2) { es += a * a; eo += b * b; } else { vs += a * a; vo += b * b; } }
         const double sib = 10 * std::log10 (eo / es), vow = 10 * std::log10 (vo / vs);
         CHECK (sib < -3 && vow > -0.3, "Silk 50%%: sibilantes %+.1f dB, vocales %+.2f dB", sib, vow);
+        {   // voz brillante (formantes + realce de aire +9 dB) con vocales largas: el DINÁMICO no debe bajar el volumen de las vocales; las S sí
+            std::mt19937 r4 (3); std::uniform_real_distribution<float> u4 (-1, 1);
+            Biquad g1, g2, g3, air, s1, s2; g1.c = makeBiquad (BqType::BandPass, 700, FS, 4, 0); g2.c = makeBiquad (BqType::BandPass, 2600, FS, 6, 0); g3.c = makeBiquad (BqType::BandPass, 3400, FS, 6, 0);
+            air.c = makeBiquad (BqType::HighShelf, 5000, FS, 0.7, 9); s1.c = makeBiquad (BqType::HighPass, 4500, FS, 0.7, 0); s2.c = makeBiquad (BqType::LowPass, 11000, FS, 0.7, 0);
+            const size_t T3 = (size_t) FS * 6; std::vector<float> y (T3); std::vector<int> lb (T3); double p3 = 0;
+            for (size_t i = 0; i < T3; ++i) { const double t = i / FS, sct = std::fmod (t, 1.0); const bool isS = sct > 0.8 && sct < 0.92;
+                const double env = isS ? std::sin (kPi * (sct - 0.8) / 0.12) : (sct < 0.75 ? std::min (1.0, std::min (sct / 0.03, (0.75 - sct) / 0.05)) : 0);
+                p3 += 200 * (1 + 0.012 * std::sin (2 * kPi * 5 * t)) / FS; p3 -= std::floor (p3); const float src = (float) (2 * p3 - 1);
+                const float vv = air.process (g1.process (src) + 0.5f * g2.process (src) + 0.35f * g3.process (src) + 0.08f * src), ss = s2.process (s1.process (u4 (r4))) * 0.35f;
+                y[i] = (float) ((isS ? ss : vv) * env * 0.4); lb[i] = isS ? 2 : (env > 0.5 ? 1 : 0); }
+            for (float am : { 50.f, 100.f })
+            {
+                Silk q; q.prepare (FS); q.setAmount (am); q.setFreq (4500); auto A = y, B = y; runBlocks (q, A, B);
+                double worst = 0, es = 0, eo = 0;
+                for (size_t a0 = 0; a0 + 2400 <= T3; a0 += 2400) { bool allV = true; double e1 = 0, e2 = 0; for (size_t i = a0; i < a0 + 2400; ++i) { allV &= lb[i] == 1; e1 += (double) y[i] * y[i]; e2 += (double) A[i] * A[i]; } if (allV) worst = std::min (worst, 10 * std::log10 (e2 / e1)); }
+                for (size_t i = 0; i < T3; ++i) if (lb[i] == 2) { es += (double) y[i] * y[i]; eo += (double) A[i] * A[i]; }
+                const double sd = 10 * std::log10 (eo / es);
+                CHECK (worst > -0.3 && sd < (am > 60 ? -9 : -6), "Silk DE-ESS %.0f%% con voz brillante: vocales sin bajones (peor tramo %+.2f dB) · S %+.1f dB", am, worst, sd);
+            }
+        }
         Silk z; z.prepare (FS); z.setAmount (0); auto Z = x, Z2 = x; runBlocks (z, Z, Z2); double d = 0; for (size_t i = 0; i < T; ++i) d = std::max (d, (double) std::fabs (Z[i] - x[i])); CHECK (d == 0, "Silk 0%% intacto (dif %g)", d);
         for (float mx : { 0.f, 50.f })
         {

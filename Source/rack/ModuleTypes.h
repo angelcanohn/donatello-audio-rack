@@ -50,7 +50,7 @@ inline const std::vector<TypeInfo>& catalog()
             { "oOn", "Opto On", 0, 1, 1, 1, 1, true }, { "oPk", "Opto Peak Reduction", -20, 20, 0.1f, 0 }, { "oLim", "Opto Limit", 0, 1, 1, 0, 1, true }, { "oEmp", "Opto Emphasis", 0, 100, 0.1f, 0 },
             { "scHp", "Sidechain HPF", 20, 300, 1, 20, 0.5f }, { "mkOn", "Auto Makeup", 0, 1, 1, 1, 1, true },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 },
+        { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "De-Ess", 0, 100, 0.1f, 50 },
             { "freq", "Frequency", 2000, 12000, 10, 6500, 0.5f }, { "listen", "Listen", 0, 1, 1, 0, 1, true },
             { "mode", "Mode", 0, 1, 1, 0, 1, true }, { "mix", "S Mix", 0, 100, 0.1f, 0 },
             { "thr", "Threshold", -20, 20, 0.1f, 0 }, { "rng", "Range", -1, 24, 0.1f, -1 }, { "bw", "Bandwidth", 0.5f, 2, 0.01f, 1 },

@@ -577,7 +577,7 @@ public:
     void layout() override
     {
         const int w = (getWidth() - 32) / 2; for (int i = 0; i < 2; ++i) modeB[i]->setBounds (14 + i * (w + 4), 106, w, 24);
-        if (! mute()) knobs[0]->setBounds (getWidth() / 2 - 70, 138, 140, 140);
+        if (! mute()) knobs[0]->setBounds (getWidth() / 2 - 84, 138, 140, 140);
         else { knobs[0]->setBounds (getWidth() / 4 - 48, 150, 96, 96); knobs[1]->setBounds (getWidth() * 3 / 4 - 48, 150, 96, 96); }
     }
     juce::Rectangle<float> specArea() const { return { 14, 326, (float) getWidth() - 28, (float) getHeight() - 386 }; }
@@ -600,7 +600,17 @@ public:
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
-        if (! mute()) label (g, "MIX", { 0, 280, getWidth(), 24 }, 17);
+        if (! mute())
+        {
+            label (g, "DE-ESS", { getWidth() / 2 - 84, 280, 140, 24 }, 17);
+            // medidor DS (reducción de las S, como en los de-esser de una perilla): 0 · 3 · 6 · 12 · 24 dB
+            const juce::Rectangle<float> mr ((float) getWidth() - 30, 156, 10, 122); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (mr, 5);
+            auto y4 = [&] (float db) { return mr.getY() + mr.getHeight() * juce::jlimit (0.f, 1.f, std::log2 (1 + db / 3) / std::log2 (9.f)); };
+            if (gr > 0.05f) { g.setColour (juce::Colour (0xffec4899)); g.fillRoundedRectangle (mr.withHeight (y4 (gr) - mr.getY()).reduced (1.5f, 1), 3.5f); }
+            g.setFont (font (9)); g.setColour (ui::dim());
+            for (int d : { 0, 3, 6, 12, 24 }) g.drawText (juce::String (d), juce::Rectangle<float> (mr.getX() - 22, y4 ((float) d) - 6, 18, 12), juce::Justification::centredRight);
+            g.setFont (font (10, true)); g.drawText ("DS", juce::Rectangle<float> (mr.getX() - 6, mr.getY() - 16, 22, 12), juce::Justification::centred);
+        }
         else { label (g, "SENSIBILIDAD", { 0, 254, getWidth() / 2, 20 }, 12.5f); label (g, "MIX S", { getWidth() / 2, 254, getWidth() / 2, 20 }, 12.5f);
                g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (getWidth() / 2, 274, getWidth() / 2, 16), juce::Justification::centred); }
         const auto r = specArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
@@ -616,8 +626,8 @@ public:
         g.saveState(); g.reduceClipRegion (r.toNearestInt().withLeft ((int) xs)); g.setColour (juce::Colour (0xffec4899).withAlpha (0.55f + 0.4f * juce::jmin (1.f, gr / 6))); g.fillPath (sp); g.restoreState();
         g.setColour (juce::Colours::white.withAlpha (0.8f)); g.drawVerticalLine ((int) xs, r.getY() + 26, r.getBottom() - 16);
         const float dy = r.getY() + 46 + gr * 3; g.setColour (juce::Colours::white); g.fillEllipse (xs - 7, dy - 7, 14, 14); g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawEllipse (xs - 7, dy - 7, 14, 14, 1.5f);
-        const auto tag = juce::Rectangle<float> (xs - 36, r.getY() + 4, 72, 20).constrainedWithin (r); g.setColour (juce::Colour (0xff141518)); g.fillRoundedRectangle (tag, 5); g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawRoundedRectangle (tag, 5, 1);
-        g.setColour (ui::text()); g.setFont (font (12.5f, true)); g.drawText (hzFmt (fsel), tag, juce::Justification::centred);
+        const auto tag = juce::Rectangle<float> (xs - (mute() ? 36 : 52), r.getY() + 4, mute() ? 72.f : 104.f, 20).constrainedWithin (r); g.setColour (juce::Colour (0xff141518)); g.fillRoundedRectangle (tag, 5); g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawRoundedRectangle (tag, 5, 1);
+        g.setColour (ui::text()); g.setFont (font (12.5f, true)); g.drawText ((mute() ? juce::String() : juce::String ("FOCUS ")) + hzFmt (fsel), tag, juce::Justification::centred);
         if (listening) { g.setColour (ui::text()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("🎧 escuchando la banda"), r.withTrimmedTop (r.getHeight() - 36).withHeight (16), juce::Justification::centred); }
     }
     void mouseDown (const juce::MouseEvent& e) override

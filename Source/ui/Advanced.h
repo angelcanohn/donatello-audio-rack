@@ -790,10 +790,10 @@ private:
         g.setFont (font (10)); for (double f : { 1000.0, 2000.0, 3000.0, 5000.0, 7000.0, 10000.0, 15000.0 }) { const float x = sx (top, f); g.setColour (juce::Colours::white.withAlpha (0.05f)); g.drawVerticalLine ((int) x, top.getY(), top.getBottom());
             g.setColour (ui::dim().withAlpha (0.7f)); g.drawText (hzS (f), juce::Rectangle<float> (x - 20, top.getBottom() - 14, 40, 14), juce::Justification::centred); }
         for (int db : { 0, -6, -12, -18 }) { const float y = dbY (top, db); g.setColour (juce::Colours::white.withAlpha (0.05f)); g.drawHorizontalLine ((int) y, top.getX(), top.getRight()); g.setColour (ui::dim().withAlpha (0.7f)); g.drawText (juce::String (db) + " dB", juce::Rectangle<float> (top.getRight() - 46, y - 13, 44, 12), juce::Justification::right); }
-        const double fs = 48000, f0 = val ("freq"), q = dn::Silk::qFor (f0) / val ("bw"); const auto bp = dn::makeBiquad (dn::BqType::BandPass, f0, fs, q, 0);
-        const double gnow = std::pow (10.0, -gr / 20.0), shown = val ("mode") > 0.5f ? 1.0 : juce::jmin (gnow, std::pow (10.0, -(val ("rng") < 0 ? 12.0 : val ("rng")) / 20.0));
+        const double f0 = val ("freq"), fc = juce::jlimit (1500.0, 15000.0, f0 * 0.6 / std::sqrt (std::max (0.25, (double) val ("bw"))));   // repisa del modo DINÁMICO
+        const double gnow = std::pow (10.0, -gr / 20.0), shown = val ("mode") > 0.5f ? 1.0 : juce::jmin (gnow, std::pow (10.0, -(val ("rng") < 0 ? 4.0 + 16.0 * val ("amt") / 100.0 : val ("rng")) / 20.0));
         auto curve = [&] (double gl) { juce::Path p; for (int i = 0; i <= 200; ++i) { const double f = 500 * std::pow (40.0, i / 200.0); double db;
-                if (val ("wide") > 0.5f) db = 20 * std::log10 (gl); else { const double m = std::pow (10.0, dn::biquadMagDb (bp, f, fs) / 20); db = 20 * std::log10 (std::max (1e-3, 1 - (1 - gl) * m)); }
+                if (val ("wide") > 0.5f) db = 20 * std::log10 (gl); else { const double u2 = (f / fc) * (f / fc), v = std::sqrt (gl); db = 2 * 10 * std::log10 ((1 + v * v * u2) / (1 + u2)); }
                 const float x = sx (top, f), y = dbY (top, db); i ? p.lineTo (x, y) : p.startNewSubPath (x, y); } return p; };
         juce::Path maxC = curve (shown), now = curve (gnow); const float dash[2] = { 5, 4 }; juce::Path d; juce::PathStrokeType (1.2f).createDashedStroke (d, maxC, dash, 2); g.setColour (juce::Colours::white.withAlpha (0.35f)); g.fillPath (d);
         glowStroke (g, now, juce::Colour (0xffec4899), 2.4f, 14);
