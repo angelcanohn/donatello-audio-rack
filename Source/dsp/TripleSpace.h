@@ -16,16 +16,29 @@ inline const std::array<TSSpace, 3>& tsSpaces()
     return S;
 }
 
-// Genera un espacio (L/R) normalizado en energía
-inline void tsComponent (double fs, const TSSpace& P, double k, uint32_t seed, std::vector<float>& L, std::vector<float>& R)
+// Controles avanzados que cambian la respuesta al impulso. Con los valores por defecto (todo a 1) la IR es idéntica a la de siempre.
+struct TSShape
 {
-    const double rt = P.rt * k * 1.07; const size_t len = (size_t) std::ceil ((rt * 1.12 + 0.06) * fs);
+    double k = 1;                       // DECAY
+    double w[3] = { 1, 1, 1 };          // nivel de ROOM / PLATE / HALL (×)
+    double size = 1;                    // tamaño: separa las primeras reflexiones
+    double er = 1;                      // nivel de las primeras reflexiones (×)
+    double dist = 0;                    // distancia 0…1: arranque más suave y reflexiones más lejanas
+    double lo = 1, hi = 1;              // decaimiento de graves / agudos (× tiempo)
+    bool operator== (const TSShape& o) const { return k == o.k && w[0] == o.w[0] && w[1] == o.w[1] && w[2] == o.w[2] && size == o.size && er == o.er && dist == o.dist && lo == o.lo && hi == o.hi; }
+    bool operator!= (const TSShape& o) const { return ! (*this == o); }
+};
+
+// Genera un espacio (L/R) normalizado en energía
+inline void tsComponent (double fs, const TSSpace& P, double k, uint32_t seed, std::vector<float>& L, std::vector<float>& R, const TSShape& X = {})
+{
+    const double rt = P.rt * k * 1.07; const size_t len = (size_t) std::ceil ((rt * (X.lo > 1 ? X.lo : 1.0) * 1.12 + 0.06) * fs);
     L.assign (len, 0.f); R.assign (len, 0.f); Xorshift rnd (seed); auto g = [&] { return (rnd.next01() + rnd.next01() + rnd.next01() - 1.5) * 1.4142; };
-    const double dec = std::exp (-6.9078 / (rt * fs)), lowDec = std::exp (-6.9078 / (rt * P.lowRt * fs)), qd = std::exp (-1.0 / (P.att * fs)), lb = 1 - std::exp (-2 * kPi * 250 / fs), tau = rt * 0.45;
+    const double dec = std::exp (-6.9078 / (rt * fs)), lowDec = std::exp (-6.9078 / (rt * P.lowRt * X.lo * fs)), qd = std::exp (-1.0 / (P.att * (1 + X.dist * 9) * fs)), lb = 1 - std::exp (-2 * kPi * 250 / fs), tau = rt * 0.45 * X.hi;
     double env = 1, envL = 1, yL = 0, yR = 0, zL = 0, zR = 0, bL = 0, bR = 0, q = 1, a = 0;
     for (size_t i = 0; i < len; ++i)
     {
-        if ((i & 63) == 0) { const double fc = P.f1 + (P.f0 - P.f1) * std::exp (-(double) i / fs / tau); a = 1 - std::exp (-2 * kPi * fc / fs); }
+        if ((i & 63) == 0) { double fc = P.f1 + (P.f0 - P.f1) * std::exp (-(double) i / fs / tau); if (X.hi != 1) fc = std::min (fc * std::sqrt (X.hi), fs * 0.45); a = 1 - std::exp (-2 * kPi * fc / fs); }
         const double bu = 1 - q; q *= qd;
         const double c = g() * 0.32, nl = g() * 0.95 + c, nr = g() * 0.95 + c;
         yL += a * (nl - yL); yR += a * (nr - yR); zL += a * (yL - zL); zR += a * (yR - zR);
@@ -34,8 +47,8 @@ inline void tsComponent (double fs, const TSSpace& P, double k, uint32_t seed, s
     }
     for (auto& e : P.er)
     {
-        const size_t i0 = (size_t) std::lround (e[0] * std::pow (k, 0.35) * fs); if (i0 + 12 >= len) continue;
-        const double gl = e[1] * std::sqrt ((1 - e[2]) / 2) * 1.41, gr = e[1] * std::sqrt ((1 + e[2]) / 2) * 1.41;
+        const size_t i0 = (size_t) std::lround (e[0] * std::pow (k, 0.35) * X.size * (1 + X.dist * 0.8) * fs); if (i0 + 12 >= len) continue;
+        const double eg = X.er * (1 - 0.6 * X.dist), gl = e[1] * std::sqrt ((1 - e[2]) / 2) * 1.41 * eg, gr = e[1] * std::sqrt ((1 + e[2]) / 2) * 1.41 * eg;
         for (int j = 0; j < 8; ++j) { const double w = std::exp (-j * 0.55) * (j ? (rnd.next01() - 0.5) * 1.6 : 1); L[i0 + (size_t) j] += (float) (gl * w * P.erW * 0.6); R[i0 + (size_t) std::lround (j * 1.3)] += (float) (gr * w * P.erW * 0.6); }
     }
     double e2 = 0, pL = 0, pR = 0, hL = 0, hR = 0; const double hp = std::exp (-2 * kPi * 35 / fs);
@@ -43,17 +56,19 @@ inline void tsComponent (double fs, const TSSpace& P, double k, uint32_t seed, s
     const double nm = std::sqrt (2 / e2); for (size_t i = 0; i < len; ++i) { L[i] *= (float) nm; R[i] *= (float) nm; }
 }
 
-// IR combinada (Room + Plate + Hall) para un DECAY k (0,25–2,5)
-inline void tsImpulse (double fs, double k, std::vector<float>& L, std::vector<float>& R)
+// IR combinada (Room + Plate + Hall) para un DECAY k (0,25–2,5) y los controles avanzados
+inline void tsImpulse (double fs, const TSShape& X, std::vector<float>& L, std::vector<float>& R)
 {
     const auto& S = tsSpaces(); std::vector<float> a[3], b[3]; size_t len = 0;
     const uint32_t seeds[3] = { 101, 202, 303 };
-    for (int s = 0; s < 3; ++s) { tsComponent (fs, S[(size_t) s], k, seeds[s], a[s], b[s]); len = std::max (len, a[s].size()); }
+    for (int s = 0; s < 3; ++s) { if (X.w[s] <= 0) continue; tsComponent (fs, S[(size_t) s], X.k, seeds[s], a[s], b[s], X); len = std::max (len, a[s].size()); }
+    if (len == 0) { L.assign (64, 0.f); R.assign (64, 0.f); return; }   // las tres a 0 %: reverb muda
     L.assign (len, 0.f); R.assign (len, 0.f);
-    for (int s = 0; s < 3; ++s) { const float w = (float) std::sqrt (S[(size_t) s].w); for (size_t i = 0; i < a[s].size(); ++i) { L[i] += a[s][i] * w; R[i] += b[s][i] * w; } }
+    for (int s = 0; s < 3; ++s) { if (a[s].empty()) continue; const float w = (float) std::sqrt (S[(size_t) s].w * X.w[s]); for (size_t i = 0; i < a[s].size(); ++i) { L[i] += a[s][i] * w; R[i] += b[s][i] * w; } }
     double e = 0; for (size_t i = 0; i < len; ++i) e += (double) L[i] * L[i] + (double) R[i] * R[i];
     const float nm = (float) std::sqrt (2 / e); for (size_t i = 0; i < len; ++i) { L[i] *= nm; R[i] *= nm; }
 }
+inline void tsImpulse (double fs, double k, std::vector<float>& L, std::vector<float>& R) { TSShape X; X.k = k; tsImpulse (fs, X, L, R); }
 
 // Cadena de la señal húmeda (pre-delay + EQ interna + TONE). La convolución la hace el host (JUCE) con la IR de tsImpulse.
 class TripleSpaceWetEQ

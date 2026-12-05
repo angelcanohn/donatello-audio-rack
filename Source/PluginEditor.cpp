@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "ui/SweetEQ.h"
+#include "ui/Advanced.h"
 using namespace rack;
 
 juce::AudioProcessorEditor* DonatelloRackProcessor::createEditor() { return new DonatelloRackEditor (*this); }
@@ -458,6 +459,13 @@ void RackRoot::openSweetEQ (int inst)
     if (onWantWidth) onWantWidth (1560);   // el EQ se abre con la ventana ancha: todos los controles a la vista
     eqWin = std::make_unique<ui::SweetEQ> (proc, inst, [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->eqWin.reset(); if (safe->onWantWidth) safe->onWantWidth (0); safe->repaint(); } }); });
     addAndMakeVisible (*eqWin); eqWin->setBounds (getLocalBounds()); eqWin->grabKeyboardFocus();
+}
+void RackRoot::openAdvanced (rack::Type t, int inst)
+{
+    juce::Component::SafePointer<RackRoot> safe (this);
+    auto w = ui::makeAdvanced (proc, t, inst, [safe] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) { safe->eqWin.reset(); if (safe->onWantWidth) safe->onWantWidth (0); safe->repaint(); } }); });
+    if (! w) return; if (onWantWidth) onWantWidth (1560);   // como el EQ: la ventana se agranda para que quepan todos los controles
+    eqWin = std::move (w); addAndMakeVisible (*eqWin); eqWin->setBounds (getLocalBounds()); eqWin->grabKeyboardFocus();
 }
 void RackRoot::openPicker (int pos)
 {

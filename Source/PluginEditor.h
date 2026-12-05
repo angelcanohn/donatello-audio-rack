@@ -19,6 +19,7 @@ public:
     void rebuild();
     void openPicker (int insertPos);
     void openSweetEQ (int inst) override;
+    void openAdvanced (rack::Type t, int inst) override;
     void toast (const juce::String& s) { toastText = s; toastUntil = juce::Time::getMillisecondCounter() + 2200; repaint(); }
 
 private:

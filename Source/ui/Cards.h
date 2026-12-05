@@ -64,7 +64,21 @@ inline void setupKnob (juce::Slider& s, juce::Colour c, std::function<juce::Stri
     s.setPopupDisplayEnabled (! showValue, true, nullptr);
 }
 // quien aloja ventanas a pantalla completa (RackRoot): las tarjetas lo buscan entre sus padres
-struct OverlayHost { virtual ~OverlayHost() = default; virtual void openSweetEQ (int inst) = 0; };
+struct OverlayHost { virtual ~OverlayHost() = default; virtual void openSweetEQ (int inst) = 0; virtual void openAdvanced (rack::Type t, int inst) = 0; };
+// botón «AVANZADO» de las tarjetas (abre la ventana grande con todos los controles)
+class AdvButton : public juce::Button
+{
+public:
+    explicit AdvButton (juce::Colour c) : juce::Button ("adv"), col (c) { setTooltip (juce::String::fromUTF8 ("Controles avanzados")); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void paintButton (juce::Graphics& g, bool hl, bool down) override
+    {
+        const auto r = getLocalBounds().toFloat().reduced (1); g.setColour (col.withAlpha (down ? 0.36f : hl ? 0.26f : 0.14f)); g.fillRoundedRectangle (r, 7);
+        const auto c = hl ? juce::Colours::white : col.brighter (0.35f); const float x0 = r.getX() + 6, x1 = r.getRight() - 6;
+        const float ys[3] = { r.getY() + 8.5f, r.getCentreY(), r.getBottom() - 8.5f }, ks[3] = { 0.68f, 0.3f, 0.55f };   // icono de faders: tres líneas con su perilla
+        for (int i = 0; i < 3; ++i) { g.setColour (c.withAlpha (0.55f)); g.drawLine (x0, ys[i], x1, ys[i], 1.4f); const float kx = x0 + (x1 - x0) * ks[i]; g.setColour (c); g.fillEllipse (kx - 2.8f, ys[i] - 2.8f, 5.6f, 5.6f); }
+    }
+    juce::Colour col;
+};
 inline juce::String pctFmt (double v) { return juce::String (juce::roundToInt (v)) + "%"; }
 inline juce::String dbFmt (double v) { return juce::String (v, 1) + " dB"; }
 inline juce::String hzFmt (double v) { return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz"; }
@@ -89,6 +103,8 @@ public:
             addAndMakeVisible (outF); outF.getProperties().set ("big", true); outF.setColour (juce::Slider::trackColourId, col); outF.setSliderStyle (juce::Slider::LinearHorizontal); outF.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             outAtt = std::make_unique<SA> (proc.apvts, pid (s.type, s.inst, "out"), outF); outF.setDoubleClickReturnValue (true, 0.0); outF.onValueChange = [this] { repaint (outArea()); };
         }
+        if (I.type == Type::Triple || I.type == Type::Echo || I.type == Type::Dual || I.type == Type::Silk)
+        { advB = std::make_unique<AdvButton> (col); addAndMakeVisible (*advB); advB->onClick = [this] { if (auto* h = findParentComponentOfClass<OverlayHost>()) h->openAdvanced (slot.type, slot.inst); }; }
         setWantsKeyboardFocus (false);
     }
     bool isOn() const { return I.type == Type::Input || power.getToggleState(); }
@@ -110,7 +126,8 @@ public:
     }
     juce::Rectangle<int> outArea() const { return { 10, getHeight() - 48, getWidth() - 20, 40 }; }
     void resized() override { power.setBounds (12, 12, 30, 30); dots.setBounds (getWidth() - 46, 12, 34, 30);
-        delB.setBounds (getWidth() - 76, 13, 28, 28); dupB.setBounds (getWidth() - 104, 13, 28, 28); if (outAtt) outF.setBounds (outArea().withHeight (28).reduced (4, 0)); layout(); }
+        delB.setBounds (getWidth() - 76, 13, 28, 28); dupB.setBounds (getWidth() - 104, 13, 28, 28); if (outAtt) outF.setBounds (outArea().withHeight (28).reduced (4, 0)); if (advB) advB->setBounds (advBounds()); layout(); }
+    virtual juce::Rectangle<int> advBounds() const { return { getWidth() - (I.unique ? 104 : 132), 13, 28, 28 }; }
     void paintOverChildren (juce::Graphics& g) override
     {
         paintStickers (g);
@@ -223,7 +240,7 @@ protected:
 
     DonatelloRackProcessor& proc; const TypeInfo& I; juce::Colour col;
     PowerButton power; DotsButton dots; IconButton dupB { 0 }, delB { 1 }; std::unique_ptr<BA> powerAtt; bool dragStartOk = false, panning = false; int panView = 0, panX = 0; juce::Slider outF; std::unique_ptr<SA> outAtt;
-    juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts;
+    juce::OwnedArray<juce::Slider> knobs; juce::OwnedArray<SA> atts; std::unique_ptr<juce::Button> advB;
 };
 
 // ---------------------------------------------------------------- INPUT

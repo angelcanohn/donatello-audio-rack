@@ -348,6 +348,64 @@ int main()
         float g0, g9; const float p0 = run (0, g0), p9 = run (-9, g9);
         CHECK (std::fabs (g0 - g9) < 0.05f && std::fabs (p0 + 12) < 0.1f && std::fabs (p9 + 21) < 0.1f, "OUTPUT: GAIN después del clipper (reducción %.2f / %.2f dB igual; pico %.2f → %.2f dBFS con GAIN −9)", g0, g9, p0, p9);
     }
+
+    // ---------- AVANZADOS (reverb Pro-R · delay H-Delay · Dual Comp · Silk)
+    {   // TRIPLE SPACE: forma por defecto = IR de siempre (bit a bit)
+        std::vector<float> a, b, c, d; tsImpulse (FS, 1.3, a, b); TSShape X; X.k = 1.3; tsImpulse (FS, X, c, d);
+        bool same = a.size() == c.size(); for (size_t i = 0; same && i < a.size(); ++i) same = a[i] == c[i] && b[i] == d[i];
+        CHECK (same, "TripleSpace avanzado por defecto = IR idéntica (%d muestras)", (int) a.size());
+        // LOW DECAY ×2: más graves en la cola · HIGH DECAY ×0.5: menos agudos en la cola
+        auto bandTail = [&] (const std::vector<float>& L, double f0, double f1) { Biquad h, l; h.c = makeBiquad (BqType::HighPass, f0, FS, 0.7071, 0); l.c = makeBiquad (BqType::LowPass, f1, FS, 0.7071, 0);
+            double e = 0; const size_t s0 = (size_t) (FS * 1.0); for (size_t i = 0; i < L.size(); ++i) { const float y = l.process (h.process (L[i])); if (i > s0) e += (double) y * y; } return 10 * std::log10 (e + 1e-30); };
+        TSShape lo = X; lo.lo = 2; std::vector<float> e, f; tsImpulse (FS, lo, e, f);
+        TSShape hi = X; hi.hi = 0.5; std::vector<float> g, h; tsImpulse (FS, hi, g, h);
+        const double lb0 = bandTail (a, 30, 200), lb1 = bandTail (e, 30, 200), hb0 = bandTail (a, 4000, 12000), hb1 = bandTail (g, 4000, 12000);
+        CHECK (lb1 > lb0 + 3, "TripleSpace LOW DECAY x2: cola grave %+.1f dB", lb1 - lb0);
+        CHECK (hb1 < hb0 - 3, "TripleSpace HIGH DECAY x0.5: cola aguda %+.1f dB", hb1 - hb0);
+        TSShape z = X; z.w[0] = z.w[1] = z.w[2] = 0; std::vector<float> m, n; tsImpulse (FS, z, m, n); double mx = 0; for (auto v : m) mx = std::max (mx, (double) std::fabs (v));
+        CHECK (mx == 0, "TripleSpace ROOM/PLATE/HALL a 0: muda (%g)", mx);
+        TSShape ds = X; ds.dist = 1; std::vector<float> o, q; tsImpulse (FS, ds, o, q); auto early = [&] (const std::vector<float>& L) { double s2 = 0; for (size_t i = 0; i < (size_t) (FS * 0.02); ++i) s2 += (double) L[i] * L[i]; return 10 * std::log10 (s2 + 1e-30); };
+        CHECK (early (o) < early (a) - 3, "TripleSpace DISTANCE 100%%: arranque más suave (%+.1f dB en 20 ms)", early (o) - early (a));
+    }
+    {   // ECHOLOGY: FEEDBACK manual, MODULATION, ANALOG/LO-FI, HPF; todo estable
+        auto imp = [&] (int engine, Echology::Adv A, std::vector<float>& L, std::vector<float>& R) { Echology e; e.prepare (FS); for (int k = 0; k < 3; ++k) e.setAmount (k, k == engine ? 100 : 0); e.setAdvanced (engine, A); L.assign ((size_t) FS * 4, 0); R = L; const size_t t0 = (size_t) FS / 2; L[t0] = R[t0] = 1; runBlocks (e, L, R); return t0; };
+        auto pk = [&] (const std::vector<float>& v, size_t at, int ms) { const size_t c = at + (size_t) (ms * FS / 1000); float m = 0; for (size_t i = c - 30; i < c + 30 && i < v.size(); ++i) m = std::max (m, std::fabs (v[i])); return m; };
+        std::vector<float> L, R; Echology::Adv A; A.fb = 0.8f; size_t t0 = imp (0, A, L, R);
+        CHECK (pk (L, t0, 300) > 0.02 && pk (L, t0, 100) > pk (L, t0, 300), "Echology slapback con FEEDBACK 80%%: repeticiones (%.3f, %.3f)", pk (L, t0, 100), pk (L, t0, 300));
+        std::vector<float> L2, R2; Echology::Adv B; t0 = imp (2, B, L2, R2); std::vector<float> L3, R3; Echology::Adv C; C.fb = 0.85f; imp (2, C, L3, R3);
+        CHECK (pk (L3, t0, 2000) > pk (L2, t0, 2000) * 2, "Echology long FEEDBACK 85%% > AUTO a los 2 s (%.3f vs %.3f)", pk (L3, t0, 2000), pk (L2, t0, 2000));
+        std::vector<float> L4, R4; Echology::Adv H; H.fb = 0.6f; H.hpf = 1500; imp (2, H, L4, R4); auto lowE = [&] (const std::vector<float>& v) { Biquad l; l.c = makeBiquad (BqType::LowPass, 300, FS, 0.7071, 0); double e = 0; for (size_t i = (size_t) FS; i < v.size(); ++i) { const float y = l.process (v[i]); e += (double) y * y; } return e; };
+        std::vector<float> L5, R5; Echology::Adv H0; H0.fb = 0.6f; imp (2, H0, L5, R5);
+        CHECK (lowE (L4) < lowE (L5) * 0.25, "Echology HPF 1,5 kHz en el lazo: graves de la cola %.1f dB", 10 * std::log10 (lowE (L4) / (lowE (L5) + 1e-30)));
+        Echology s; s.prepare (FS); for (int k = 0; k < 3; ++k) { s.setAmount (k, 100); Echology::Adv X; X.fb = 0.95f; X.modDepth = 100; X.modRate = 4; X.analog = 100; X.lofi = 100; s.setAdvanced (k, X); }
+        auto n = noise ((size_t) FS * 8, 1.f), N2 = n; runBlocks (s, n, N2); float wm = 0; bool fin = true; for (size_t i = 0; i < n.size(); ++i) { wm = std::max (wm, std::fabs (n[i])); fin &= std::isfinite (n[i]); }
+        CHECK (fin && wm < 2.0f, "Echology avanzado al máximo x3 estable (pico %.2f)", wm);
+        auto y0 = noise ((size_t) FS * 2, .3f); auto mrun = [&] (float depth) { Echology m; m.prepare (FS); m.setAmount (2, 100); Echology::Adv M; M.modDepth = depth; m.setAdvanced (2, M); auto a = y0, b = y0; runBlocks (m, a, b); return a; };
+        const auto ya = mrun (0), yb = mrun (60); double dm = 0; for (size_t i = 0; i < ya.size(); ++i) dm = std::max (dm, (double) std::fabs (ya[i] - yb[i]));
+        CHECK (dm > 1e-3, "Echology MODULATION cambia los ecos (dif %.3f)", dm);
+    }
+    {   // DUAL COMP: RATIO, INPUT, FET apagado, SIDECHAIN HPF
+        const size_t T = (size_t) FS * 4; auto x = noise (T, .5f);
+        auto run = [&] (DualComp::Adv a, float& fet, float& opto) { DualComp c; c.prepare (FS); c.setAdvanced (a); c.setAmount (60); auto L = x, R = x; fet = opto = 0;
+            for (size_t o = 0; o < T; o += 128) { c.process (L.data() + o, R.data() + o, 128); if (o > T / 2) { fet = std::max (fet, c.getFetGR()); opto = std::max (opto, c.getOptoGR()); } } return L; };
+        float f0, o0, f1, o1, f2, o2, f3, o3; DualComp::Adv d; run (d, f0, o0);
+        DualComp::Adv r6 = d; r6.fetIn = 6; float fa, oa; run (r6, fa, oa); DualComp::Adv r = r6; r.ratio = 3; run (r, f1, o1); DualComp::Adv in = d; in.fetIn = 10; run (in, f2, o2); DualComp::Adv off = d; off.fetOn = false; off.optoOn = false; auto Lo = run (off, f3, o3);
+        CHECK (f1 > fa + 1.5f, "DualComp RATIO 20:1 comprime más que 4:1 (FET %.1f vs %.1f dB, INPUT +6)", f1, fa);
+        CHECK (f2 > f0 + 2, "DualComp FET INPUT +10: más reducción (%.1f vs %.1f dB)", f2, f0);
+        CHECK (f3 == 0 && o3 == 0, "DualComp FET y OPTO apagados: sin reducción (%.1f / %.1f)", f3, o3);
+        DualComp::Adv sc = d; sc.scHp = 250; float f4, o4; auto Ls = run (sc, f4, o4); bool fin = true; for (auto v : Ls) fin &= std::isfinite (v);
+        DualComp::Adv lm = d; lm.limit = true; lm.peak = 8; lm.emph = 100; float f5, o5; run (lm, f5, o5);
+        CHECK (fin && o5 > o0, "DualComp OPTO LIMIT + PEAK + EMPHASIS: más reducción óptica (%.1f vs %.1f dB)", o5, o0);
+    }
+    {   // SILK: THRESHOLD, RANGE, banda completa
+        const size_t T = (size_t) FS * 4; std::vector<float> x (T); std::mt19937 r3 (5); std::uniform_real_distribution<float> u (-1, 1); Biquad bp; bp.c = makeBiquad (BqType::BandPass, 7000, FS, 1.5, 0);
+        for (size_t i = 0; i < T; ++i) { const double t = (double) i / FS; const bool s = std::fmod (t, 0.5) < 0.12; x[i] = (float) (0.3 * std::sin (2 * kPi * 220 * t) + (s ? 1.2 * bp.process (u (r3)) : 0)); }
+        auto gr = [&] (Silk::Adv a) { Silk s; s.prepare (FS); s.setAdvanced (a); s.setAmount (60); s.setFreq (7000); auto L = x, R = x; float g = 0; for (size_t o = 0; o < T; o += 128) { s.process (L.data() + o, R.data() + o, 128); g = std::max (g, s.getGR()); } return g; };
+        Silk::Adv d; const float g0 = gr (d); Silk::Adv t = d; t.thr = 12; const float g1 = gr (t); Silk::Adv c = d; c.range = 3; const float g2 = gr (c); Silk::Adv w = d; w.wide = true; const float g3 = gr (w);
+        CHECK (g1 < g0 - 1, "Silk THRESHOLD +12: menos reducción (%.1f vs %.1f dB)", g1, g0);
+        CHECK (g2 <= 3.05f && g0 > 3.5f, "Silk RANGE 3 dB: tope (%.1f, sin tope %.1f)", g2, g0);
+        CHECK (g3 > 1, "Silk banda completa activa (%.1f dB)", g3);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }

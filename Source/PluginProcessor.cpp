@@ -119,7 +119,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     {
         pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
-        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loaded = -1;
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (1, samplesPerBlock);
     for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
@@ -133,11 +133,12 @@ void DonatelloRackProcessor::run()
         for (int i = 0; i < kInstances; ++i)
         {
             auto& t = triple[i]; if (! t.used || sr <= 0) continue;
-            const float k = t.want.load(); if (std::abs (k - t.loaded.load()) < 0.005f) continue;
-            std::vector<float> L, R; dn::tsImpulse (sr, k, L, R);
+            const int g = t.gen.load(); if (g == t.loadedGen.load()) continue;
+            dn::TSShape X; X.k = t.want[0]; X.w[0] = t.want[1]; X.w[1] = t.want[2]; X.w[2] = t.want[3]; X.size = t.want[4]; X.er = t.want[5]; X.dist = t.want[6]; X.lo = t.want[7]; X.hi = t.want[8];
+            std::vector<float> L, R; dn::tsImpulse (sr, X, L, R);
             juce::AudioBuffer<float> ir (2, (int) L.size()); ir.copyFrom (0, 0, L.data(), (int) L.size()); ir.copyFrom (1, 0, R.data(), (int) R.size());
             t.conv->loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-            t.loaded = k;
+            t.loadedGen = g;
         }
         wait (120);
     }
@@ -145,6 +146,7 @@ void DonatelloRackProcessor::run()
 
 double DonatelloRackProcessor::echoSeconds (int inst, int e, double bpm) const
 {
+    if (const float fr = v (Type::Echo, inst, 11 + e * 8 + 7); fr >= 20.f) return juce::jlimit (0.02, 2.0, fr / 1000.0);   // FREE TIME (ms) del avanzado
     const auto& t = echoTimes (e).getReference ((int) v (Type::Echo, inst, 4 + e));
     if (t.endsWith (" ms")) return t.getDoubleValue() / 1000.0;
     if (t.endsWith (" s")) return t.getDoubleValue();
@@ -198,13 +200,26 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             if (sweetWatch.load() == i) sweetFifo[i].push (L, R, n);
             for (int k = 0; k < 6; ++k) sweetDyn[i][k] = sweet[i].dynOff[k];
             break;
-        case Type::Dual:  dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
+        case Type::Dual:  { dn::DualComp::Adv a; a.fetOn = v (s.type, i, 2) > 0.5f; a.fetIn = v (s.type, i, 3); a.ratio = juce::jlimit (0, 4, juce::roundToInt (v (s.type, i, 4))); a.atkMs = v (s.type, i, 5); a.relMs = v (s.type, i, 6);
+                            a.optoOn = v (s.type, i, 7) > 0.5f; a.peak = v (s.type, i, 8); a.limit = v (s.type, i, 9) > 0.5f; a.emph = v (s.type, i, 10); a.scHp = v (s.type, i, 11); a.makeup = v (s.type, i, 12) > 0.5f; dual[i].setAdvanced (a); }
+                          dual[i].setOn (on()); dual[i].setAmount (v (s.type, i, 1)); dual[i].process (L, R, n); grFet[i] = dual[i].getFetGR(); grOpto[i] = dual[i].getOptoGR(); break;
         case Type::Silk:
             if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
+            { dn::Silk::Adv a; a.thr = v (s.type, i, 6); a.range = v (s.type, i, 7) < 0 ? -1.f : v (s.type, i, 7); a.bw = v (s.type, i, 8); a.atkMs = v (s.type, i, 9); a.relMs = v (s.type, i, 10); a.wide = v (s.type, i, 11) > 0.5f; a.holdMs = v (s.type, i, 12); silk[i].setAdvanced (a); }
             silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].setMode (v (s.type, i, 4) > 0.5f ? 1 : 0); silk[i].setMix (v (s.type, i, 5)); silk[i].process (L, R, n); grSilk[i] = silk[i].getGR(); break;
         case Type::Triple:
         {
-            auto& t = triple[i]; t.want = v (s.type, i, 4); if (std::abs (t.want.load() - t.loaded.load()) > 0.005f) notify();
+            auto& t = triple[i];
+            {   // forma de la IR: DECAY + ROOM/PLATE/HALL + SIZE + ER + DISTANCE + LOW/HIGH DECAY (índices 4 y 9…16)
+                dn::TSShape X; X.k = v (s.type, i, 4); X.w[0] = v (s.type, i, 9) / 100.0; X.w[1] = v (s.type, i, 10) / 100.0; X.w[2] = v (s.type, i, 11) / 100.0;
+                X.size = v (s.type, i, 12) / 100.0; X.er = v (s.type, i, 13) / 100.0; X.dist = v (s.type, i, 14) / 100.0; X.lo = v (s.type, i, 15) / 100.0; X.hi = v (s.type, i, 16) / 100.0;
+                if (! t.pubSet || X != t.pub)
+                {
+                    const bool onlyK = t.pubSet && std::abs (X.k - t.pub.k) < 0.005 && [&] { dn::TSShape Y = X; Y.k = t.pub.k; return Y == t.pub; }();
+                    if (! onlyK) { t.pub = X; t.pubSet = true; const float w[10] = { (float) X.k, (float) X.w[0], (float) X.w[1], (float) X.w[2], (float) X.size, (float) X.er, (float) X.dist, (float) X.lo, (float) X.hi, 0 }; for (int q = 0; q < 10; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
+                }
+                else if (t.loadedGen.load() < 0) notify();
+            }
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
             t.wet.setPreDelayMs (v (s.type, i, 2)); t.wet.setTone (v (s.type, i, 3)); t.wet.setCuts (v (s.type, i, 5), v (s.type, i, 6));
@@ -213,6 +228,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             float* dk = duckBuf.getWritePointer (0);
             for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); s0[k] = t.wet.process (l, r); s1[k] = s0[k]; }
             juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
+            if (const float wd = v (s.type, i, 17); wd != 100.f) { const float sw = wd / 100.f; for (int k = 0; k < n; ++k) { const float m = 0.5f * (s0[k] + s1[k]), d = 0.5f * (s0[k] - s1[k]) * sw; s0[k] = m + d; s1[k] = m - d; } }   // WIDTH (solo la húmeda)
             for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue() * dk[k]; L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }   // DUCK solo sobre la húmeda
             duckGR[i] = (float) -dn::gainToDb (t.duck.gain());
             break;
@@ -220,6 +236,8 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Echo:
         {
             const double b = v (s.type, i, 7) > 0.5f ? bpm : (double) v (s.type, i, 8);
+            for (int e = 0; e < 3; ++e) { const int o = 11 + e * 8; dn::Echology::Adv a; const float fb = v (s.type, i, o); a.fb = fb < 0 ? -1.f : fb / 100.f; a.modDepth = v (s.type, i, o + 1); a.modRate = v (s.type, i, o + 2);
+                                          a.analog = v (s.type, i, o + 3); a.lofi = v (s.type, i, o + 4); a.hpf = v (s.type, i, o + 5); a.lpf = v (s.type, i, o + 6); echo[i].setAdvanced (e, a); }
             echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 1 + e)); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
             echo[i].process (L, R, n); break;
         }

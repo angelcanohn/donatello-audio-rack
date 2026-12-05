@@ -43,17 +43,34 @@ inline const std::vector<TypeInfo>& catalog()
             { "b4d", "Band 4 Dynamic", 0, 1, 1, 0, 1, true }, { "b4r", "Band 4 Range", -24, 24, 0.01f, -6 }, { "b4th", "Band 4 Threshold", -60, 0, 0.1f, -24 }, { "b5d", "Band 5 Dynamic", 0, 1, 1, 0, 1, true }, { "b5r", "Band 5 Range", -24, 24, 0.01f, -6 }, { "b5th", "Band 5 Threshold", -60, 0, 0.1f, -24 }, { "b6d", "Band 6 Dynamic", 0, 1, 1, 0, 1, true }, { "b6r", "Band 6 Range", -24, 24, 0.01f, -6 }, { "b6th", "Band 6 Threshold", -60, 0, 0.1f, -24 },
             { "dAtk", "Dynamic Attack", 1, 100, 0.1f, 10, 0.5f }, { "dRel", "Dynamic Release", 20, 1000, 1, 120, 0.4f }, { "dAuto", "Dynamic Auto Threshold", 0, 1, 1, 1, 1, true },
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
-        { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        { Type::Dual,    "dc", "DUAL COMP", "FET / OPTO", 0xffec4899, 220, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 },
+            // avanzado (valores por defecto = sonido de siempre)
+            { "fOn", "FET On", 0, 1, 1, 1, 1, true }, { "fIn", "FET Input", -20, 20, 0.1f, 0 }, { "fRat", "FET Ratio", 0, 4, 1, 0, 1, false, 8 },
+            { "fAtk", "FET Attack", 0.02f, 5, 0.01f, 1.2f, 0.4f }, { "fRel", "FET Release", 50, 2000, 1, 1000, 0.4f },
+            { "oOn", "Opto On", 0, 1, 1, 1, 1, true }, { "oPk", "Opto Peak Reduction", -20, 20, 0.1f, 0 }, { "oLim", "Opto Limit", 0, 1, 1, 0, 1, true }, { "oEmp", "Opto Emphasis", 0, 100, 0.1f, 0 },
+            { "scHp", "Sidechain HPF", 20, 300, 1, 20, 0.5f }, { "mkOn", "Auto Makeup", 0, 1, 1, 1, 1, true },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Silk,    "sk", "SILK", "DE-ESSER", 0xffe5e7eb, 230, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 50 },
             { "freq", "Frequency", 2000, 12000, 10, 6500, 0.5f }, { "listen", "Listen", 0, 1, 1, 0, 1, true },
-            { "mode", "Mode", 0, 1, 1, 0, 1, true }, { "mix", "S Mix", 0, 100, 0.1f, 0 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+            { "mode", "Mode", 0, 1, 1, 0, 1, true }, { "mix", "S Mix", 0, 100, 0.1f, 0 },
+            { "thr", "Threshold", -20, 20, 0.1f, 0 }, { "rng", "Range", -1, 24, 0.1f, -1 }, { "bw", "Bandwidth", 0.5f, 2, 0.01f, 1 },
+            { "atk", "Attack", 0.1f, 5, 0.01f, 0.6f, 0.5f }, { "rel", "Release", 5, 200, 0.1f, 28, 0.5f }, { "wide", "Wide Band", 0, 1, 1, 0, 1, true }, { "hold", "Hold", 2, 60, 0.1f, 12, 0.6f },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Triple,  "ts", "TRIPLE SPACE", "REVERB", 0xff0ea5e9, 310, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "amt", "Mix", 0, 100, 0.1f, 35 },
             { "pre", "Pre-Delay", 0, 250, 1, 100 }, { "tone", "Tone", -100, 100, 1, 0 }, { "dec", "Decay", 0.25f, 2.5f, 0.01f, 1 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
-            { "duck", "Duck", 0, 100, 0.1f, 0 }, { "drel", "Duck Release", 50, 2000, 1, 400, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+            { "duck", "Duck", 0, 100, 0.1f, 0 }, { "drel", "Duck Release", 50, 2000, 1, 400, 0.4f },
+            { "rm", "Room Level", 0, 200, 0.1f, 100 }, { "pl", "Plate Level", 0, 200, 0.1f, 100 }, { "hl", "Hall Level", 0, 200, 0.1f, 100 },
+            { "size", "Size", 50, 200, 0.1f, 100 }, { "er", "Early Reflections", 0, 200, 0.1f, 100 }, { "dist", "Distance", 0, 100, 0.1f, 0 },
+            { "dLo", "Low Decay", 25, 400, 0.1f, 100, 0.5f }, { "dHi", "High Decay", 25, 400, 0.1f, 100, 0.5f }, { "width", "Width", 0, 200, 0.1f, 100 },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Echo,    "ec", "ECHOLOGY", "MULTI DELAY", 0xffff8a1f, 360, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
             { "t1", "Slapback Time", 0, 7, 1, 2, 1, false, 0 }, { "t2", "Stereo Time", 0, 8, 1, 2, 1, false, 1 }, { "t3", "Long Time", 0, 8, 1, 2, 1, false, 2 },
-            { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+            { "sync", "Host Sync", 0, 1, 1, 1, 1, true }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 }, { "lc", "Low Cut", 20, 1000, 1, 20, 0.4f }, { "hc", "High Cut", 1000, 20000, 10, 20000, 0.4f },
+            { "fb1", "Feedback 1", -5, 95, 0.1f, -5 }, { "md1", "Mod Depth 1", 0, 100, 0.1f, 0 }, { "mr1", "Mod Rate 1", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an1", "Analog 1", 0, 100, 0.1f, 0 }, { "lf1", "LoFi 1", 0, 100, 0.1f, 0 }, { "hp1", "HPF 1", 20, 2000, 1, 20, 0.35f }, { "lp1", "LPF 1", 1000, 20000, 10, 20000, 0.4f }, { "tm1", "Free Time 1", 0, 2000, 0.1f, 0, 0.5f },
+            { "fb2", "Feedback 2", -5, 95, 0.1f, -5 }, { "md2", "Mod Depth 2", 0, 100, 0.1f, 0 }, { "mr2", "Mod Rate 2", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an2", "Analog 2", 0, 100, 0.1f, 0 }, { "lf2", "LoFi 2", 0, 100, 0.1f, 0 }, { "hp2", "HPF 2", 20, 2000, 1, 20, 0.35f }, { "lp2", "LPF 2", 1000, 20000, 10, 20000, 0.4f }, { "tm2", "Free Time 2", 0, 2000, 0.1f, 0, 0.5f },
+            { "fb3", "Feedback 3", -5, 95, 0.1f, -5 }, { "md3", "Mod Depth 3", 0, 100, 0.1f, 0 }, { "mr3", "Mod Rate 3", 0.05f, 10, 0.01f, 0.8f, 0.4f }, { "an3", "Analog 3", 0, 100, 0.1f, 0 }, { "lf3", "LoFi 3", 0, 100, 0.1f, 0 }, { "hp3", "HPF 3", 20, 2000, 1, 20, 0.35f }, { "lp3", "LPF 3", 1000, 20000, 10, 20000, 0.4f }, { "tm3", "Free Time 3", 0, 2000, 0.1f, 0, 0.5f },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Exciter, "hx", "HARMONICS", "HARMONIC SATURATOR", 0xffd8c3a0, 250, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "int", "Intensity", 0, 10, 0.01f, 5 }, { "output", "Output", -12, 12, 0.01f, 0 }, { "freq", "Focus", 0, 2, 1, 0 }, { "mix", "Mix", 0, 100, 0.1f, 50 } } },
         { Type::NoiseRed,"nr", "NOISE SUPPRESSOR", "NS", 0xffa8cc52, 236, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "ns", "Mix", 0, 100, 0.1f, 40 },
@@ -82,14 +99,15 @@ inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[8] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[9] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
                                            { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
                                            { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
                                            { "Chromatic", "Major", "Minor" },
                                            { "12 dB/oct", "24 dB/oct", "48 dB/oct" },
                                            { "Bell", "Low Shelf", "High Shelf", "Notch" },
-                                           { "Soft", "Hard", "Limit" } };
+                                           { "Soft", "Hard", "Limit" },
+                                           { "4:1", "8:1", "12:1", "20:1", "ALL" } };
     return T[engine];
 }
 

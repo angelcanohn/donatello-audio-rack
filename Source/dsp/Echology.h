@@ -19,6 +19,7 @@ public:
         const int apd[2][2] = { { 211, 379 }, { 263, 331 } };
         for (int c = 0; c < 2; ++c) for (int j = 0; j < 2; ++j) { const int d = (int) std::round (apd[c][j] * fs / 48000); ap[c][j].b.assign ((size_t) d, 0.f); ap[c][j].i = 0; }
         for (int e = 0; e < 3; ++e) { D[e] = (int) std::round (kE[e].t * fs); XF[e] = 1; tSec[e] = (float) kE[e].t; }
+        for (int e = 0; e < 3; ++e) { const Adv a = adv[(size_t) e]; adv[(size_t) e] = Adv(); adv[(size_t) e].modRate = -1; setAdvanced (e, a); }
         reset();
     }
     void reset()
@@ -26,11 +27,27 @@ public:
         for (auto& e : buf) for (auto& ch : e) std::fill (ch.begin(), ch.end(), 0.f);
         for (auto& c : ap) for (auto& a : c) std::fill (a.b.begin(), a.b.end(), 0.f);
         for (auto& e : flt) for (auto& b : e) b.reset();
+        for (auto& e : lx) for (auto& c : e) for (auto& b : c) b.reset(); modPh = { 0, 0, 0 }; lofiHold = {}; lofiCnt = {};
         w = 0; env = 0; v = { 0, 0, 0 }; dg = { 1, 1, 1 }; cv = { -1, -1, -1 };
     }
     void setAmount (int engine, float pct) { tg[(size_t) engine] = clampf (pct / 100.f, 0, 1); }
     void setTime (int engine, float seconds) { tSec[(size_t) engine] = clampf (seconds, 0.02f, 2.0f); }
     void setOn (bool o) { on = o; }
+    // AVANZADO por motor (estilo H-Delay). Por defecto: feedback automático y nada más → sonido idéntico al de siempre.
+    struct Adv { float fb = -1, modDepth = 0, modRate = 0.8f, analog = 0, lofi = 0, hpf = 20, lpf = 20000; bool operator!= (const Adv& o) const { return fb != o.fb || modDepth != o.modDepth || modRate != o.modRate || analog != o.analog || lofi != o.lofi || hpf != o.hpf || lpf != o.lpf; } };
+    void setAdvanced (int e, const Adv& a)
+    {
+        auto& A = adv[(size_t) e]; if (! (a != A)) return;
+        if (a.hpf != A.hpf && a.hpf > 20.5f) { const auto c = makeBiquad (BqType::HighPass, a.hpf, fs, 0.7071, 0); lx[e][0][0].c = lx[e][1][0].c = c; }
+        if ((a.lpf != A.lpf || a.lofi != A.lofi || a.analog != A.analog) && (a.lpf < 19900.f || a.lofi > 0 || a.analog > 0))
+        {   // un solo paso bajo en el lazo: el más cerrado entre LPF, LO-FI (hasta 2,5 kHz) y ANALOG (cinta, hasta 6 kHz)
+            double f = std::min ((double) a.lpf, fs * 0.45); if (a.lofi > 0) f = std::min (f, 9000.0 * std::pow (2500.0 / 9000.0, a.lofi / 100.0)); if (a.analog > 0) f = std::min (f, 16000.0 * std::pow (6000.0 / 16000.0, a.analog / 100.0));
+            const auto c = makeBiquad (BqType::LowPass, f, fs, 0.7071, 0); lx[e][0][1].c = lx[e][1][1].c = c;
+        }
+        if (a.modRate != A.modRate) modInc[e] = (float) (2 * kPi * clampf (a.modRate, 0.01f, 20) / fs);
+        A = a; loopFx[e] = A.hpf > 20.5f || A.lpf < 19900.f || A.lofi > 0 || A.analog > 0;
+    }
+    const Adv& getAdvanced (int e) const { return adv[(size_t) e]; }
     // LOW CUT / HIGH CUT del usuario sobre los ecos (el directo no se toca; en los extremos no actúan)
     void setCuts (float lcHz, float hcHz)
     {
@@ -59,20 +76,34 @@ public:
             float mx[3], fbk[3];
             for (int e = 0; e < 3; ++e)
             {
-                mx[e] = (float) kE[e].mix * std::pow (v[e], 1.25f); fbk[e] = (float) kE[e].fb * std::pow (v[e], 0.8f);
+                mx[e] = (float) kE[e].mix * std::pow (v[e], 1.25f); fbk[e] = adv[(size_t) e].fb < 0 ? (float) kE[e].fb * std::pow (v[e], 0.8f) : adv[(size_t) e].fb;
                 const float td = std::pow (10.f, (float) (-kE[e].duck * v[e] * act / 20)); dg[e] += (td - dg[e]) * (td < dg[e] ? gA : gR);
             }
-            auto rd = [&] (const std::vector<float>& b, int e) { const float x = b[(size_t) ((w - D[e] + N) % N)]; return XF[e] >= 1 ? x : x + (b[(size_t) ((w - NX[e] + N) % N)] - x) * XF[e]; };
+            float mo[3] = { 0, 0, 0 };   // MODULATION: desplazamiento del cabezal de lectura (hasta ±3 ms), chorus/cinta
+            for (int e = 0; e < 3; ++e) if (adv[(size_t) e].modDepth > 0) { modPh[e] += modInc[e]; if (modPh[e] > 6.2831853f) modPh[e] -= 6.2831853f; mo[e] = (1.f + std::sin (modPh[e])) * adv[(size_t) e].modDepth * 0.00015f * (float) fs; }
+            auto tap = [&] (const std::vector<float>& b, int d, float o) { if (o <= 0) return b[(size_t) ((w - d + N) % N)]; const float p = (float) d + o; const int i0 = (int) p; const float fr = p - (float) i0;
+                                                                      const float a0 = b[(size_t) ((w - i0 + 2 * N) % N)], a1 = b[(size_t) ((w - i0 - 1 + 2 * N) % N)]; return a0 + (a1 - a0) * fr; };
+            auto rd = [&] (const std::vector<float>& b, int e) { const float x = tap (b, D[e], mo[e]); return XF[e] >= 1 ? x : x + (tap (b, NX[e], mo[e]) - x) * XF[e]; };
+            // efectos dentro del lazo (cada repetición los acumula): HPF · LPF/LO-FI/ANALOG · saturación de cinta · reducción de bits
+            auto fx = [&] (int e, int ch, float x)
+            {
+                if (! loopFx[e]) return x; const auto& A = adv[(size_t) e];
+                if (A.hpf > 20.5f) x = lx[e][ch][0].process (x);
+                if (A.lpf < 19900.f || A.lofi > 0 || A.analog > 0) x = lx[e][ch][1].process (x);
+                if (A.analog > 0) { const float dr = 1 + A.analog * 0.03f; x = std::tanh (x * dr) / dr * (1 + A.analog * 0.004f); }
+                if (A.lofi > 0) { const float q = std::pow (2.f, 15.f - A.lofi * 0.09f); if (lofiCnt[e][ch]-- <= 0) { lofiHold[e][ch] = std::round (x * q) / q; lofiCnt[e][ch] = (int) (A.lofi * 0.03f); } x = lofiHold[e][ch]; }
+                return x;
+            };
             auto sat = [] (float x) { return x > 1.5f ? 1.f : x < -1.5f ? -1.f : x - x * x * x / 6.75f; };
             // 1) slapback
-            const float s0 = rd (buf[0][0], 0); buf[0][0][(size_t) w] = flt[0][1].process (flt[0][0].process (m));
+            const float s0 = rd (buf[0][0], 0); { float wv = flt[0][1].process (flt[0][0].process (m)); if (adv[0].fb > 0) wv = sat (wv + adv[0].fb * s0); buf[0][0][(size_t) w] = fx (0, 0, wv); }
             // 2) stereo ping-pong
             const float pl = rd (buf[1][0], 1), pr = rd (buf[1][1], 1);
-            buf[1][0][(size_t) w] = sat (flt[1][1].process (flt[1][0].process (m)) + fbk[1] * pr); buf[1][1][(size_t) w] = sat (fbk[1] * pl);
+            buf[1][0][(size_t) w] = fx (1, 0, sat (flt[1][1].process (flt[1][0].process (m)) + fbk[1] * pr)); buf[1][1][(size_t) w] = fx (1, 1, sat (fbk[1] * pl));
             // 3) long estéreo, low cut dentro del lazo
             const float ll = rd (buf[2][0], 2), lr = rd (buf[2][1], 2), hl = flt[2][2].process (ll), hr = flt[2][4].process (lr);
-            buf[2][0][(size_t) w] = sat (flt[2][1].process (flt[2][0].process (xl)) + fbk[2] * hl);
-            buf[2][1][(size_t) w] = sat (flt[2][5].process (flt[2][3].process (xr)) + fbk[2] * hr);
+            buf[2][0][(size_t) w] = fx (2, 0, sat (flt[2][1].process (flt[2][0].process (xl)) + fbk[2] * hl));
+            buf[2][1][(size_t) w] = fx (2, 1, sat (flt[2][5].process (flt[2][3].process (xr)) + fbk[2] * hr));
             w = w + 1 == N ? 0 : w + 1;
             for (int e = 0; e < 3; ++e) if (XF[e] < 1) { XF[e] += xs; if (XF[e] >= 1) { XF[e] = 1; D[e] = NX[e]; } }
             // difusión del slapback (distinta por canal)
@@ -93,6 +124,8 @@ private:
     std::array<float, 3> tg { 0.3f, 0.25f, 0.2f }, v {}, dg { 1, 1, 1 }, cv { -1, -1, -1 }, XF { 1, 1, 1 }, tSec {};
     std::array<int, 3> D {}, NX {};
     std::array<std::array<std::vector<float>, 2>, 3> buf; std::array<std::array<AP, 2>, 2> ap;
+    std::array<Adv, 3> adv {}; std::array<std::array<std::array<Biquad, 2>, 2>, 3> lx; bool loopFx[3] { false, false, false }; std::array<float, 3> modPh {}; float modInc[3] { 0, 0, 0 };
+    std::array<std::array<float, 2>, 3> lofiHold {}; std::array<std::array<int, 2>, 3> lofiCnt {};
     std::array<std::array<Biquad, 6>, 3> flt; std::array<std::array<Biquad, 2>, 2> ucut; float lcF = 20, hcF = 20000;   // por motor: [hp,hs] envío L, [hp] lazo L, [hp,hs] envío R (long), [hp] lazo R
 };
 
