@@ -7,6 +7,7 @@
 #include "../Source/dsp/QuadBlend.h"
 #include "../Source/dsp/InputOutput.h"
 #include "../Source/dsp/Echology.h"
+#include "../Source/dsp/SweetAir.h"
 #include "../Source/dsp/TripleSpace.h"
 #include "../Source/dsp/Preamp1073.h"
 #include "../Source/dsp/Exciter.h"
@@ -430,6 +431,23 @@ int main()
         auto wetE = [&] (bool td) { Echology e; e.prepare (FS); e.setAmount (2, 100); e.setGlobal (false, td, 100, 1); auto L = loud, R = loud; runBlocks (e, L, R); double s2 = 0; for (size_t i = (size_t) FS; i < L.size(); ++i) { const double d = L[i] - loud[i]; s2 += d * d; } return 10 * std::log10 (s2 + 1e-30); };
         const double a0 = wetE (false), a1 = wetE (true);
         CHECK (a1 < a0 - 10, "Delay DUCKING total 100%%: ecos %+.1f dB mientras suena la voz", a1 - a0);
+    }
+
+    {   // SWEET AIR: realce dinámico sin distorsión
+        auto run = [&] (float air, float pres, float mixP, float freq, float amp, bool on = true) { SweetAir a; a.prepare (FS); a.set (on, air, pres, mixP); std::vector<float> L ((size_t) FS * 2), R; for (size_t i = 0; i < L.size(); ++i) L[i] = amp * (float) std::sin (2 * kPi * freq * i / FS); R = L; auto L0 = L; runBlocks (a, L, R); return std::make_pair (L0, L); };
+        auto gainDb = [&] (const std::pair<std::vector<float>, std::vector<float>>& r) { double a = 0, b = 0; for (size_t i = (size_t) FS; i < r.first.size(); ++i) { a += (double) r.first[i] * r.first[i]; b += (double) r.second[i] * r.second[i]; } return 10 * std::log10 (b / a); };
+        { auto r = run (0, 0, 100, 3000, 0.1f); double d = 0; for (size_t i = 0; i < r.first.size(); ++i) d = std::max (d, (double) std::fabs (r.first[i] - r.second[i])); CHECK (d == 0, "Sweet Air AIR y PRESENCE a 0: intacto (dif %g)", d); }
+        { auto r = run (100, 100, 100, 3000, 0.1f, false); double d = 0; for (size_t i = 0; i < r.first.size(); ++i) d = std::max (d, (double) std::fabs (r.first[i] - r.second[i])); CHECK (d == 0, "Sweet Air apagado: intacto (dif %g)", d); }
+        const double qA = gainDb (run (100, 0, 100, 12000, 0.003f)), lA = gainDb (run (100, 0, 100, 12000, 0.3f));
+        CHECK (qA > 5 && qA > lA + 4, "Sweet Air AIR dinámico en 12 kHz: detalle suave %+.1f dB, nivel fuerte %+.1f dB", qA, lA);
+        const double qP = gainDb (run (0, 100, 100, 3200, 0.004f)), lP = gainDb (run (0, 100, 100, 3200, 0.3f));
+        CHECK (qP > 4 && qP > lP + 3, "Sweet Air PRESENCE dinámico en 3,2 kHz: suave %+.1f dB, fuerte %+.1f dB", qP, lP);
+        const double low = gainDb (run (100, 100, 100, 200, 0.1f)); CHECK (std::fabs (low) < 0.3, "Sweet Air no toca los graves (200 Hz %+.2f dB)", low);
+        // sin armónicos: un seno de 3 kHz fuerte sale sin 2.º ni 3.º armónico
+        auto gz = [&] (const std::vector<float>& x, double f) { double s1 = 0, s2 = 0; const double w = 2 * kPi * f / FS, cw = 2 * std::cos (w); for (size_t i = (size_t) FS; i < x.size(); ++i) { const double s0 = x[i] + cw * s1 - s2; s2 = s1; s1 = s0; } return std::sqrt (s1 * s1 + s2 * s2 - cw * s1 * s2); };
+        { auto r = run (100, 100, 100, 3000, 0.25f); const double f1 = gz (r.second, 3000), h2 = gz (r.second, 6000), h3 = gz (r.second, 9000); const double t = 20 * std::log10 (std::max (h2, h3) / f1);
+          CHECK (t < -90, "Sweet Air sin armónicos añadidos (2.º/3.º: %.0f dB)", t); }
+        { SweetAir a; a.prepare (FS); a.set (true, 100, 100, 100); auto n = noise ((size_t) FS * 4, 0.7f), N2 = n; runBlocks (a, n, N2); float m = 0; bool fin = true; for (auto v : n) { m = std::max (m, std::fabs (v)); fin &= std::isfinite (v); } CHECK (fin && m < 2.f, "Sweet Air estable con ruido fuerte (pico %.2f)", m); }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

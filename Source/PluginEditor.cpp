@@ -135,6 +135,7 @@ static void icon (G& g, Type t, R r, C c)
         case Type::Dual: p.addCentredArc (ct.x, ct.y + s * 0.25f, s * 0.5f, s * 0.5f, 0, -1.6f, 1.6f, true); p.closeSubPath(); g.strokePath (p, st); { juce::Path n; n.startNewSubPath (ct.x, ct.y + s * 0.25f); n.lineTo (ct.x + s * 0.25f, ct.y - s * 0.05f); g.strokePath (n, st); } break;
         case Type::Silk: g.fillEllipse (ct.x - 2.5f, ct.y - 2.5f, 5, 5); for (int k = 1; k <= 2; ++k) { juce::Path a; const float rr = (float) k * s * 0.24f; a.addCentredArc (ct.x, ct.y, rr, rr, 0, 0.6f, 2.5f, true); juce::Path b; b.addCentredArc (ct.x, ct.y, rr, rr, 0, -2.5f, -0.6f, true); g.strokePath (a, st); g.strokePath (b, st); } break;
         case Type::Triple: for (int k = 1; k <= 3; ++k) { const float rr = (float) k * s * 0.16f; g.drawEllipse (ct.x - rr, ct.y - rr, rr * 2, rr * 2, 1.8f); } break;
+        case Type::SweetAir: { for (int k = 0; k < 3; ++k) { juce::Path a; const float yy = ct.y - s * 0.25f + (float) k * s * 0.25f; a.startNewSubPath (r.getX(), yy); a.cubicTo (r.getX() + s * 0.3f, yy - s * 0.18f, r.getX() + s * 0.6f, yy + s * 0.18f, r.getRight(), yy - s * 0.05f); g.strokePath (a, st); } break; }
         case Type::Echo: case Type::Exciter: g.drawEllipse (ct.x - s * 0.55f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); g.drawEllipse (ct.x - s * 0.1f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); break;
         case Type::Output: p.startNewSubPath (r.getX(), ct.y - s * 0.18f); p.lineTo (r.getX() + s * 0.25f, ct.y - s * 0.18f); p.lineTo (r.getX() + s * 0.55f, r.getY()); p.lineTo (r.getX() + s * 0.55f, r.getBottom()); p.lineTo (r.getX() + s * 0.25f, ct.y + s * 0.18f); p.lineTo (r.getX(), ct.y + s * 0.18f); p.closeSubPath(); g.strokePath (p, st);
             for (int k = 1; k <= 2; ++k) { juce::Path a; const float rr = (float) k * s * 0.2f; a.addCentredArc (r.getX() + s * 0.6f, ct.y, rr, rr, 0, 0.5f, 2.6f, true); g.strokePath (a, st); } break;
@@ -196,6 +197,18 @@ static void art (G& g, Type t, R r, C c, float tm)
         }
         case Type::Echo:
         { for (int k = 0; k < 7; ++k) { const float x = r.getX() + r.getWidth() * (0.15f + (float) k * 0.12f), a = std::pow (0.72f, (float) k), h = r.getHeight() * 0.8f * a; for (int d = 0; d < 6; ++d) { const float y = ct.y - h / 2 + h * (float) d / 6; g.setColour (c.withAlpha (0.25f + 0.7f * a)); g.fillRoundedRectangle (x, y, 3, h / 6 - 3, 1.5f); } } break; }
+        case Type::SweetAir:
+        {   // cintas de seda que suben y destellos suaves (aire)
+            for (int k = 0; k < 4; ++k)
+            {
+                juce::Path w; const float off = (float) k * r.getHeight() * 0.09f;
+                for (int j = 0; j <= 80; ++j) { const float u = (float) j / 80, y = r.getBottom() - r.getHeight() * (0.2f + 0.55f * u) - off + std::sin (u * 7 + (float) k) * r.getHeight() * 0.06f; j ? w.lineTo (r.getX() + u * r.getWidth(), y) : w.startNewSubPath (r.getX(), y); }
+                glowLine (g, w, (k % 2 ? C (0xffc8b6ff) : c).withAlpha (0.45f + 0.15f * (float) k), 1.4f);
+            }
+            for (int k = 0; k < 7; ++k) { const float x = r.getX() + r.getWidth() * (0.55f + 0.4f * std::fmod ((float) k * 0.37f, 1.f)), y = r.getY() + r.getHeight() * (0.15f + 0.5f * std::fmod ((float) k * 0.61f, 1.f)), sz = 2.f + (float) (k % 3) * 1.5f;
+                g.setColour (juce::Colours::white.withAlpha (0.5f + 0.4f * std::sin (tm * 2 + (float) k))); g.drawLine (x - sz, y, x + sz, y, 1.1f); g.drawLine (x, y - sz, x, y + sz, 1.1f); }
+            break;
+        }
         case Type::Exciter:
         {
             const auto b = r.withSizeKeepingCentre (r.getHeight() * 0.48f, r.getHeight() * 0.9f);
@@ -264,9 +277,9 @@ static void art (G& g, Type t, R r, C c, float tm)
         default: break;
     }
 }
-static const char* category (Type t) { switch (t) { case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
-static C tileColour (Type t) { switch (t) { case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
+static const char* category (Type t) { switch (t) { case Type::SweetAir: return "AIR"; case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
+static const char* subtitle (Type t) { switch (t) { case Type::SweetAir: return "Dynamic Air"; case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
+static C tileColour (Type t) { switch (t) { case Type::SweetAir: return C (0xff9fd4ff); case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
 }
 
 class ModulePicker : public juce::Component, private juce::Timer
@@ -297,16 +310,16 @@ public:
             { "AFINACIÓN",         Type::PitchFix, { Type::PitchFix, Type::HardTune } },
             { "TONO Y LIMPIEZA",   Type::Sweet,    { Type::Sweet, Type::Silk, Type::NoiseRed } },
             { "DINÁMICA",          Type::Limiter,  { Type::Dual, Type::Quad, Type::Limiter } },
-            { "ESPACIO Y COLOR",   Type::Triple,   { Type::Triple, Type::Echo, Type::Doubler, Type::Exciter } } };
+            { "ESPACIO Y COLOR",   Type::Triple,   { Type::Triple, Type::Echo, Type::Doubler, Type::SweetAir } } };
         return S;
     }
     // título = lo que hace (grande) · subtítulo = nombre del módulo
     static juce::String role (Type t) { switch (t) { case Type::PitchFix: return "AFINADOR"; case Type::HardTune: return "AUTOTUNE"; case Type::Sweet: return "ECUALIZADOR"; case Type::Silk: return "DE-ESSER";
         case Type::NoiseRed: return "SUPRESOR DE RUIDO"; case Type::Dual: return "COMPRESOR"; case Type::Quad: return juce::String::fromUTF8 ("COMPRESIÓN PARALELA"); case Type::Limiter: return "LIMITADOR";
-        case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Doubler: return "DOBLADOR"; case Type::Exciter: return juce::String::fromUTF8 ("SATURACIÓN"); default: return info (t).name; } }
+        case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Doubler: return "DOBLADOR"; case Type::SweetAir: return "AIRE Y PRESENCIA"; case Type::Exciter: return juce::String::fromUTF8 ("SATURACIÓN"); default: return info (t).name; } }
     static juce::String detail (Type t) { switch (t) { case Type::PitchFix: return juce::String::fromUTF8 ("Pitch Fix · natural"); case Type::HardTune: return juce::String::fromUTF8 ("Urban Tune · duro / urbano"); case Type::Sweet: return juce::String::fromUTF8 ("Sweet Trick · EQ + analizador"); case Type::Silk: return juce::String::fromUTF8 ("Silk · controla las «s»");
         case Type::NoiseRed: return juce::String::fromUTF8 ("Noise Suppressor · quita ruido de fondo"); case Type::Dual: return juce::String::fromUTF8 ("Dual Comp · FET / Opto"); case Type::Quad: return juce::String::fromUTF8 ("Quad Blend · 4 compresores"); case Type::Limiter: return juce::String::fromUTF8 ("Limiter · techo de picos");
-        case Type::Triple: return juce::String::fromUTF8 ("Triple Space · room, plate, hall"); case Type::Echo: return juce::String::fromUTF8 ("Echology · multi delay"); case Type::Doubler: return juce::String::fromUTF8 ("Analog Doubler · cinta ADT"); case Type::Exciter: return juce::String::fromUTF8 ("Harmonics · color analógico"); default: return juce::String::fromUTF8 (""); } }
+        case Type::Triple: return juce::String::fromUTF8 ("Triple Space · room, plate, hall"); case Type::Echo: return juce::String::fromUTF8 ("Echology · multi delay"); case Type::Doubler: return juce::String::fromUTF8 ("Analog Doubler · cinta ADT"); case Type::SweetAir: return juce::String::fromUTF8 ("Sweet Air · voz abierta, sin distorsión"); case Type::Exciter: return juce::String::fromUTF8 ("Harmonics · color analógico"); default: return juce::String::fromUTF8 (""); } }
     bool matches (Type t) const
     {
         const auto q = search.getText().trim().toLowerCase(); if (q.isEmpty()) return true;

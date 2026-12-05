@@ -11,6 +11,7 @@
 #include "dsp/InputOutput.h"
 #include "dsp/Preamp1073.h"
 #include "dsp/Exciter.h"
+#include "dsp/SweetAir.h"
 #include "dsp/NoiseReduction.h"
 #include "dsp/PitchFix.h"
 #include "dsp/QuadBlend.h"
@@ -102,7 +103,8 @@ private:
     dn::Preamp1073 pre[rack::kInstances]; dn::Exciter hx[rack::kInstances]; dn::NoiseReduction nr[rack::kInstances];
 public:
     dn::PitchFix pf[rack::kInstances], ht[rack::kInstances];   // ht = URBAN TUNE (modo duro)
-    std::atomic<float> grLim[rack::kInstances] {};
+    std::atomic<float> grLim[rack::kInstances] {}, saAir[rack::kInstances] {}, saPres[rack::kInstances] {};   // SWEET AIR: dB que levanta cada banda ahora
+    dn::SweetAir air[rack::kInstances];
     std::atomic<float> outGR { 0 }, clipL { 0 }, clipR { 0 };   // clipL/R: nivel en el clipper (antes del GAIN de OUTPUT)   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)
     std::atomic<float> duckGR[rack::kInstances] {};   // TRIPLE SPACE: reducción actual de la reverb por DUCK (dB)
 private:

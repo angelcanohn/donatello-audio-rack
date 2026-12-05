@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -104,12 +104,15 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Doubler, "ad", "ANALOG DOUBLER", "TAPE ADT", 0xff34d399, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "mix", "Mix", 0, 100, 0.1f, 50 }, { "width", "Width", 0, 100, 0.1f, 70 }, { "time", "Timing", 5, 60, 0.1f, 24, 0.6f }, { "drift", "Drift", 0, 100, 0.1f, 35 },
             { "speed", "Speed", 0, 100, 0.1f, 30 }, { "warm", "Warmth", 0, 100, 0.1f, 30 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        // SWEET AIR: voz abierta y detallada por realce dinámico (sin saturación ni armónicos). Reemplaza a HARMONICS en el menú.
+        { Type::SweetAir, "sa", "SWEET AIR", "DYNAMIC AIR", 0xff9fd4ff, 280, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "air", "Air", 0, 100, 0.1f, 40 }, { "pres", "Presence", 0, 100, 0.1f, 30 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::Exciter, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {

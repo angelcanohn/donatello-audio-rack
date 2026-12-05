@@ -157,6 +157,7 @@ public:
             case Type::Output:   return { { w - 62, 334, 48, 48 } };
             case Type::HardTune: return { { w - 76, 46, 50, 50 } };
             case Type::Doubler:  return { { 10, 228, 48, 48 } };
+            case Type::SweetAir: return { { 10, 300, 44, 44 } };
             default:             return {};
         }
     }
@@ -177,6 +178,7 @@ public:
             case Type::Output:   return sk == 1 ? V { "cat" } : sk == 2 ? V { "bolt" } : V { "skulls" };
             case Type::HardTune: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "skullhp" } : V { "helmet" };
             case Type::Doubler:  return sk == 1 ? V { "panda" } : sk == 2 ? V { "cassette" } : V { "skulls" };
+            case Type::SweetAir: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "helmet" };
             default:             return {};
         }
     }
@@ -725,6 +727,61 @@ private:
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0; juce::Slider* cutK[2] {};
 };
 
+
+// ---------------------------------------------------------------- SWEET AIR
+class SweetAirCard : public ModuleCard
+{
+public:
+    // AIR y PRESENCE grandes · MIX abajo · la curva muestra qué zona se abre y cuánto está levantando cada banda ahora
+    SweetAirCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "air", col, pctFmt); knob (knobs, atts, "pres", juce::Colour (0xffc8b6ff), pctFmt); knob (knobs, atts, "mix", col, pctFmt);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("AIR: brillo sedoso arriba de 9 kHz. Sube los detalles suaves, no las «s» fuertes"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("PRESENCE: claridad alrededor de 3 kHz, sin volverse estridente"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: cuánto del realce paralelo se suma a la voz"));
+    }
+    void layout() override
+    {
+        const int w = getWidth() / 2, big = juce::jmin (112, w - 24);
+        knobs[0]->setBounds (w / 2 - big / 2 + 4, 108, big, big); knobs[1]->setBounds (w + w / 2 - big / 2 - 4, 108, big, big);
+        knobs[2]->setBounds (getWidth() / 2 - 36, 252, 72, 72);
+    }
+    void tick() override
+    {
+        const float a = proc.saAir[slot.inst].exchange (0), b = proc.saPres[slot.inst].exchange (0);
+        ba = a > ba ? a : std::max (a, ba - 0.25f); bp = b > bp ? b : std::max (b, bp - 0.25f); repaint (graphArea().expanded (4).toNearestInt());
+    }
+    juce::Rectangle<float> graphArea() const { return { 14, 352, (float) getWidth() - 28, (float) getHeight() - 412 }; }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        const int w = getWidth() / 2;
+        label (g, "AIR", { 0, knobs[0]->getBottom() + 2, w, 20 }, 15); label (g, "PRESENCE", { w, knobs[1]->getBottom() + 2, w, 20 }, 15);
+        label (g, "MIX", { 0, knobs[2]->getBottom() - 2, getWidth(), 18 }, 13);
+        const auto r = graphArea(); if (r.getHeight() < 30) return;
+        g.setColour (juce::Colour (0xff08090b).withAlpha (0.55f)); g.fillRoundedRectangle (r, 8); g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (r, 8, 1);
+        // curva: realce máximo posible (tenue) y realce de ahora (con brillo)
+        const double fs = 48000; const auto bpC = dn::makeBiquad (dn::BqType::BandPass, 3200, fs, 0.8, 0); const auto hpC = dn::makeBiquad (dn::BqType::HighPass, 9000, fs, 0.6, 0);
+        auto val = [&] (const char* id) { auto* q = proc.param (slot.type, slot.inst, id); return q->convertFrom0to1 (q->getValue()) / 100.0; };
+        const double m = isOn() ? val ("mix") : 0.0, kA = val ("air") * 1.8 * m, kP = val ("pres") * 1.2 * m;
+        const double nowA = std::pow (10.0, ba / 20) - 1, nowP = std::pow (10.0, bp / 20) - 1;
+        auto xOf = [&] (double f) { return r.getX() + 6 + (r.getWidth() - 12) * (float) (std::log (f / 200) / std::log (100.0)); };
+        auto yOf = [&] (double db) { return r.getBottom() - 14 - (r.getHeight() - 22) * (float) juce::jlimit (0.0, 1.0, db / 10); };
+        auto curve = [&] (double a, double p) { juce::Path c; for (int i = 0; i <= 120; ++i) { const double f = 200 * std::pow (100.0, i / 120.0); const double mb = std::sqrt (std::pow (10, dn::biquadMagDb (bpC, f, fs) / 10)), ma = std::sqrt (std::pow (10, dn::biquadMagDb (hpC, f, fs) / 10));
+            const double db = 20 * std::log10 (1 + p * mb + a * ma); const float x = xOf (f), y = yOf (db); i ? c.lineTo (x, y) : c.startNewSubPath (x, y); } return c; };
+        { const float dash[2] = { 4, 3 }; juce::Path d; juce::PathStrokeType (1.2f).createDashedStroke (d, curve (kA, kP), dash, 2); g.setColour (juce::Colours::white.withAlpha (0.3f)); g.fillPath (d); }
+        auto now = curve (std::min (kA, nowA), std::min (kP, nowP)); juce::Path f = now; f.lineTo (r.getRight() - 6, yOf (0)); f.lineTo (r.getX() + 6, yOf (0)); f.closeSubPath();
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffc8b6ff).withAlpha (0.25f), xOf (3200), 0, col.withAlpha (0.3f), xOf (14000), 0, false)); g.fillPath (f);
+        glowStroke (g, now, col, 2.f, 10);
+        g.setFont (font (9.5f)); g.setColour (ui::dim()); for (auto [fq, t] : { std::pair<double, const char*> { 1000, "1k" }, { 3000, "3k" }, { 10000, "10k" } }) g.drawText (t, juce::Rectangle<float> (xOf (fq) - 14, r.getBottom() - 13, 28, 12), juce::Justification::centred);
+        g.setColour (ui::text().withAlpha (0.8f)); g.setFont (font (10.5f));
+        g.drawText ("+" + juce::String (bp, 1) + " dB", juce::Rectangle<float> (xOf (3200) - 30, r.getY() + 4, 60, 13), juce::Justification::centred);
+        g.drawText ("+" + juce::String (ba, 1) + " dB", juce::Rectangle<float> (xOf (12000) - 30, r.getY() + 4, 60, 13), juce::Justification::centred);
+    }
+private:
+    float ba = 0, bp = 0;
+};
 
 // ---------------------------------------------------------------- PREAMP 1073
 class PreampCard : public ModuleCard
@@ -1412,6 +1469,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::Limiter: return std::make_unique<LimiterCard> (p, s, pos);
         case Type::HardTune: return std::make_unique<UrbanCard> (p, s, pos);
         case Type::Doubler:  return std::make_unique<DoublerCard> (p, s, pos);
+        case Type::SweetAir: return std::make_unique<SweetAirCard> (p, s, pos);
         default: return nullptr;
     }
 }

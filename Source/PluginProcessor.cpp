@@ -117,7 +117,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     input.prepare (sr); output.prepare (sr);
     for (int i = 0; i < kInstances; ++i)
     {
-        pre[i].prepare (sr); hx[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
+        pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
     }
@@ -194,6 +194,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Preamp: pre[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4)); pre[i].process (L, R, n); break;
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
+        case Type::SweetAir: { air[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); air[i].process (L, R, n); const float a = air[i].getAirBoostDb(), b = air[i].getPresenceBoostDb(); if (a > saAir[i].load()) saAir[i] = a; if (b > saPres[i].load()) saPres[i] = b; break; }
         case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
         case Type::Sweet:
             if (sweetWatch.load() == i) sweetPreFifo[i].push (L, R, n);
