@@ -404,7 +404,7 @@ public:
     }
     void tick() override
     {
-        const bool cOn = clipB.getToggleState(); const float a = cOn ? proc.clipL.load() : proc.outL.load(), b = cOn ? proc.clipR.load() : proc.outR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
+        const float a = proc.clipL.load(), b = proc.clipR.load();   // las barras = lo que entra al OUTPUT (antes del GAIN), con o sin clipper · la salida final va en SALIDA ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
         const float o = std::max (proc.outL.load(), proc.outR.load()); outPk = o > outPk ? o : outPk * 0.95f;
         const float gq = proc.outGR.exchange (0.f); gr = gq > gr ? gq : gr * 0.88f;
         const int md = juce::roundToInt (proc.param (slot.type, slot.inst, "cmode")->convertFrom0to1 (proc.param (slot.type, slot.inst, "cmode")->getValue()));
@@ -441,6 +441,7 @@ public:
         }
         // el medidor muestra lo que entra al GAIN (mismo punto que la línea roja); la salida final, en número
         g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("SALIDA", getWidth() - 70, m.getBottom() - 28, 60, 12, juce::Justification::centredRight);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("ENTRADA", m.getX() - 4, m.getY() - 15, 60, 12, juce::Justification::centredLeft);
         g.setColour (ui::text().withAlpha (0.9f)); g.setFont (font (11.5f)); g.drawText (juce::String (juce::Decibels::gainToDecibels (outPk, -60.f), 1) + " dB", getWidth() - 74, m.getBottom() - 15, 64, 14, juce::Justification::centredRight);
         g.setFont (font (11)); g.setColour (ui::dim());
         for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
