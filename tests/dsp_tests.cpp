@@ -145,6 +145,14 @@ int main()
         const double tg3 = 20 * std::log10 (goertzel (L, v0 + D, v0 + D + 18000, 660) / goertzel (L0, v0, v0 + 18000, 660));
         const double on2 = rms (L, 24000 * 13 + D, 24000 * 13 + D + 480) - rms (L0, 24000 * 13, 24000 * 13 + 480);   // primeros 10 ms de la palabra
         CHECK (red < -15 && std::fabs (tg) < 1 && std::fabs (tg3) < 1 && on2 > -3, "NS: ruido en pausas %.1f dB · voz 220 Hz %+.2f dB · 660 Hz %+.2f dB · inicio de palabra %+.1f dB", red, tg, tg3, on2);
+        {   // nota sostenida de 4 s (con vibrato) sobre ruido: la voz no debe bajar a mitad de la nota
+            const size_t T2 = 48000 * 7; std::vector<float> A (T2); double ph = 0;
+            for (size_t i = 0; i < T2; ++i) { const double t = i / FS; ph += 2 * kPi * 220 * (1 + 0.01 * std::sin (2 * kPi * 5.5 * t)) / FS; double tone = 0; for (int h = 1; h <= 12; ++h) tone += std::sin (h * ph) / h;
+              A[i] = Gs (rng) * 0.00316f + (t > 2 && t < 6 ? 0.06f * (float) tone : 0.f); }
+            auto B = A, A0 = A; NoiseReduction n2; n2.prepare (FS); n2.set (true, 100); runBlocks (n2, A, B);
+            double worst = 0; for (size_t s0 = 48000 * 2 + 12000; s0 + 12000 <= 48000 * 6; s0 += 12000) worst = std::min (worst, rms (A, s0 + D, s0 + D + 12000) - rms (A0, s0, s0 + 12000));
+            CHECK (worst > -0.5, "NS: nota sostenida de 4 s sin bajones (peor tramo %+.2f dB)", worst);
+        }
         NoiseReduction z; z.prepare (FS); z.set (true, 0); auto A = noise (24000, .2f), B = A, A0 = A; runBlocks (z, A, B); double d = 0; for (size_t i = (size_t) D; i < A.size(); ++i) d = std::max (d, (double) std::fabs (A[i] - A0[i - (size_t) D])); CHECK (d == 0, "NS 0%% = retardo exacto (dif %g)", d);
     }
     // ---------- LIMITER (techo exacto, lookahead)

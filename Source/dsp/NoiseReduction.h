@@ -1,5 +1,6 @@
 // NOISE SUPPRESSOR — supresor de ruido de una sola perilla (estilo "NS"):
-//  · mide solo el ruido de fondo en 32 bandas (estadística de mínimos, se adapta en ~1–2 s, sin "aprender" a mano)
+//  · mide solo el ruido de fondo en 32 bandas (estadística de mínimos, se adapta en ~1–2 s, sin "aprender" a mano;
+//    las notas sostenidas largas no cuentan como ruido: así no se baja la voz a mitad de una nota)
 //  · cada banda actúa como un expansor suave: si en esa banda hay poco más que ruido, baja; si hay voz, queda intacta
 //  · no hay compuerta de banda ancha: nunca silencia la voz, solo baja el ruido que queda entre y debajo de ella
 //  · ganancias suavizadas en tiempo (abre al instante, cierra en ~120 ms) y en frecuencia: sin "ruido musical"
@@ -16,6 +17,7 @@ namespace dn {
 class NoiseReduction
 {
 public:
+    static inline float kBias = 2.0f;
     static constexpr int N = 1024, H = 256, B = N / 2 + 1, NB = 32, U = 8;
     static int latency() { return N; }
 
@@ -31,13 +33,15 @@ public:
         for (int k = 0; k < B; ++k) { int b = 0; while (b < NB - 1 && k >= edge[(size_t) b + 1]) ++b; bandOf[(size_t) k] = b; }
         subLen = std::max (4, (int) std::lround (0.2 * fs / H));
         relK = 1.f - std::exp (-(float) H / (0.12f * (float) fs));
+        upSlow = std::pow (10.f, 1.5f * (float) H / (float) fs / 10.f);   // +1.5 dB/s como máximo
+        hiMax = (int) std::lround (3.0 * fs / H);
         mixS.setTime (0.05, fs); reset();
     }
     void reset()
     {
         for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) in[c][i] = out[c][i] = dl[c][i] = 0;
         pos = dpos = hop = 0; frames = 0; subCount = ru = 0; mixS.v = 0;
-        for (int b = 0; b < NB; ++b) { smooth[b] = 0; curMin[b] = 1e30f; noise[b] = 0; gB[b] = 1; for (int u = 0; u < U; ++u) ring[u][b] = 1e30f; }
+        for (int b = 0; b < NB; ++b) { hiN[b] = 0; smooth[b] = sN[b] = 0; curMin[b] = 1e30f; noise[b] = 0; gB[b] = 1; for (int u = 0; u < U; ++u) ring[u][b] = 1e30f; }
     }
     void set (bool on_, float amountPct) { on = on_; amt = clampf (amountPct / 100.f, 0, 1); }
     float getReductionDb() const { return redDb; }   // reducción media aplicada ahora (≤ 0)
@@ -76,9 +80,14 @@ private:
         {
             const float w = (float) (edge[(size_t) b + 1] - edge[(size_t) b]), p = P[b] / w;
             smooth[b] = frames < 3 ? p : 0.7f * smooth[b] + 0.3f * p;
-            if (smooth[b] > 1e-14f) curMin[b] = std::min (curMin[b], smooth[b]);     // el silencio digital no cuenta como ruido
+            sN[b] = frames < 3 ? p : 0.9f * sN[b] + 0.1f * p;                    // versión más lenta solo para medir el ruido (mínimos sin caídas sueltas)
+            if (frames > N / H && sN[b] > 1e-14f) curMin[b] = std::min (curMin[b], sN[b]);     // el silencio digital no cuenta como ruido
             float mn = curMin[b]; for (int u = 0; u < U; ++u) mn = std::min (mn, ring[u][b]);
-            noise[b] = mn > 1e29f ? 0.f : mn * 2.f;
+            {   // el ruido baja al instante; sube rápido solo si el mínimo nuevo se parece al ruido (≤ +6 dB);
+                // si el "mínimo" es mucho más alto (una nota sostenida larga), sube muy lento: la voz nunca se toma por ruido
+                const float tg = mn > 1e29f ? 0.f : mn * kBias;
+                if (noise[b] <= 0 || tg <= noise[b] * 4.f || ++hiN[b] > hiMax) { noise[b] = tg; hiN[b] = 0; } else noise[b] *= upSlow;   // alto más de ~3 s seguidos (≈4,6 s con la ventana): es ruido nuevo de verdad
+            }
             float g = 1;
             if (noise[b] > 0)
             {
@@ -102,10 +111,10 @@ private:
 
     double fs = 48000; FFT fft; std::vector<float> win; std::complex<float> X[2][N];
     std::array<int, NB + 1> edge {}; std::array<int, B> bandOf {};
-    float smooth[NB] {}, curMin[NB] {}, noise[NB] {}, gB[NB] {}, ring[U][NB] {};
+    float smooth[NB] {}, sN[NB] {}, curMin[NB] {}, noise[NB] {}, gB[NB] {}, ring[U][NB] {};
     float in[2][N] {}, out[2][N] {}, dl[2][N] {};
-    int pos = 0, dpos = 0, hop = 0, subLen = 37, subCount = 0, ru = 0; long frames = 0;
-    bool on = true; float amt = 0.5f, relK = 0.1f, redDb = 0; Smooth mixS;
+    int hiN[NB] {}, hiMax = 560; int pos = 0, dpos = 0, hop = 0, subLen = 37, subCount = 0, ru = 0; long frames = 0;
+    bool on = true; float amt = 0.5f, relK = 0.1f, upSlow = 1.f, redDb = 0; Smooth mixS;
 };
 
 } // namespace dn
