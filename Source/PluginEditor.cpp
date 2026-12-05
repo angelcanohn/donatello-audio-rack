@@ -485,6 +485,7 @@ void RackRoot::rebuild()
     const int kTop = RackContent::kTop, h = view.getHeight() - 14 - kTop;
     content->pin ({ 8, view.getY() + kTop, info (Type::Input).width, h }, { getWidth() - info (Type::Output).width - 8, view.getY() + kTop, info (Type::Output).width, h });
     if (picker) picker->toFront (true); if (eqWin) eqWin->toFront (true);
+    if (onIdealWidth) onIdealWidth (8 + info (Type::Input).width + 4 + content->getWidth() + info (Type::Output).width + 12);
     repaint();
 }
 
@@ -523,7 +524,7 @@ void RackRoot::presetMenu()
 {
     juce::PopupMenu m; m.addItem (1, "Guardar preset"); m.addItem (2, juce::String::fromUTF8 ("Guardar como…")); m.addItem (3, "Eliminar este preset", proc.currentPreset != "Default");
     m.addSeparator(); m.addItem (4, "Restablecer rack (solo INPUT)"); m.addItem (5, "Abrir carpeta de presets");
-    juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
+    juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); sz.addSeparator(); sz.addItem (200, juce::String::fromUTF8 ("Ajustar tamaño automáticamente (ver todos los módulos)"), true, fitOn); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
     juce::PopupMenu sk; sk.addItem (300, juce::String::fromUTF8 ("Clásico"), true, skin == 0); sk.addItem (301, "Kawaii", true, skin == 1); sk.addItem (302, "Rock", true, skin == 2); sk.addItem (303, juce::String::fromUTF8 ("Épico"), true, skin == 3); m.addSubMenu ("Skin", sk);
     m.addSeparator(); m.addItem (6, "www.angelcano.com");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [this] (int r)
@@ -541,6 +542,7 @@ void RackRoot::presetMenu()
         else if (r == 5) proc.presetFolder().startAsProcess();
         else if (r == 6) juce::URL ("https://www.angelcano.com").launchInDefaultBrowser();
         else if (r >= 300) setSkin (r - 300, true);
+        else if (r == 200) { if (onFitToggle) onFitToggle(); }
         else if (r > 100 && onScale) onScale ((float) (r - 100) / 100.f);
     });
 }

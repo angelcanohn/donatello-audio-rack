@@ -13,6 +13,8 @@ public:
     ~RackRoot() override;
     std::function<void (float)> onScale;   // tamaño de la ventana (0,6 – 1,5)
     std::function<void (int)> onWantWidth;   // pide a la ventana un ancho mínimo (en unidades de diseño); 0 = volver al ancho anterior
+    std::function<void (int)> onIdealWidth;  // ancho (en unidades de diseño) para ver TODOS los módulos sin desplazar
+    std::function<void()> onFitToggle; bool fitOn = true;   // «Ajustar tamaño automáticamente»
     void paint (juce::Graphics&) override;
     void resized() override;
     void handleCommandMessage (int) override { rebuild(); refreshPresets(); }
@@ -74,20 +76,39 @@ public:
         addAndMakeVisible (root);
         root.onWantWidth = [this] (int w)
         {
-            if (w > 0) { if (savedW == 0) savedW = getWidth(); const int want = juce::roundToInt ((float) w * scale); if (getWidth() < want) setSize (want, getHeight()); }
-            else if (savedW > 0) { setSize (savedW, getHeight()); savedW = 0; }
+            if (w > 0) { if (savedW == 0) savedW = getWidth(); const int want = juce::roundToInt ((float) w * scale); if (getWidth() < want) applySize (want, getHeight()); }
+            else if (savedW > 0) { applySize (savedW, getHeight()); savedW = 0; if (root.fitOn) fit (true); }
         };
-        root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); setSize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
+        root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); if (root.fitOn && ideal > 0) fit (true); else applySize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
+        root.fitOn = (bool) proc.apvts.state.getProperty ("uiFit", true);
+        root.onFitToggle = [this] { root.fitOn = ! root.fitOn; proc.apvts.state.setProperty ("uiFit", root.fitOn, nullptr); if (root.fitOn) fit (true); };
+        root.onIdealWidth = [this] (int w) { if (w == ideal) return; ideal = w; juce::Component::SafePointer<DonatelloRackEditor> sp (this); juce::MessageManager::callAsync ([sp] { if (sp != nullptr && sp->root.fitOn) sp->fit (false); }); };
         setResizable (true, true); setResizeLimits (480, 300, 4000, 1600);
         const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72); scale = s;
         setSize (juce::roundToInt (1500 * s), juce::roundToInt (kBaseH * s));
     }
+    // Ajuste automático: la ventana se ensancha para mostrar todos los módulos al tamaño elegido; si no cabe en la pantalla,
+    // toda la interfaz se achica (hasta 50 %) para que quepa. Nunca más grande que la pantalla.
+    void fit (bool force)
+    {
+        if (savedW > 0 || ideal <= 0) return;   // con el EQ / ventana avanzada abiertos no se toca
+        juce::Rectangle<int> scr;
+        if (auto* d = isShowing() ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) scr = d->userArea;
+        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 40, maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 90;
+        const float pref = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72);
+        float s = std::min ({ pref, (float) maxW / (float) ideal, (float) maxH / (float) kBaseH });
+        s = juce::jlimit (0.5f, 2.5f, s);
+        const int w = std::min (maxW, juce::roundToInt ((float) ideal * s)), h = juce::roundToInt (kBaseH * s);
+        if (force || std::abs (w - getWidth()) > 2 || std::abs (h - getHeight()) > 2) applySize (w, h);
+    }
+    void applySize (int w, int h) { applying = true; setSize (w, h); applying = false; }
     void handleCommandMessage (int c) override { root.handleCommandMessage (c); }
     void resized() override
     {
         scale = juce::jlimit (0.4f, 2.5f, (float) getHeight() / (float) kBaseH);
+        if (! applying && savedW == 0 && isShowing() && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.apvts.state.setProperty ("uiScale", scale, nullptr);   // la esquina arrastrada a mano = nuevo tamaño preferido
         root.setTransform (juce::AffineTransform::scale (scale)); root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / scale), kBaseH);
     }
 private:
-    DonatelloRackProcessor& proc; RackRoot root; float scale = 1; int savedW = 0;
+    DonatelloRackProcessor& proc; RackRoot root; float scale = 1; int savedW = 0, ideal = 0; bool applying = false;
 };
