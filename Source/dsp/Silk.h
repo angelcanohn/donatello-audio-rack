@@ -12,6 +12,7 @@ class Silk
 public:
     void prepare (double sampleRate)
     {
+        for (auto* b : { &mIn[0], &mIn[1], &mOut[0], &mOut[1] }) { b->c = makeBiquad (BqType::HighPass, 3500, sampleRate, 0.7071, 0); b->reset(); } eIn = eOut = 0; mK = (float) onePoleCoef (0.005, sampleRate);
         fs = sampleRate; auto k = [&] (double t) { return onePoleCoef (t, fs); };
         eA = k (0.0004); eR = k (0.012); gA = k (0.0006); gR = k (0.028); sm = k (0.02); hpA = (float) std::exp (-2 * kPi * 150 / fs);
         mA = k (0.0002); mR = k (0.006); gOpen = k (0.0008); gClose = k (0.02); holdN = (int) (0.012 * fs);
@@ -44,7 +45,29 @@ public:
     // ---- modo DINÁMICO (estilo de-esser de una perilla): compara lo que hay por encima de FOCUS con el CUERPO de la voz (< 1,5 kHz).
     //  Una vocal tiene mucho cuerpo → no se toca. Una S casi no tiene cuerpo → se baja SOLO la parte de arriba de FOCUS.
     //  DE-ESS sube la sensibilidad y la profundidad a la vez. Sin latencia. 0 % = intacta.
+    // ---- medición REAL de cuánto baja la S: agudos (> 3,5 kHz) que entran contra agudos que salen, en tramos de 5 ms.
+    //      Sirve igual en los dos modos (en MUTE con MIX 50 % marca 6,0 dB). getRealGR() = máximo del bloque.
+    float getRealGR() const { return realM; }
     void process (float* L, float* R, int n)
+    {
+        realM = 0;
+        for (int o = 0; o < n; o += kChunk)
+        {
+            const int m = std::min (kChunk, n - o);
+            for (int i = 0; i < m; ++i) inMid[i] = R ? 0.5f * (L[o + i] + R[o + i]) : L[o + i];
+            processCore (L + o, R ? R + o : nullptr, m);
+            for (int i = 0; i < m; ++i)
+            {
+                const float hi = mIn[1].process (mIn[0].process (inMid[i])), outM = R ? 0.5f * (L[o + i] + R[o + i]) : L[o + i], ho = mOut[1].process (mOut[0].process (outM));
+                eIn += (hi * hi - eIn) * mK; eOut += (ho * ho - eOut) * mK;
+                if (eIn > 1e-7f && li < 1e-4f) realM = std::max (realM, clampf (10 * std::log10 (eIn / std::max (eOut, 1e-14f)), 0, 40));
+            }
+        }
+    }
+private:
+    static constexpr int kChunk = 256; float inMid[kChunk] {}; Biquad mIn[2], mOut[2]; float eIn = 0, eOut = 0, mK = 0.1f, realM = 0;
+public:
+    void processCore (float* L, float* R, int n)
     {
         if (mTarget != mode) { mode = mTarget; gr = 0; gate = 0; am = 0; }
         if (mode == 1) { processMute (L, R, n); return; }

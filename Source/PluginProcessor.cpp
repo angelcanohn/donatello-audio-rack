@@ -221,7 +221,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Silk:
             if (silkWatch.load() == i) silkFifo[i].push (L, R, n);
             { dn::Silk::Adv a; a.thr = v (s.type, i, 6); a.range = v (s.type, i, 7) < 0 ? -1.f : v (s.type, i, 7); a.bw = v (s.type, i, 8); a.atkMs = v (s.type, i, 9); a.relMs = v (s.type, i, 10); a.wide = v (s.type, i, 11) > 0.5f; a.holdMs = v (s.type, i, 12); silk[i].setAdvanced (a); }
-            silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].setMode (v (s.type, i, 4) > 0.5f ? 1 : 0); silk[i].setMix (v (s.type, i, 5)); silk[i].process (L, R, n); { const float g = silk[i].getGR(); if (g > grSilk[i].load()) grSilk[i] = g; if (g > grSilkA[i].load()) grSilkA[i] = g; } break;   // pico retenido hasta que la pantalla lo lee: no se pierde ninguna S
+            silk[i].setOn (on()); silk[i].setAmount (v (s.type, i, 1)); silk[i].setFreq (v (s.type, i, 2)); silk[i].setListen (v (s.type, i, 3) > 0.5f); silk[i].setMode (v (s.type, i, 4) > 0.5f ? 1 : 0); silk[i].setMix (v (s.type, i, 5)); silk[i].process (L, R, n); { const float g = silk[i].getRealGR(); if (g > grSilk[i].load()) grSilk[i] = g; if (g > grSilkA[i].load()) grSilkA[i] = g; } break;   // pico retenido hasta que la pantalla lo lee: no se pierde ninguna S
         case Type::Triple:
         {
             auto& t = triple[i];

@@ -563,6 +563,25 @@ int main()
           double f1 = gz (1000), h = 0; for (int k = 2; k <= 5; ++k) h += std::pow (gz (1000.0 * k), 2); const double thd = 10 * std::log10 (h / (f1 * f1)); CHECK (thd < -90, "GLASS 100%% sin distorsión (THD %.0f dB)", thd); }
         { const auto y = runG (100, 24, 100); bool fin = true; for (auto v : y) fin &= std::isfinite (v); CHECK (fin, "GLASS estable con todo al máximo (%s)", fin ? "ok" : "no"); }
     }
+    // ---------- medidor DS de SILK: marca lo que baja de verdad la S
+    {
+        auto runDS = [&] (int mode, float amt, float mix, float body) {
+            std::mt19937 r (4); std::uniform_real_distribution<float> u (-1, 1); Biquad h1, h2; h1.c = makeBiquad (BqType::HighPass, 4500, FS, 0.7, 0); h2.c = makeBiquad (BqType::LowPass, 11000, FS, 0.7, 0);
+            const size_t T = (size_t) FS * 6; std::vector<float> x (T); std::vector<char> isS (T); double ph = 0;
+            for (size_t i = 0; i < T; ++i) { const double t = i / FS, c = std::fmod (t, 0.6); const bool s = c > 0.35 && c < 0.5; ph += 200 / FS; ph -= std::floor (ph);
+                double v = 0; for (int k = 1; k < 25; ++k) v += std::sin (2 * kPi * k * ph) / k; const float sv = h2.process (h1.process (u (r))) * 0.3f;
+                x[i] = (float) (s ? sv + v * 0.15 * body : v * 0.15 * (c < 0.3 ? 1 : 0)); isS[i] = s && c > 0.39 && c < 0.48; }
+            Silk k; k.prepare (FS); k.setMode (mode); k.setAmount (amt); k.setMix (mix); k.setFreq (5000); k.setOn (true);
+            auto L = x, R = x; std::vector<double> reads;
+            for (size_t o = 0; o < T; o += 256) { const int n = (int) std::min<size_t> (256, T - o); k.process (L.data() + o, R.data() + o, n); if (o > (size_t) FS && isS[o]) reads.push_back (k.getRealGR()); }
+            std::sort (reads.begin(), reads.end());
+            Biquad a1, a2, b1, b2; for (auto* b : { &a1, &a2, &b1, &b2 }) b->c = makeBiquad (BqType::HighPass, 3500, FS, 0.7071, 0);
+            double ei = 0, eo = 0; for (size_t i = 0; i < T; ++i) { const float hi = a2.process (a1.process (x[i])), ho = b2.process (b1.process (L[i])); if (i > (size_t) FS && isS[i]) { ei += hi * hi; eo += ho * ho; } }
+            return std::make_pair (reads[reads.size() / 2], 10 * std::log10 (ei / eo)); };
+        for (float mx : { 70.f, 50.f, 25.f }) { const auto p = runDS (1, 50, mx, 0); const double th = -20 * std::log10 (mx / 100); CHECK (std::fabs (p.first - th) < 0.2, "Medidor DS en MUTE con MIX S %.0f%%: %.2f dB (exacto %.2f)", mx, p.first, th); }
+        double worst = 0; for (float a : { 30.f, 60.f, 100.f }) for (float b : { 0.f, 1.f }) { const auto p = runDS (0, a, 50, b); worst = std::max (worst, std::fabs (p.first - p.second)); }
+        CHECK (worst < 0.5, "Medidor DS en DINÁMICO = reducción real de la S (peor diferencia %.2f dB)", worst);
+    }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
 }

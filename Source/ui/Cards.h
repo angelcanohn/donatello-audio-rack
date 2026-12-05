@@ -599,7 +599,8 @@ public:
         }
         if (mute() != shownMute) syncMode();
         const float g = proc.grSilk[slot.inst].exchange (0.f); gr = g > gr ? g : std::max (g, gr - 0.5f);
-        repaint (specArea().expanded (4, 30).toNearestInt());
+        if (gr >= pk) { pk = gr; pkHold = 45; } else if (pkHold > 0) --pkHold; else pk = std::max (gr, pk - 0.4f);   // pico retenido 1,5 s para poder leerlo
+        repaint (specArea().expanded (4, 30).toNearestInt()); repaint (meterArea().expanded (40, 24).toNearestInt());
     }
     void paint (juce::Graphics& g) override
     {
@@ -607,13 +608,17 @@ public:
         if (! mute()) label (g, "DE-ESS", { getWidth() / 2 - 84, 280, 140, 24 }, 17);
         else { label (g, "SENSIBILIDAD", { knobs[0]->getX() - 6, 254, knobs[0]->getWidth() + 12, 20 }, 12.f); label (g, "MIX S", { knobs[1]->getX(), 254, knobs[1]->getWidth(), 20 }, 12.5f);
                g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (knobs[1]->getX() - 10, 274, knobs[1]->getWidth() + 20, 16), juce::Justification::centred); }
-        {   // medidor DS (reducción de las S) en los dos modos: 0 · 3 · 6 · 12 · 24 dB
-            const juce::Rectangle<float> mr ((float) getWidth() - 30, 156, 10, 122); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (mr, 5);
-            auto y4 = [&] (float db) { return mr.getY() + mr.getHeight() * juce::jlimit (0.f, 1.f, std::log2 (1 + db / 3) / std::log2 (9.f)); };
-            if (gr > 0.05f) { g.setColour (juce::Colour (0xffec4899)); g.fillRoundedRectangle (mr.withHeight (y4 (gr) - mr.getY()).reduced (1.5f, 1), 3.5f); }
-            g.setFont (font (9)); g.setColour (ui::dim());
-            for (int d : { 0, 3, 6, 12, 24 }) g.drawText (juce::String (d), juce::Rectangle<float> (mr.getX() - 22, y4 ((float) d) - 6, 18, 12), juce::Justification::centredRight);
-            g.setFont (font (10, true)); g.drawText ("DS", juce::Rectangle<float> (mr.getX() - 6, mr.getY() - 16, 22, 12), juce::Justification::centred);
+        {   // medidor DS: cuánto baja DE VERDAD la S (agudos que entran contra los que salen), escala lineal cada 3 dB + número con pico retenido
+            const auto mr = meterArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (mr, 5);
+            auto yv = [&] (float db) { return mr.getY() + mr.getHeight() * juce::jlimit (0.f, 1.f, db / 15.f); };
+            if (gr > 0.05f) { g.setColour (juce::Colour (0xffec4899)); g.fillRoundedRectangle (mr.withHeight (yv (gr) - mr.getY()).reduced (1.5f, 1), 3.5f); }
+            if (pk > 0.3f) { g.setColour (juce::Colours::white.withAlpha (0.9f)); g.fillRect (mr.getX() + 1, yv (pk) - 1, mr.getWidth() - 2, 2.f); }
+            g.setFont (font (9)); 
+            for (int d : { 0, 3, 6, 9, 12, 15 }) { g.setColour (ui::dim()); g.drawText (d ? "-" + juce::String (d) : juce::String ("0"), juce::Rectangle<float> (mr.getX() - 26, yv ((float) d) - 6, 22, 12), juce::Justification::centredRight);
+                                                   g.setColour (juce::Colours::white.withAlpha (0.12f)); g.fillRect (mr.getX(), yv ((float) d) - 0.5f, mr.getWidth(), 1.f); }
+            g.setColour (ui::dim()); g.setFont (font (10, true)); g.drawText ("DS", juce::Rectangle<float> (mr.getX() - 6, mr.getY() - 16, 22, 12), juce::Justification::centred);
+            g.setColour (pk > 0.3f ? juce::Colour (0xffec4899) : ui::text().withAlpha (0.6f)); g.setFont (font (13, true));
+            g.drawText (pk > 0.05f ? "-" + juce::String (pk, 1) : juce::String ("0.0"), juce::Rectangle<float> (mr.getRight() - 46, mr.getBottom() + 4, 46, 16), juce::Justification::centredRight);
         }
         const auto r = specArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
         g.setColour (juce::Colours::white.withAlpha (0.06f)); for (float f : { 2000.f, 3000.f, 6500.f, 10000.f }) g.drawVerticalLine ((int) f2x (f), r.getY(), r.getBottom() - 16);
@@ -643,7 +648,8 @@ public:
 private:
     void timerCallback() override {}
     juce::RangedAudioParameter *freqP, *listenP, *modeP; juce::OwnedArray<juce::TextButton> modeB; bool shownMute = false; juce::dsp::FFT fft; juce::dsp::WindowingFunction<float> win;
-    std::array<float, 2048> ring {}; int rp = 0; std::array<float, 1024> spec {}; float gr = 0; bool listening = false;
+    std::array<float, 2048> ring {}; int rp = 0; std::array<float, 1024> spec {}; float gr = 0, pk = 0; int pkHold = 0; bool listening = false;
+    juce::Rectangle<float> meterArea() const { return { (float) getWidth() - 30, 156, 10, 122 }; }
 };
 
 // ---------------------------------------------------------------- TRIPLE SPACE
