@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Glass, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Glass, Smack, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -116,12 +116,16 @@ inline const std::vector<TypeInfo>& catalog()
         // GLASS: compresor transparente (nivelador lento + compresor suave, sin respirar). Índices: 0 on · 1 squeeze · 2 gain · 3 mix · 4 out
         { Type::Glass, "gl", "GLASS", "TRANSPARENT COMP", 0xff93c5fd, 260, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "squeeze", "Squeeze", 0, 100, 0.1f, 30 }, { "gain", "Gain", -6, 24, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        // SMACK!!: realzador de batería (bombo / redoblante). Índices: 0 on · 1 snare · 2 punch · 3 body · 4 crack · 5 sustain · 6 smash · 7 tune · 8 mix · 9 out
+        { Type::Smack, "smk", "SMACK!!", "DRUM ENHANCER", 0xfff97316, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "snare", "Snare", 0, 1, 1, 0, 1, true },
+            { "punch", "Punch", 0, 100, 0.1f, 40 }, { "body", "Body", 0, 100, 0.1f, 30 }, { "crack", "Crack", 0, 100, 0.1f, 30 }, { "sustain", "Sustain", -100, 100, 0.1f, 0 },
+            { "smash", "Smash", 0, 100, 0.1f, 25 }, { "tune", "Tune", -12, 12, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, -6 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Glass, Type::Quad, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Glass, Type::Quad, Type::Smack, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {

@@ -14,6 +14,7 @@
 #include "../Source/dsp/NoiseReduction.h"
 #include "../Source/dsp/Smooth.h"
 #include "../Source/dsp/Glass.h"
+#include "../Source/dsp/Smack.h"
 #include "../Source/dsp/Limiter.h"
 #include "../Source/dsp/AnalogDoubler.h"
 #include <atomic>
@@ -581,6 +582,32 @@ int main()
         for (float mx : { 70.f, 50.f, 25.f }) { const auto p = runDS (1, 50, mx, 0); const double th = -20 * std::log10 (mx / 100); CHECK (std::fabs (p.first - th) < 0.2, "Medidor DS en MUTE con MIX S %.0f%%: %.2f dB (exacto %.2f)", mx, p.first, th); }
         double worst = 0; for (float a : { 30.f, 60.f, 100.f }) for (float b : { 0.f, 1.f }) { const auto p = runDS (0, a, 50, b); worst = std::max (worst, std::fabs (p.first - p.second)); }
         CHECK (worst < 0.5, "Medidor DS en DINÁMICO = reducción real de la S (peor diferencia %.2f dB)", worst);
+    }
+    // ---------- SMACK!! (bombo / redoblante)
+    {
+        auto drum = [&] (bool snare) { std::vector<float> x ((size_t) FS * 4); std::mt19937 r (2); std::uniform_real_distribution<float> u (-1, 1); Biquad bp; bp.c = makeBiquad (BqType::BandPass, 4000, FS, 0.8, 0);
+            for (int k = 0; k < 8; ++k) { const size_t o = (size_t) (k * 0.5 * FS); double ph = 0; for (size_t i = 0; i < (size_t) (FS * 0.45) && o + i < x.size(); ++i) { const double t = i / FS;
+                if (! snare) { const double f = 50 + 60 * std::exp (-t * 30); ph += 2 * kPi * f / FS; x[o + i] += (float) (0.5 * std::sin (ph) * std::exp (-t * 7) + 0.15 * u (r) * std::exp (-t * 400)); }
+                else { ph += 2 * kPi * 190 / FS; x[o + i] += (float) (0.25 * std::sin (ph) * std::exp (-t * 18) + 0.25 * bp.process (u (r)) * std::exp (-t * 14) + 0.1 * u (r) * std::exp (-t * 25)); } } }
+            return x; };
+        auto band = [&] (const std::vector<float>& x, double lo, double hi, double t0, double t1) { Biquad a, b; a.c = makeBiquad (BqType::HighPass, lo, FS, 0.7, 0); b.c = makeBiquad (BqType::LowPass, hi, FS, 0.7, 0); double e = 0; int n = 0;
+            for (size_t i = 0; i < x.size(); ++i) { const float y = b.process (a.process (x[i])); const double t = std::fmod (i / FS, 0.5); if (i > (size_t) FS && t >= t0 && t < t1) { e += (double) y * y; ++n; } } return 10 * std::log10 (e / n + 1e-30); };
+        auto runS = [&] (const std::vector<float>& x, bool sn, float p, float b, float c, float su, float sm, float mix = 100, bool on = true) { Smack s; s.prepare (FS); s.set (on, sn, p, b, c, su, sm, 0, mix); auto L = x, R = x; runBlocks (s, L, R, 256); return L; };
+        for (int sn = 0; sn < 2; ++sn)
+        {
+            const auto x = drum (sn); const char* nm = sn ? "redoblante" : "bombo"; const double bl = sn ? 150 : 40, bh = sn ? 260 : 75;
+            { const auto z = runS (x, sn, 0, 0, 0, 0, 0), zo = runS (x, sn, 80, 80, 80, 50, 80, 100, false), zm = runS (x, sn, 80, 80, 80, 50, 80, 0); double d = 0; for (size_t i = 0; i < x.size(); ++i) d = std::max ({ d, (double) std::fabs (z[i] - x[i]), (double) std::fabs (zo[i] - x[i]), (double) std::fabs (zm[i] - x[i]) });
+              CHECK (d == 0, "SMACK %s: todo en 0 / apagado / MIX 0 = intacto (dif %g)", nm, d); }
+            { const auto P = runS (x, sn, 100, 0, 0, 0, 0); const double at = band (P, 20, 20000, 0, 0.008) - band (x, 20, 20000, 0, 0.008), tl = band (P, 20, 20000, 0.1, 0.3) - band (x, 20, 20000, 0.1, 0.3);
+              CHECK (at > 9 && std::fabs (tl) < 0.5, "SMACK %s PUNCH: ataque %+.1f dB, cola %+.1f dB", nm, at, tl); }
+            { const auto B = runS (x, sn, 0, 100, 0, 0, 0); const double bd = band (B, bl, bh, 0, 0.3) - band (x, bl, bh, 0, 0.3); CHECK (bd > 5, "SMACK %s BODY: %+.1f dB en %.0f–%.0f Hz", nm, bd, bl, bh); }
+            { const auto C = runS (x, sn, 0, 0, 100, 0, 0); const double ca = band (C, 2000, 7000, 0, 0.015) - band (x, 2000, 7000, 0, 0.015); CHECK (ca > 6, "SMACK %s CRACK: %+.1f dB en el ataque", nm, ca); }
+            { const auto Sm = runS (x, sn, 0, 0, 0, -100, 0), Sp = runS (x, sn, 0, 0, 0, 100, 0); const double a = band (Sm, 20, 20000, 0.1, 0.3) - band (x, 20, 20000, 0.1, 0.3), b = band (Sp, 20, 20000, 0.1, 0.3) - band (x, 20, 20000, 0.1, 0.3);
+              CHECK (a < -4 && b > 4, "SMACK %s SUSTAIN: −100 → cola %+.1f dB · +100 → %+.1f dB", nm, a, b); }
+            { const auto M = runS (x, sn, 0, 0, 0, 0, 100); double ex = 0, em = 0, px = 0, pm = 0; for (size_t i = (size_t) FS; i < x.size(); ++i) { ex += (double) x[i] * x[i]; em += (double) M[i] * M[i]; px = std::max (px, (double) std::fabs (x[i])); pm = std::max (pm, (double) std::fabs (M[i])); }
+              const double cr = (20 * std::log10 (pm) - 10 * std::log10 (em)) - (20 * std::log10 (px) - 10 * std::log10 (ex)); CHECK (cr < -0.8 && 10 * std::log10 (em / ex) > 3, "SMACK %s SMASH: más denso (cresta %+.1f dB, nivel %+.1f dB)", nm, cr, 10 * std::log10 (em / ex)); }
+            { const auto Y = runS (x, sn, 100, 100, 100, 100, 100); bool fin = true; float pk = 0; for (auto v : Y) { fin &= std::isfinite (v); pk = std::max (pk, std::fabs (v)); } CHECK (fin && pk < 8, "SMACK %s estable con todo al máximo (pico %.2f)", nm, pk); }
+        }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

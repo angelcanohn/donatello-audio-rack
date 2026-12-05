@@ -14,6 +14,7 @@
 #include "dsp/SweetAir.h"
 #include "dsp/Smooth.h"
 #include "dsp/Glass.h"
+#include "dsp/Smack.h"
 #include "dsp/NoiseReduction.h"
 #include "dsp/PitchFix.h"
 #include "dsp/QuadBlend.h"
@@ -108,6 +109,7 @@ public:
     std::atomic<float> grLim[rack::kInstances] {}, saAir[rack::kInstances] {}, saPres[rack::kInstances] {};   // SWEET AIR: dB que levanta cada banda ahora
     dn::SweetAir air[rack::kInstances];
     dn::ResoSmooth smo[rack::kInstances];   // SMOOTH
+    dn::Smack smack[rack::kInstances]; std::atomic<float> skHit[rack::kInstances] {};   // SMACK!! (skHit: golpe más fuerte desde la última lectura)
     dn::Glass glass[rack::kInstances]; std::atomic<float> glGR[rack::kInstances] {};   // GLASS (glGR: pico retenido hasta que la pantalla lo lee)
     std::atomic<float> smGR[rack::kInstances] {}, smSpec[rack::kInstances][dn::ResoSmooth::NV] {}, smRed[rack::kInstances][dn::ResoSmooth::NV] {};   // SMOOTH: pantalla
     std::atomic<float> outGR { 0 }, clipL { 0 }, clipR { 0 };   // clipL/R: nivel en el clipper (antes del GAIN de OUTPUT)   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)

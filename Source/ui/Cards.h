@@ -101,7 +101,7 @@ public:
         if (! I.unique && juce::String (I.params.back().id) == "out")
         {
             addAndMakeVisible (outF); outF.getProperties().set ("big", true); outF.setColour (juce::Slider::trackColourId, col); outF.setSliderStyle (juce::Slider::LinearHorizontal); outF.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-            outAtt = std::make_unique<SA> (proc.apvts, pid (s.type, s.inst, "out"), outF); outF.setDoubleClickReturnValue (true, 0.0); outF.onValueChange = [this] { repaint (outArea()); };
+            outAtt = std::make_unique<SA> (proc.apvts, pid (s.type, s.inst, "out"), outF); { auto* qo = proc.param (s.type, s.inst, "out"); outF.setDoubleClickReturnValue (true, qo->convertFrom0to1 (qo->getDefaultValue())); } outF.onValueChange = [this] { repaint (outArea()); };
         }
         if (I.type == Type::Triple || I.type == Type::Echo || I.type == Type::Dual || I.type == Type::Silk)
         { advB = std::make_unique<AdvButton> (col); addAndMakeVisible (*advB); advB->onClick = [this] { if (auto* h = findParentComponentOfClass<OverlayHost>()) h->openAdvanced (slot.type, slot.inst); }; }
@@ -160,6 +160,7 @@ public:
             case Type::SweetAir: return { { 10, 300, 44, 44 } };
             case Type::Smooth:   return { { w - 60, 46, 44, 44 } };
             case Type::Glass:    return { { 12, 46, 44, 44 } };
+            case Type::Smack:    return { { 12, 300, 40, 40 } };
             default:             return {};
         }
     }
@@ -183,6 +184,7 @@ public:
             case Type::SweetAir: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "helmet" };
             case Type::Smooth:   return sk == 1 ? V { "graycat" } : sk == 2 ? V { "bolt2" } : V { "skulls" };
             case Type::Glass:    return sk == 1 ? V { "maneki" } : sk == 2 ? V { "star" } : V { "helmet" };
+            case Type::Smack:    return sk == 1 ? V { "bunny" } : sk == 2 ? V { "skulls" } : V { "bolt2" };
             default:             return {};
         }
     }
@@ -963,6 +965,73 @@ private:
     std::vector<float> hist; float gr = 0; int hc = 0;
 };
 
+// ---------------------------------------------------------------- SMACK!! (realzador de batería)
+class SmackCard : public ModuleCard
+{
+public:
+    // KICK / SNARE · PUNCH grande · BODY, CRACK, TUNE, SUSTAIN a los lados · SMASH y MIX · estallido «SMACK!!» que salta con cada golpe
+    SmackCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "punch", col, pctFmt);
+        knob (knobs, atts, "body", col, pctFmt, false); knob (knobs, atts, "crack", col, pctFmt, false);
+        knob (knobs, atts, "tune", col, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " st"; }, false);
+        knob (knobs, atts, "sustain", col, [] (double v) { return (v > 0.5 ? "+" : "") + juce::String (juce::roundToInt (v)) + "%"; }, false);
+        knob (knobs, atts, "smash", col, pctFmt, false); knob (knobs, atts, "mix", col, pctFmt, false);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("PUNCH: realza el golpe (hasta +12 dB en el ataque)"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("BODY: tono que se dispara con cada golpe (bombo: el «thump» · redoblante: el cuerpo)"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("CRACK: el ataque brillante (bombo: el click del mazo · redoblante: bordonera y aro)"));
+        knobs[3]->setTooltip (juce::String::fromUTF8 ("TUNE: afina el BODY ±12 semitonos"));
+        knobs[4]->setTooltip (juce::String::fromUTF8 ("SUSTAIN: − seca la cola · + la hace sonar más"));
+        knobs[5]->setTooltip (juce::String::fromUTF8 ("SMASH: compresión paralela fuerte con saturación: el tamaño y la potencia"));
+        knobs[6]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla con la batería original"));
+        snP = proc.param (s.type, s.inst, "snare");
+        const char* nm[2] = { "KICK", "SNARE" };
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* b = modeB.add (new juce::TextButton (nm[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
+            b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.9f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
+            b->onClick = [this, i] { snP->beginChangeGesture(); snP->setValueNotifyingHost ((float) i); snP->endChangeGesture(); syncMode(); };
+            b->setTooltip (i ? juce::String::fromUTF8 ("Afinado para redoblante") : juce::String::fromUTF8 ("Afinado para bombo"));
+        }
+        syncMode();
+    }
+    void syncMode() { const bool sn = snP->getValue() > 0.5f; modeB[0]->setToggleState (! sn, juce::dontSendNotification); modeB[1]->setToggleState (sn, juce::dontSendNotification); }
+    void layout() override
+    {
+        const int w = getWidth(), bw = (w - 28 - 6) / 2; modeB[0]->setBounds (14, 98, bw, 24); modeB[1]->setBounds (20 + bw, 98, bw, 24);
+        knobs[0]->setBounds (w / 2 - 60, 134, 120, 120);
+        knobs[1]->setBounds (16, 136, 50, 50); knobs[2]->setBounds (w - 66, 136, 50, 50);
+        knobs[3]->setBounds (16, 216, 50, 50); knobs[4]->setBounds (w - 66, 216, 50, 50);
+        knobs[5]->setBounds (w / 2 - 92, 300, 60, 60); knobs[6]->setBounds (w / 2 + 32, 300, 60, 60);
+    }
+    juce::Rectangle<float> burstArea() const { return { 14, 392, (float) getWidth() - 28, (float) getHeight() - 450 }; }
+    void tick() override
+    {
+        const float h = proc.skHit[slot.inst].exchange (0.f); hit = h > hit ? h : std::max (h, hit * 0.86f);
+        if ((snP->getValue() > 0.5f) != modeB[1]->getToggleState()) syncMode();
+        repaint (burstArea().expanded (4).toNearestInt());
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        label (g, "PUNCH", { getWidth() / 2 - 60, 254, 120, 20 }, 15);
+        auto small = [&] (juce::Slider* k, const char* t) { label (g, t, { k->getX() - 22, k->getBottom() - 2, k->getWidth() + 44, 13 }, 10.5f); label (g, k->getTextFromValue (k->getValue()), { k->getX() - 22, k->getBottom() + 10, k->getWidth() + 44, 13 }, 10.5f, ui::dim()); };
+        small (knobs[1], "BODY"); small (knobs[2], "CRACK"); small (knobs[3], "TUNE"); small (knobs[4], "SUSTAIN"); small (knobs[5], "SMASH"); small (knobs[6], "MIX");
+        const auto r = burstArea(); if (r.getHeight() < 40) return;
+        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
+        // estallido de cómic: crece y se enciende con cada golpe
+        const auto c = r.getCentre(); const float k = 0.55f + 0.45f * hit, R = std::min (r.getWidth(), r.getHeight()) * 0.48f * k;
+        juce::Path star; const int np = 14;
+        for (int i = 0; i < np * 2; ++i) { const float a = (float) i / (np * 2) * juce::MathConstants<float>::twoPi - 1.4f, rr = (i % 2 ? 0.62f : 1.f) * R * (1 + 0.08f * std::sin ((float) i * 2.3f)); const juce::Point<float> q (c.x + std::cos (a) * rr * 1.35f, c.y + std::sin (a) * rr); i ? star.lineTo (q) : star.startNewSubPath (q); }
+        star.closeSubPath();
+        g.setColour (col.withAlpha (0.18f + 0.8f * hit)); g.fillPath (star); g.setColour (juce::Colour (0xfffde047).withAlpha (0.3f + 0.7f * hit)); g.strokePath (star, juce::PathStrokeType (2.f));
+        g.setColour (juce::Colours::white.withAlpha (0.45f + 0.55f * hit)); g.setFont (font (16 + 10 * hit, true)); g.drawText ("SMACK!!", r, juce::Justification::centred);
+    }
+private:
+    juce::RangedAudioParameter* snP; juce::OwnedArray<juce::TextButton> modeB; float hit = 0;
+};
+
 // ---------------------------------------------------------------- PREAMP 1073
 class PreampCard : public ModuleCard
 {
@@ -1652,6 +1721,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::SweetAir: return std::make_unique<SweetAirCard> (p, s, pos);
         case Type::Smooth:   return std::make_unique<SmoothCard> (p, s, pos);
         case Type::Glass:    return std::make_unique<GlassCard> (p, s, pos);
+        case Type::Smack:    return std::make_unique<SmackCard> (p, s, pos);
         default: return nullptr;
     }
 }

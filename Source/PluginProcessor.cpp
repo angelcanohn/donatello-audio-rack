@@ -117,7 +117,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     input.prepare (sr); output.prepare (sr);
     for (int i = 0; i < kInstances; ++i)
     {
-        pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
+        pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); smack[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
     }
@@ -196,6 +196,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
         case Type::SweetAir: { air[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); air[i].process (L, R, n); const float a = air[i].getAirBoostDb(), b = air[i].getPresenceBoostDb(); if (a > saAir[i].load()) saAir[i] = a; if (b > saPres[i].load()) saPres[i] = b; break; }
+        case Type::Smack: { smack[i].set (on(), v (s.type, i, 1) > 0.5f, v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5), v (s.type, i, 6), v (s.type, i, 7), v (s.type, i, 8)); smack[i].process (L, R, n); const float h = smack[i].getHit(); if (h > skHit[i].load()) skHit[i] = h; break; }
         case Type::Glass: { glass[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); glass[i].process (L, R, n); const float g = glass[i].getGR(); if (g > glGR[i].load()) glGR[i] = g; break; }
         case Type::Smooth:
         {
