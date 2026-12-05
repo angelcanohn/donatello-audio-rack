@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Glass, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -113,12 +113,15 @@ inline const std::vector<TypeInfo>& catalog()
             { "depth", "Depth", 0, 100, 0.1f, 40 }, { "sharp", "Sharpness", 0, 100, 0.1f, 50 }, { "sel", "Selectivity", 0, 100, 0.1f, 50 },
             { "lo", "Low Freq", 100, 8000, 1, 1000, 0.35f }, { "hi", "High Freq", 1000, 20000, 10, 12000, 0.45f }, { "hard", "Hard", 0, 1, 1, 0, 1, true },
             { "delta", "Delta", 0, 1, 1, 0, 1, true }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        // GLASS: compresor transparente (nivelador lento + compresor suave, sin respirar). Índices: 0 on · 1 squeeze · 2 gain · 3 mix · 4 out
+        { Type::Glass, "gl", "GLASS", "TRANSPARENT COMP", 0xff93c5fd, 260, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "squeeze", "Squeeze", 0, 100, 0.1f, 30 }, { "gain", "Gain", -6, 24, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Glass, Type::Quad, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {

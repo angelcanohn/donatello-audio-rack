@@ -13,6 +13,7 @@
 #include "../Source/dsp/Exciter.h"
 #include "../Source/dsp/NoiseReduction.h"
 #include "../Source/dsp/Smooth.h"
+#include "../Source/dsp/Glass.h"
 #include "../Source/dsp/Limiter.h"
 #include "../Source/dsp/AnalogDoubler.h"
 #include <atomic>
@@ -528,6 +529,39 @@ int main()
             const auto big = noise ((size_t) FS * 2, 0.9f); Cfg hh; hh.dep = 100; hh.hard = true; hh.sel = 0; const auto yb = runS (big, hh); bool fin = true; float pk = 0; for (auto v : yb) { fin &= std::isfinite (v); pk = std::max (pk, std::fabs (v)); }
             CHECK (fin && pk < 6, "SMOOTH estable con ruido fuerte (pico %.2f)", pk);
         }
+    }
+    // ---------- GLASS (compresor transparente)
+    {
+        const double syl = 1 / 3.3, phr = 12 * syl, cyc = 2 * phr + 1.5; const int cyN = 4; const size_t T = (size_t) (FS * cyc * cyN);
+        std::vector<float> x (T); { std::mt19937 r (7); std::uniform_real_distribution<float> u (-1, 1); double ph = 0; float lp = 0;
+            for (size_t i = 0; i < T; ++i) { const double t = i / FS, c = std::fmod (t, cyc); const double lvl = c < phr ? 1.0 : (c > phr + 0.5 && c < 2 * phr + 0.5) ? 0.125 : 0.0;
+                const double s = std::pow (std::sin (kPi * std::fmod (c, syl) / syl), 2) * (0.6 + 0.4 * std::sin (t * 2.3)); ph += 190 * (1 + 0.03 * std::sin (t * 5)) / FS; ph -= std::floor (ph); lp += (u (r) - lp) * 0.2f;
+                double v = 0; for (int h = 1; h <= 40; ++h) v += std::sin (2 * kPi * h * ph) / h * (h > 2 && h < 6 ? 1.6 : 1.0);
+                x[i] = (float) ((0.55 * v + 0.2 * lp) * s * lvl * 0.5 + 0.0008 * u (r) + 0.003 * std::sin (2 * kPi * 15000 * t)); } }
+        auto rd = [] (const std::vector<float>& a, size_t o, size_t n) { double e = 0; for (size_t i = o; i < o + n; ++i) e += (double) a[i] * a[i]; return 10 * std::log10 (e / (double) n + 1e-30); };
+        struct M { double fs, pump, breath; };
+        auto measure = [&] (const std::vector<float>& L, size_t D) {
+            const int c = 3; const size_t a = (size_t) (c * cyc * FS);
+            const double fsd = rd (L, a + D, (size_t) (phr * FS)) - rd (L, a + (size_t) ((phr + 0.5) * FS) + D, (size_t) (phr * FS));
+            auto tone = [&] (size_t a0, size_t n) { double s1 = 0, s2 = 0, cc = 2 * std::cos (2 * kPi * 15000 / FS); for (size_t i = a0; i < a0 + n; ++i) { double q = L[i] + cc * s1 - s2; s2 = s1; s1 = q; } return 20 * std::log10 (std::sqrt (s1 * s1 + s2 * s2 - cc * s1 * s2) + 1e-20); };
+            std::vector<double> tl; for (int k = 0; k < 16; ++k) tl.push_back (tone ((size_t) ((c * cyc + 1.0 + k * 0.15) * FS) + D, (size_t) (0.15 * FS)));
+            double acc = 0; for (size_t k = 1; k < tl.size(); ++k) acc += (tl[k] - tl[k - 1]) * (tl[k] - tl[k - 1]);
+            const size_t p0 = (size_t) ((2 * cyc + 2 * phr + 0.5 + 0.08) * FS); const double br = rd (L, p0 + D + (size_t) (0.6 * FS), (size_t) (0.25 * FS)) - rd (L, p0 + D, (size_t) (0.25 * FS));
+            return M { fsd, std::sqrt (acc / (tl.size() - 1)), br }; };
+        auto runG = [&] (float sq, float gain, float mix, bool on = true) { Glass g; g.prepare (FS); g.set (on, sq, gain, mix); auto L = x, R = x; runBlocks (g, L, R, 256); return L; };
+        const size_t D = (size_t) Glass::latencyFor (FS);
+        const auto in = measure (x, 0), g100 = measure (runG (100, 0, 100), D);
+        DualComp dc; dc.prepare (FS); dc.setAmount (100); auto Ld = x, Rd = x; runBlocks (dc, Ld, Rd, 256); const auto d100 = measure (Ld, 0);
+        CHECK (in.fs - g100.fs > 9, "GLASS 100%%: comprime fuerte (frase fuerte−suave %.1f dB → %.1f dB)", in.fs, g100.fs);
+        CHECK (g100.pump < 1.5 && g100.pump * 2 < d100.pump, "GLASS 100%% sin bombeo: %.2f dB (Dual Comp 100%%: %.2f dB · sin proceso %.2f)", g100.pump, d100.pump, in.pump);
+        CHECK (std::fabs (g100.breath) < 0.2, "GLASS 100%% no respira en las pausas (ruido %+.2f dB)", g100.breath);
+        { const auto y = runG (0, 6, 100); double d = 0; for (size_t i = D; i < T; ++i) d = std::max (d, (double) std::fabs (y[i] - x[i - D])); const auto y2 = runG (60, 0, 100, false); double d2 = 0; for (size_t i = D; i < T; ++i) d2 = std::max (d2, (double) std::fabs (y2[i] - x[i - D]));
+          CHECK (d == 0 && d2 == 0, "GLASS SQUEEZE 0 / apagado = señal retrasada %d muestras exacta (dif %g / %g)", (int) D, d, d2); }
+        { const auto a = runG (60, 6, 100), b = runG (60, 0, 100); const double gd = rd (a, (size_t) (FS * 3), T - D - (size_t) (FS * 3)) - rd (b, (size_t) (FS * 3), T - D - (size_t) (FS * 3)); CHECK (std::fabs (gd - 6) < 0.05, "GLASS GAIN +6 dB → %+.2f dB", gd); }
+        { std::vector<float> s0 ((size_t) FS * 3); for (size_t i = 0; i < s0.size(); ++i) s0[i] = (float) (0.5 * std::sin (2 * kPi * 1000 * i / FS)); Glass g; g.prepare (FS); g.set (true, 100, 0, 100); auto L = s0, R = s0; runBlocks (g, L, R, 256);
+          auto gz = [&] (double f) { double s1 = 0, s2 = 0, cc = 2 * std::cos (2 * kPi * f / FS); for (size_t i = (size_t) FS * 2; i < (size_t) FS * 3; ++i) { double q = L[i] + cc * s1 - s2; s2 = s1; s1 = q; } return std::sqrt (s1 * s1 + s2 * s2 - cc * s1 * s2); };
+          double f1 = gz (1000), h = 0; for (int k = 2; k <= 5; ++k) h += std::pow (gz (1000.0 * k), 2); const double thd = 10 * std::log10 (h / (f1 * f1)); CHECK (thd < -90, "GLASS 100%% sin distorsión (THD %.0f dB)", thd); }
+        { const auto y = runG (100, 24, 100); bool fin = true; for (auto v : y) fin &= std::isfinite (v); CHECK (fin, "GLASS estable con todo al máximo (%s)", fin ? "ok" : "no"); }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

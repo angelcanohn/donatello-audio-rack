@@ -159,6 +159,7 @@ public:
             case Type::Doubler:  return { { 10, 228, 48, 48 } };
             case Type::SweetAir: return { { 10, 300, 44, 44 } };
             case Type::Smooth:   return { { w - 60, 46, 44, 44 } };
+            case Type::Glass:    return { { 12, 46, 44, 44 } };
             default:             return {};
         }
     }
@@ -181,6 +182,7 @@ public:
             case Type::Doubler:  return sk == 1 ? V { "panda" } : sk == 2 ? V { "cassette" } : V { "skulls" };
             case Type::SweetAir: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "helmet" };
             case Type::Smooth:   return sk == 1 ? V { "graycat" } : sk == 2 ? V { "bolt2" } : V { "skulls" };
+            case Type::Glass:    return sk == 1 ? V { "maneki" } : sk == 2 ? V { "star" } : V { "helmet" };
             default:             return {};
         }
     }
@@ -907,6 +909,54 @@ private:
     std::array<float, dn::ResoSmooth::NV> spec {}, red {}; float gr = 0; int dragH = -1;
 };
 
+// ---------------------------------------------------------------- GLASS (compresor transparente)
+class GlassCard : public ModuleCard
+{
+public:
+    // SQUEEZE grande · GAIN y MIX · medidor de reducción con historial (se ve que la ganancia se mueve lisa, sin bombear)
+    GlassCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "squeeze", col, pctFmt);
+        knob (knobs, atts, "gain", col, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, false);
+        knob (knobs, atts, "mix", col, pctFmt, false);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("SQUEEZE: cuánto se comprime. Nivelador lento + compresor suave: aunque lo subas mucho no bombea ni respira"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("GAIN: recupera el volumen (manual, nunca se mueve solo)"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla paralela con la voz sin comprimir"));
+        hist.assign (120, 0.f);
+    }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 66, 104, 132, 132);
+        knobs[1]->setBounds (getWidth() / 4 - 30, 268, 60, 60); knobs[2]->setBounds (getWidth() * 3 / 4 - 30, 268, 60, 60);
+    }
+    juce::Rectangle<float> graphArea() const { return { 14, 372, (float) getWidth() - 28, (float) getHeight() - 430 }; }
+    void tick() override
+    {
+        const float g = proc.glGR[slot.inst].exchange (0.f); gr = g > gr ? g : std::max (g, gr - 0.35f);
+        if (++hc >= 2) { hc = 0; hist.erase (hist.begin()); hist.push_back (gr); }
+        repaint (graphArea().expanded (4, 24).toNearestInt());
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        label (g, "SQUEEZE", { getWidth() / 2 - 66, 236, 132, 20 }, 15);
+        for (int k = 1; k <= 2; ++k) { auto* s = knobs[k]; label (g, k == 1 ? "GAIN" : "MIX", { s->getX() - 20, s->getBottom() - 2, s->getWidth() + 40, 14 }, 11); label (g, s->getTextFromValue (s->getValue()), { s->getX() - 20, s->getBottom() + 11, s->getWidth() + 40, 14 }, 11, ui::dim()); }
+        const auto r = graphArea(); if (r.getHeight() < 40) return;
+        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
+        const float top = r.getY() + 22, bot = r.getBottom() - 8; auto y = [&] (float db) { return top + (bot - top) * juce::jlimit (0.f, 1.f, db / 18.f); };
+        g.setFont (font (9.5f)); for (int d : { 0, 6, 12, 18 }) { g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawHorizontalLine ((int) y ((float) d), r.getX() + 24, r.getRight() - 6); g.setColour (ui::dim()); g.drawText (juce::String (d), juce::Rectangle<float> (r.getX() + 2, y ((float) d) - 6, 20, 12), juce::Justification::centredRight); }
+        juce::Path p, f; const float x0 = r.getX() + 26, w = r.getRight() - 8 - x0;
+        for (size_t i = 0; i < hist.size(); ++i) { const float x = x0 + w * (float) i / (float) (hist.size() - 1), yy = y (hist[i]); i ? p.lineTo (x, yy) : p.startNewSubPath (x, yy); }
+        f = p; f.lineTo (x0 + w, top); f.lineTo (x0, top); f.closeSubPath();
+        g.setGradientFill (juce::ColourGradient (col.withAlpha (0.35f), 0, top, col.withAlpha (0.02f), 0, bot, false)); g.fillPath (f); glowStroke (g, p, col, 1.8f, 8);
+        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCCIÓN"), juce::Rectangle<float> (r.getX() + 10, r.getY() + 4, 100, 14), juce::Justification::centredLeft);
+        g.setColour (gr > 0.3f ? col.brighter (0.4f) : ui::text().withAlpha (0.8f)); g.setFont (font (13, true)); g.drawText ("-" + juce::String (gr, 1) + " dB", juce::Rectangle<float> (r.getRight() - 90, r.getY() + 3, 82, 16), juce::Justification::centredRight);
+    }
+private:
+    std::vector<float> hist; float gr = 0; int hc = 0;
+};
+
 // ---------------------------------------------------------------- PREAMP 1073
 class PreampCard : public ModuleCard
 {
@@ -1595,6 +1645,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::Doubler:  return std::make_unique<DoublerCard> (p, s, pos);
         case Type::SweetAir: return std::make_unique<SweetAirCard> (p, s, pos);
         case Type::Smooth:   return std::make_unique<SmoothCard> (p, s, pos);
+        case Type::Glass:    return std::make_unique<GlassCard> (p, s, pos);
         default: return nullptr;
     }
 }
