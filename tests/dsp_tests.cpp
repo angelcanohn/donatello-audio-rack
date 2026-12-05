@@ -12,6 +12,7 @@
 #include "../Source/dsp/Preamp1073.h"
 #include "../Source/dsp/Exciter.h"
 #include "../Source/dsp/NoiseReduction.h"
+#include "../Source/dsp/Smooth.h"
 #include "../Source/dsp/Limiter.h"
 #include "../Source/dsp/AnalogDoubler.h"
 #include <atomic>
@@ -476,6 +477,43 @@ int main()
         { auto r = run (100, 100, 100, 3000, 0.25f); const double f1 = gz (r.second, 3000), h2 = gz (r.second, 6000), h3 = gz (r.second, 9000); const double t = 20 * std::log10 (std::max (h2, h3) / f1);
           CHECK (t < -90, "Sweet Air sin armónicos añadidos (2.º/3.º: %.0f dB)", t); }
         { SweetAir a; a.prepare (FS); a.set (true, 100, 100, 100); auto n = noise ((size_t) FS * 4, 0.7f), N2 = n; runBlocks (a, n, N2); float m = 0; bool fin = true; for (auto v : n) { m = std::max (m, std::fabs (v)); fin &= std::isfinite (v); } CHECK (fin && m < 2.f, "Sweet Air estable con ruido fuerte (pico %.2f)", m); }
+    }
+    // ---------- SMOOTH (supresor de resonancias)
+    {
+        auto gzS = [] (const std::vector<float>& x, size_t a, size_t b, double f) { double s1 = 0, s2 = 0, c = 2 * std::cos (2 * kPi * f / FS); for (size_t i = a; i < b; ++i) { double s = x[i] + c * s1 - s2; s2 = s1; s1 = s; } return std::sqrt (s1 * s1 + s2 * s2 - c * s1 * s2); };
+        auto voice = [] (bool res) { std::vector<float> x ((size_t) FS * 3); double ph = 0; for (auto& v : x) { ph += 2 * kPi * 200 / FS; double a = 0; for (int h = 1; h <= 60; ++h) a += (h == 15 && res ? 4.0 : 1.0) / h * std::sin (h * ph); v = (float) (a * 0.1); } return x; };
+        struct Cfg { float dep = 70, shp = 50, sel = 50, lo = 1000, hi = 12000; bool hard = false, delta = false; float mix = 100; bool on = true; };
+        auto runS = [&] (std::vector<float> x, Cfg c) { ResoSmooth s; s.prepare (FS); s.set (c.on, c.dep, c.shp, c.sel, c.lo, c.hi, c.hard, c.delta, c.mix); auto R = x; runBlocks (s, x, R); return x; };
+        const size_t D = (size_t) ResoSmooth::latency(), a0 = (size_t) FS, a1 = (size_t) FS * 2;
+        auto dd = [&] (const std::vector<float>& in, const std::vector<float>& out, double f) { return 20 * std::log10 (gzS (out, a0 + D, a1 + D, f) / gzS (in, a0, a1, f)); };
+        {
+            const auto x = voice (true); const auto y = runS (x, {});
+            const double r = dd (x, y, 3000), n1 = dd (x, y, 1000), n5 = dd (x, y, 5000), n8 = dd (x, y, 8000);
+            CHECK (r < -5 && std::fabs (n1) < 0.3 && std::fabs (n5) < 0.3 && std::fabs (n8) < 0.3, "SMOOTH 70%%: resonancia de +12 dB en 3 kHz %+.1f dB · 1k %+.2f · 5k %+.2f · 8k %+.2f", r, n1, n5, n8);
+            Cfg h; h.dep = 100; const auto y2 = runS (x, h); const double r2 = dd (x, y2, 3000);
+            CHECK (r2 < r - 2, "SMOOTH DEPTH 100%% baja más (%.1f vs %.1f dB)", r2, r);
+            Cfg sp; sp.shp = 90; const auto y3 = runS (x, sp); const double r3 = dd (x, y3, 3000), v3 = std::max (std::fabs (dd (x, y3, 2800)), std::fabs (dd (x, y3, 3200)));
+            CHECK (r3 < -8 && v3 < 0.5, "SMOOTH SHARPNESS 90: resonancia %+.1f dB, armónicos vecinos ≤ %.2f dB", r3, v3);
+            Cfg rg; rg.lo = 5000; const auto y4 = runS (x, rg); const double r4 = dd (x, y4, 3000);
+            CHECK (std::fabs (r4) < 0.5, "SMOOTH fuera del rango LOW–HIGH no toca (%+.2f dB)", r4);
+        }
+        {
+            const auto x = voice (false); const auto y = runS (x, {}); double worst = 0; for (int h = 5; h <= 55; ++h) worst = std::max (worst, std::fabs (dd (x, y, 200.0 * h)));
+            CHECK (worst < 0.5, "SMOOTH con voz sin resonancias: armónicos 1–11 kHz casi intactos (peor %.2f dB)", worst);
+            const auto n = noise ((size_t) FS * 3, 0.1f); const auto m = runS (n, {}); double e1 = 0, e2 = 0; for (size_t i = a0; i < a1; ++i) { e1 += (double) n[i] * n[i]; e2 += (double) m[i + D] * m[i + D]; }
+            CHECK (std::fabs (10 * std::log10 (e2 / e1)) < 0.3, "SMOOTH con ruido plano: nivel %+.2f dB", 10 * std::log10 (e2 / e1));
+        }
+        {
+            const auto x = voice (true); Cfg z; z.dep = 0; const auto y = runS (x, z); double d = 0; for (size_t i = D; i < x.size(); ++i) d = std::max (d, (double) std::fabs (y[i] - x[i - D]));
+            Cfg off; off.on = false; const auto y2 = runS (x, off); double d2 = 0; for (size_t i = D; i < x.size(); ++i) d2 = std::max (d2, (double) std::fabs (y2[i] - x[i - D]));
+            CHECK (d == 0 && d2 == 0, "SMOOTH DEPTH 0 / apagado = señal retrasada exacta (dif %g / %g)", d, d2);
+            Cfg dl; dl.delta = true; const auto yd = runS (x, dl), yw = runS (x, {}); double e = 0; for (size_t i = (size_t) FS * 3 / 2; i < x.size(); ++i) e = std::max (e, (double) std::fabs (yd[i] - (x[i - D] - yw[i])));
+            CHECK (e < 1e-4, "SMOOTH DELTA = original − procesada (dif %g)", e);
+            Cfg mx; mx.mix = 50; const auto ym = runS (x, mx); const double rm = dd (x, ym, 3000), rf = dd (x, yw, 3000);
+            CHECK (rm > rf + 1 && rm < -0.5, "SMOOTH MIX 50%%: menos reducción (%.1f vs %.1f dB)", rm, rf);
+            const auto big = noise ((size_t) FS * 2, 0.9f); Cfg hh; hh.dep = 100; hh.hard = true; hh.sel = 0; const auto yb = runS (big, hh); bool fin = true; float pk = 0; for (auto v : yb) { fin &= std::isfinite (v); pk = std::max (pk, std::fabs (v)); }
+            CHECK (fin && pk < 6, "SMOOTH estable con ruido fuerte (pico %.2f)", pk);
+        }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

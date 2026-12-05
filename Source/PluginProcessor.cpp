@@ -106,7 +106,7 @@ void DonatelloRackProcessor::publishChain()
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
     published.store (w); notify();
-    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::PitchFix || s.s[k].type == Type::HardTune ? dn::PitchFix::latency() : s.s[k].type == Type::Limiter ? dn::Limiter::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
+    int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::Smooth ? dn::ResoSmooth::latency() : s.s[k].type == Type::PitchFix || s.s[k].type == Type::HardTune ? dn::PitchFix::latency() : s.s[k].type == Type::Limiter ? dn::Limiter::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
     if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION / QUAD BLEND
 }
 
@@ -117,7 +117,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     input.prepare (sr); output.prepare (sr);
     for (int i = 0; i < kInstances; ++i)
     {
-        pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
+        pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
     }
@@ -195,6 +195,15 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::PitchFix: pf[i].set (on(), (int) v (s.type, i, 3), (int) v (s.type, i, 4), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 5), v (s.type, i, 6)); pf[i].process (L, R, n); break;
         case Type::Exciter: hx[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), juce::roundToInt (v (s.type, i, 3)), v (s.type, i, 4)); hx[i].process (L, R, n); hxDrive[i] = hx[i].getDriveLevel(); hxIn[i] = hx[i].getInputPeak(); break;
         case Type::SweetAir: { air[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3)); air[i].process (L, R, n); const float a = air[i].getAirBoostDb(), b = air[i].getPresenceBoostDb(); if (a > saAir[i].load()) saAir[i] = a; if (b > saPres[i].load()) saPres[i] = b; break; }
+        case Type::Smooth:
+        {
+            smo[i].set (on(), v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5), v (s.type, i, 6) > 0.5f, v (s.type, i, 7) > 0.5f, v (s.type, i, 8));
+            smo[i].process (L, R, n);
+            { const float g = smo[i].getReductionDb(); if (g > smGR[i].load()) smGR[i] = g; }
+            const auto& sp = smo[i].spectrumDb(); const auto& rd = smo[i].reductionDb();
+            for (int b = 0; b < dn::ResoSmooth::NV; ++b) { smSpec[i][b] = sp[(size_t) b]; if (rd[(size_t) b] > smRed[i][b].load()) smRed[i][b] = rd[(size_t) b]; }
+            break;
+        }
         case Type::NoiseRed: nr[i].set (on(), v (s.type, i, 1)); nr[i].process (L, R, n); nrRed[i] = nr[i].getReductionDb(); break;
         case Type::Sweet:
             if (sweetWatch.load() == i) sweetPreFifo[i].push (L, R, n);

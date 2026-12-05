@@ -158,6 +158,7 @@ public:
             case Type::HardTune: return { { w - 76, 46, 50, 50 } };
             case Type::Doubler:  return { { 10, 228, 48, 48 } };
             case Type::SweetAir: return { { 10, 300, 44, 44 } };
+            case Type::Smooth:   return { { w - 60, 46, 44, 44 } };
             default:             return {};
         }
     }
@@ -179,6 +180,7 @@ public:
             case Type::HardTune: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "skullhp" } : V { "helmet" };
             case Type::Doubler:  return sk == 1 ? V { "panda" } : sk == 2 ? V { "cassette" } : V { "skulls" };
             case Type::SweetAir: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "helmet" };
+            case Type::Smooth:   return sk == 1 ? V { "graycat" } : sk == 2 ? V { "bolt2" } : V { "skulls" };
             default:             return {};
         }
     }
@@ -792,6 +794,119 @@ public:
     }
 private:
     float ba = 0, bp = 0;
+};
+
+// ---------------------------------------------------------------- SMOOTH (supresor de resonancias)
+class SmoothCard : public ModuleCard
+{
+public:
+    // DEPTH grande · SHARPNESS / SELECTIVITY arriba a los lados · MIX abajo · SOFT / HARD / DELTA · espectro en vivo con lo que se quita y el rango LOW–HIGH arrastrable
+    SmoothCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        knob (knobs, atts, "depth", col, pctFmt);
+        knob (knobs, atts, "sharp", col, pctFmt, false); knob (knobs, atts, "sel", col, pctFmt, false); knob (knobs, atts, "mix", col, pctFmt, false);
+        for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("DEPTH: cuánto se bajan las resonancias ásperas (y hasta dónde)"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("SHARPNESS: alto = busca picos finos y precisos · bajo = zonas más anchas"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("SELECTIVITY: alto = solo lo que sobresale mucho · bajo = trabaja más parejo"));
+        knobs[3]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla paralela con la voz original"));
+        hardP = proc.param (s.type, s.inst, "hard"); loP = proc.param (s.type, s.inst, "lo"); hiP = proc.param (s.type, s.inst, "hi");
+        const char* nm[2] = { "SOFT", "HARD" };
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* b = modeB.add (new juce::TextButton (nm[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
+            b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
+            b->onClick = [this, i] { hardP->beginChangeGesture(); hardP->setValueNotifyingHost ((float) i); hardP->endChangeGesture(); syncMode(); };
+            b->setTooltip (i ? juce::String::fromUTF8 ("HARD: más firme y rápido") : juce::String::fromUTF8 ("SOFT: suave y musical"));
+        }
+        deltaB.setButtonText ("DELTA"); deltaB.setClickingTogglesState (true); addAndMakeVisible (deltaB); deltaAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "delta"), deltaB);
+        deltaB.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffec4899).withAlpha (0.85f)); deltaB.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214));
+        deltaB.getProperties().set ("col", (juce::int64) juce::Colour (0xffec4899).getARGB());
+        deltaB.setTooltip (juce::String::fromUTF8 ("DELTA: escuchar solo lo que se está quitando"));
+        spec.fill (-120); red.fill (0); syncMode();
+    }
+    void syncMode() { const bool h = hardP->getValue() > 0.5f; modeB[0]->setToggleState (! h, juce::dontSendNotification); modeB[1]->setToggleState (h, juce::dontSendNotification); }
+    void layout() override
+    {
+        knobs[0]->setBounds (getWidth() / 2 - 62, 104, 124, 124);
+        knobs[1]->setBounds (14, 110, 52, 52); knobs[2]->setBounds (getWidth() - 66, 110, 52, 52); knobs[3]->setBounds (16, 184, 48, 48);
+        const int bw = (getWidth() - 28 - 8) / 3; modeB[0]->setBounds (14, 262, bw, 24); modeB[1]->setBounds (14 + bw + 4, 262, bw, 24); deltaB.setBounds (14 + 2 * (bw + 4), 262, bw, 24);
+    }
+    juce::Rectangle<float> graphArea() const { return { 14, 298, (float) getWidth() - 28, (float) getHeight() - 356 }; }
+    float f2x (float f) const { const auto r = graphArea(); return r.getX() + r.getWidth() * (float) (std::log (f / 60.0) / std::log (20000.0 / 60.0)); }
+    float x2f (float x) const { const auto r = graphArea(); return (float) (60.0 * std::pow (20000.0 / 60.0, juce::jlimit (0.f, 1.f, (x - r.getX()) / r.getWidth()))); }
+    void tick() override
+    {
+        const int i = slot.inst;
+        for (int b = 0; b < dn::ResoSmooth::NV; ++b)
+        {
+            const float sp = proc.smSpec[i][b].load(); spec[(size_t) b] = sp > spec[(size_t) b] ? sp : std::max (sp, spec[(size_t) b] - 1.5f);
+            const float rr = proc.smRed[i][b].exchange (0.f); red[(size_t) b] = rr > red[(size_t) b] ? rr : std::max (rr, red[(size_t) b] - 0.6f);
+        }
+        const float g = proc.smGR[i].exchange (0.f); gr = g > gr ? g : std::max (g, gr - 0.4f);
+        if ((hardP->getValue() > 0.5f) != modeB[1]->getToggleState()) syncMode();
+        repaint (graphArea().expanded (4, 24).toNearestInt()); repaint (getWidth() - 80, 190, 80, 70);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        label (g, "DEPTH", { getWidth() / 2 - 62, 228, 124, 20 }, 15);
+        auto small = [&] (juce::Slider* k, const char* t) { label (g, t, { k->getX() - 20, k->getBottom() - 2, k->getWidth() + 40, 13 }, 10.5f); label (g, k->getTextFromValue (k->getValue()), { k->getX() - 20, k->getBottom() + 10, k->getWidth() + 40, 13 }, 10.5f, ui::dim()); };
+        small (knobs[1], "SHARPNESS"); small (knobs[2], "SELECTIVITY"); small (knobs[3], "MIX");
+        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCCIÓN"), getWidth() - 86, 200, 76, 14, juce::Justification::centred);
+        g.setColour (gr > 0.3f ? juce::Colour (0xffec4899) : ui::text().withAlpha (0.8f)); g.setFont (font (15, true)); g.drawText ("-" + juce::String (gr, 1) + " dB", getWidth() - 86, 216, 76, 20, juce::Justification::centred);
+        const auto r = graphArea(); if (r.getHeight() < 40) return;
+        g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
+        const float lo = (float) loP->convertFrom0to1 (loP->getValue()), hi = (float) hiP->convertFrom0to1 (hiP->getValue()), xl = f2x (lo), xh = f2x (hi);
+        g.setColour (juce::Colours::white.withAlpha (0.035f)); g.fillRect (juce::Rectangle<float> (xl, r.getY(), xh - xl, r.getHeight() - 16));
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); for (float f : { 100.f, 1000.f, 10000.f }) g.drawVerticalLine ((int) f2x (f), r.getY(), r.getBottom() - 16);
+        g.setFont (font (10.5f, true)); g.setColour (ui::text().withAlpha (0.75f));
+        for (auto [f, t] : std::vector<std::pair<float, const char*>> { { 100, "100" }, { 300, "300" }, { 1000, "1k" }, { 3000, "3k" }, { 10000, "10k" } }) g.drawText (t, (int) f2x (f) - 16, (int) r.getBottom() - 15, 32, 14, juce::Justification::centred);
+        // espectro de entrada (con un poco de inclinación para que la voz se vea pareja) y, encima, lo que se quita
+        const int NV = dn::ResoSmooth::NV; const float top = r.getY() + 6, bot = r.getBottom() - 18;
+        auto yS = [&] (int b) { const float db = spec[(size_t) b] + 3.f * std::log2 (dn::ResoSmooth::bandFreq (b) / 1000.f); return juce::jlimit (top, bot, bot - (bot - top) * (db + 84) / 78); };
+        juce::Path sp; sp.startNewSubPath (r.getX(), bot);
+        for (int b = 0; b < NV; ++b) sp.lineTo (f2x (dn::ResoSmooth::bandFreq (b)), yS (b));
+        sp.lineTo (r.getRight(), bot); sp.closeSubPath(); g.setColour (juce::Colours::white.withAlpha (0.16f)); g.fillPath (sp);
+        juce::Path rp; rp.startNewSubPath (r.getX(), top); bool any = false;
+        for (int b = 0; b < NV; ++b) { const float rr = red[(size_t) b]; any |= rr > 0.2f; rp.lineTo (f2x (dn::ResoSmooth::bandFreq (b)), top + (bot - top) * 0.55f * juce::jlimit (0.f, 1.f, rr / 18.f)); }
+        rp.lineTo (r.getRight(), top); rp.closeSubPath();
+        if (any) { g.setGradientFill (juce::ColourGradient (juce::Colour (0xffec4899).withAlpha (0.75f), 0, top, juce::Colour (0xffec4899).withAlpha (0.15f), 0, top + (bot - top) * 0.5f, false)); g.fillPath (rp); }
+        // asas del rango
+        for (int h = 0; h < 2; ++h)
+        {
+            const float x = h ? xh : xl; const bool hot = dragH == h; g.setColour (col.withAlpha (hot ? 1.f : 0.7f)); g.fillRect (x - 0.75f, r.getY() + 4, 1.5f, bot - r.getY() - 4);
+            g.fillEllipse (x - 6, r.getY() + 4, 12, 12);
+            const auto tag = juce::Rectangle<float> (h ? x - 84 : x + 8, r.getY() + (h ? 36.f : 20.f), 76, 14).constrainedWithin (r.reduced (4, 0)); g.setColour (ui::text().withAlpha (0.85f)); g.setFont (font (10.5f, true));
+            g.drawText ((h ? "HIGH " : "LOW ") + hzFmt (h ? hi : lo), tag, h ? juce::Justification::centredRight : juce::Justification::centredLeft);
+        }
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto r = graphArea();
+        if (r.contains (e.position))
+        {
+            const float dl = std::abs (e.position.x - f2x ((float) loP->convertFrom0to1 (loP->getValue()))), dh = std::abs (e.position.x - f2x ((float) hiP->convertFrom0to1 (hiP->getValue())));
+            dragH = dl <= dh ? 0 : 1; (dragH ? hiP : loP)->beginChangeGesture(); setHandle (e.position.x);
+        }
+        else ModuleCard::mouseDown (e);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (dragH >= 0) setHandle (e.position.x); else ModuleCard::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (dragH >= 0) { (dragH ? hiP : loP)->endChangeGesture(); dragH = -1; repaint(); } else ModuleCard::mouseUp (e); }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        if (! graphArea().contains (e.position)) return;
+        for (auto* q : { loP, hiP }) { q->beginChangeGesture(); q->setValueNotifyingHost (q->getDefaultValue()); q->endChangeGesture(); } repaint();
+    }
+    void setHandle (float x)
+    {
+        auto* q = dragH ? hiP : loP; const auto range = q->getNormalisableRange();
+        float f = x2f (x); if (dragH) f = std::max (f, (float) loP->convertFrom0to1 (loP->getValue()) * 1.3f); else f = std::min (f, (float) hiP->convertFrom0to1 (hiP->getValue()) / 1.3f);
+        q->setValueNotifyingHost (q->convertTo0to1 (juce::jlimit (range.start, range.end, f))); repaint();
+    }
+private:
+    juce::RangedAudioParameter *hardP, *loP, *hiP; juce::OwnedArray<juce::TextButton> modeB; juce::TextButton deltaB; std::unique_ptr<BA> deltaAtt;
+    std::array<float, dn::ResoSmooth::NV> spec {}, red {}; float gr = 0; int dragH = -1;
 };
 
 // ---------------------------------------------------------------- PREAMP 1073
@@ -1481,6 +1596,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::HardTune: return std::make_unique<UrbanCard> (p, s, pos);
         case Type::Doubler:  return std::make_unique<DoublerCard> (p, s, pos);
         case Type::SweetAir: return std::make_unique<SweetAirCard> (p, s, pos);
+        case Type::Smooth:   return std::make_unique<SmoothCard> (p, s, pos);
         default: return nullptr;
     }
 }

@@ -134,6 +134,7 @@ static void icon (G& g, Type t, R r, C c)
         case Type::Sweet: for (int k = 0; k < 4; ++k) { const float hh = s * (0.35f + 0.2f * (float) ((k * 7) % 4)); g.fillRoundedRectangle (r.getX() + (float) k * s * 0.24f, r.getBottom() - hh, s * 0.13f, hh, 1); } break;
         case Type::Dual: p.addCentredArc (ct.x, ct.y + s * 0.25f, s * 0.5f, s * 0.5f, 0, -1.6f, 1.6f, true); p.closeSubPath(); g.strokePath (p, st); { juce::Path n; n.startNewSubPath (ct.x, ct.y + s * 0.25f); n.lineTo (ct.x + s * 0.25f, ct.y - s * 0.05f); g.strokePath (n, st); } break;
         case Type::Silk: g.fillEllipse (ct.x - 2.5f, ct.y - 2.5f, 5, 5); for (int k = 1; k <= 2; ++k) { juce::Path a; const float rr = (float) k * s * 0.24f; a.addCentredArc (ct.x, ct.y, rr, rr, 0, 0.6f, 2.5f, true); juce::Path b; b.addCentredArc (ct.x, ct.y, rr, rr, 0, -2.5f, -0.6f, true); g.strokePath (a, st); g.strokePath (b, st); } break;
+        case Type::Smooth: { juce::Path a; for (int k = 0; k <= 24; ++k) { const float u = (float) k / 24, x = r.getX() + u * s * 1.1f, y = ct.y + std::sin (u * 9) * s * 0.12f - (k == 9 || k == 16 ? s * 0.3f : 0.f); k ? a.lineTo (x, y) : a.startNewSubPath (x, y); } g.strokePath (a, st); break; }
         case Type::Triple: for (int k = 1; k <= 3; ++k) { const float rr = (float) k * s * 0.16f; g.drawEllipse (ct.x - rr, ct.y - rr, rr * 2, rr * 2, 1.8f); } break;
         case Type::SweetAir: { for (int k = 0; k < 3; ++k) { juce::Path a; const float yy = ct.y - s * 0.25f + (float) k * s * 0.25f; a.startNewSubPath (r.getX(), yy); a.cubicTo (r.getX() + s * 0.3f, yy - s * 0.18f, r.getX() + s * 0.6f, yy + s * 0.18f, r.getRight(), yy - s * 0.05f); g.strokePath (a, st); } break; }
         case Type::Echo: case Type::Exciter: g.drawEllipse (ct.x - s * 0.55f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); g.drawEllipse (ct.x - s * 0.1f, ct.y - s * 0.32f, s * 0.64f, s * 0.64f, 1.8f); break;
@@ -219,6 +220,17 @@ static void art (G& g, Type t, R r, C c, float tm)
             for (int k = -1; k <= 1; ++k) { const float x = b.getCentreX() + (float) k * b.getWidth() * 0.2f; juce::Path f; f.startNewSubPath (x, b.getY() + b.getHeight() * 0.3f); f.lineTo (x, b.getY() + b.getHeight() * 0.72f); glowLine (g, f, C (0xffff9a3c), 2.2f); }
             g.setColour (C (0xff2a2d33)); g.fillRoundedRectangle (b.getX() - 3, b.getBottom() - b.getHeight() * 0.18f, b.getWidth() + 6, b.getHeight() * 0.18f, 4); break;
         }
+        case Type::Smooth:
+        {   // espectro con resonancias filosas (tenue) y la misma curva ya suavizada (brillante)
+            juce::Path raw, soft; const float base = r.getBottom() - r.getHeight() * 0.25f;
+            for (int k = 0; k <= 160; ++k)
+            {
+                const float u = (float) k / 160, x = r.getX() + r.getWidth() * u, tilt = base - r.getHeight() * 0.35f * std::sin (u * 3.f + 0.3f) - std::sin (u * 37) * r.getHeight() * 0.04f;
+                float pk = 0; for (float c0 : { 0.33f, 0.52f, 0.71f }) pk += std::exp (-std::pow ((u - c0) * 70, 2)) * r.getHeight() * (0.28f + 0.05f * std::sin (tm * 2 + c0 * 9));
+                k ? raw.lineTo (x, tilt - pk) : raw.startNewSubPath (x, tilt - pk); k ? soft.lineTo (x, tilt - pk * 0.15f) : soft.startNewSubPath (x, tilt - pk * 0.15f);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.28f)); g.strokePath (raw, juce::PathStrokeType (1.1f)); glowLine (g, soft, c, 1.8f); break;
+        }
         case Type::NoiseRed:
         { juce::Path p; for (int k = 0; k <= 120; ++k) { const float u = (float) k / 120, env = 0.25f + 0.75f * std::exp (-std::pow ((u - 0.5f) * 3, 2)), y = ct.y + (rnd.nextFloat() * 2 - 1) * env * r.getHeight() * 0.38f; const float x = r.getX() + u * r.getWidth(); k ? p.lineTo (x, y) : p.startNewSubPath (x, y); } glowLine (g, p, c, 1.2f); break; }
         case Type::Limiter:
@@ -277,9 +289,9 @@ static void art (G& g, Type t, R r, C c, float tm)
         default: break;
     }
 }
-static const char* category (Type t) { switch (t) { case Type::SweetAir: return "AIR"; case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::SweetAir: return "Dynamic Air"; case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
-static C tileColour (Type t) { switch (t) { case Type::SweetAir: return C (0xff9fd4ff); case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
+static const char* category (Type t) { switch (t) { case Type::Smooth: return "RESONANCIAS"; case Type::SweetAir: return "AIR"; case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
+static const char* subtitle (Type t) { switch (t) { case Type::Smooth: return "Resonance Suppressor"; case Type::SweetAir: return "Dynamic Air"; case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
+static C tileColour (Type t) { switch (t) { case Type::Smooth: return C (0xff7dd3c0); case Type::SweetAir: return C (0xff9fd4ff); case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
 }
 
 class ModulePicker : public juce::Component, private juce::Timer
@@ -308,17 +320,17 @@ public:
     {
         static const std::vector<Section> S {
             { "AFINACIÓN",         Type::PitchFix, { Type::PitchFix, Type::HardTune } },
-            { "TONO Y LIMPIEZA",   Type::Sweet,    { Type::Sweet, Type::Silk, Type::NoiseRed } },
+            { "TONO Y LIMPIEZA",   Type::Sweet,    { Type::Sweet, Type::Silk, Type::Smooth, Type::NoiseRed } },
             { "DINÁMICA",          Type::Limiter,  { Type::Dual, Type::Quad, Type::Limiter } },
             { "ESPACIO Y COLOR",   Type::Triple,   { Type::Triple, Type::Echo, Type::Doubler, Type::SweetAir } } };
         return S;
     }
     // título = lo que hace (grande) · subtítulo = nombre del módulo
     static juce::String role (Type t) { switch (t) { case Type::PitchFix: return "AFINADOR"; case Type::HardTune: return "AUTOTUNE"; case Type::Sweet: return "ECUALIZADOR"; case Type::Silk: return "DE-ESSER";
-        case Type::NoiseRed: return "SUPRESOR DE RUIDO"; case Type::Dual: return "COMPRESOR"; case Type::Quad: return juce::String::fromUTF8 ("COMPRESIÓN PARALELA"); case Type::Limiter: return "LIMITADOR";
+        case Type::NoiseRed: return "SUPRESOR DE RUIDO"; case Type::Smooth: return "RESONANCIAS"; case Type::Dual: return "COMPRESOR"; case Type::Quad: return juce::String::fromUTF8 ("COMPRESIÓN PARALELA"); case Type::Limiter: return "LIMITADOR";
         case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Doubler: return "DOBLADOR"; case Type::SweetAir: return "AIRE Y PRESENCIA"; case Type::Exciter: return juce::String::fromUTF8 ("SATURACIÓN"); default: return info (t).name; } }
     static juce::String detail (Type t) { switch (t) { case Type::PitchFix: return juce::String::fromUTF8 ("Pitch Fix · natural"); case Type::HardTune: return juce::String::fromUTF8 ("Urban Tune · duro / urbano"); case Type::Sweet: return juce::String::fromUTF8 ("Sweet Trick · EQ + analizador"); case Type::Silk: return juce::String::fromUTF8 ("Silk · controla las «s»");
-        case Type::NoiseRed: return juce::String::fromUTF8 ("Noise Suppressor · quita ruido de fondo"); case Type::Dual: return juce::String::fromUTF8 ("Dual Comp · FET / Opto"); case Type::Quad: return juce::String::fromUTF8 ("Quad Blend · 4 compresores"); case Type::Limiter: return juce::String::fromUTF8 ("Limiter · techo de picos");
+        case Type::NoiseRed: return juce::String::fromUTF8 ("Noise Suppressor · quita ruido de fondo"); case Type::Smooth: return juce::String::fromUTF8 ("Smooth · suaviza resonancias ásperas"); case Type::Dual: return juce::String::fromUTF8 ("Dual Comp · FET / Opto"); case Type::Quad: return juce::String::fromUTF8 ("Quad Blend · 4 compresores"); case Type::Limiter: return juce::String::fromUTF8 ("Limiter · techo de picos");
         case Type::Triple: return juce::String::fromUTF8 ("Triple Space · room, plate, hall"); case Type::Echo: return juce::String::fromUTF8 ("Echology · multi delay"); case Type::Doubler: return juce::String::fromUTF8 ("Analog Doubler · cinta ADT"); case Type::SweetAir: return juce::String::fromUTF8 ("Sweet Air · voz abierta, sin distorsión"); case Type::Exciter: return juce::String::fromUTF8 ("Harmonics · color analógico"); default: return juce::String::fromUTF8 (""); } }
     bool matches (Type t) const
     {

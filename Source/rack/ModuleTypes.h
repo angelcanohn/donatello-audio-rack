@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -107,12 +107,17 @@ inline const std::vector<TypeInfo>& catalog()
         // SWEET AIR: voz abierta y detallada por realce dinámico (sin saturación ni armónicos). Reemplaza a HARMONICS en el menú.
         { Type::SweetAir, "sa", "SWEET AIR", "DYNAMIC AIR", 0xff9fd4ff, 280, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "air", "Air", 0, 100, 0.1f, 40 }, { "pres", "Presence", 0, 100, 0.1f, 30 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
+        // SMOOTH: supresor de resonancias dinámico (estilo «soothe»). Índices: 0 on · 1 depth · 2 sharp · 3 sel · 4 lo · 5 hi · 6 hard · 7 delta · 8 mix · 9 out
+        { Type::Smooth, "sm", "SMOOTH", "RESONANCE SUPPRESSOR", 0xff7dd3c0, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
+            { "depth", "Depth", 0, 100, 0.1f, 40 }, { "sharp", "Sharpness", 0, 100, 0.1f, 50 }, { "sel", "Selectivity", 0, 100, 0.1f, 50 },
+            { "lo", "Low Freq", 100, 8000, 1, 1000, 0.35f }, { "hi", "High Freq", 1000, 20000, 10, 12000, 0.45f }, { "hard", "Hard", 0, 1, 1, 0, 1, true },
+            { "delta", "Delta", 0, 1, 1, 0, 1, true }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Quad, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {
