@@ -21,22 +21,26 @@ public:
     }
 
     // ---- construcción de la franja de controles
-    int section (const juce::String& t, int cols) { secs.push_back ({ t, cols }); return (int) secs.size() - 1; }
+    // finish: 0 panel negro anodizado · 1 aluminio plateado · 2 azul anodizado
+    enum Finish { Black = 0, Silver = 1, Navy = 2 };
+    int section (const juce::String& t, int cols, int finish = Black) { secs.push_back ({ t, cols, finish }); return (int) secs.size() - 1; }
     juce::Slider& knob (int sec, const char* id, const juce::String& lab, std::function<juce::String (double)> fmt, bool bip = false)
     {
         auto* s = sliders.add (new juce::Slider()); addAndMakeVisible (s); sAtt.add (new SA (proc.apvts, pid (T, inst, id), *s));
-        setupKnob (*s, col, std::move (fmt), true, bip); auto* q = proc.param (T, inst, id); s->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+        setupKnob (*s, col, std::move (fmt), false, bip); s->getProperties().set ("hw", secs[(size_t) sec].finish == Silver ? 2 : 1); auto* q = proc.param (T, inst, id); s->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
         s->onValueChange = [this] { repaint(); }; ctls.push_back ({ s, lab, sec, 0 }); return *s;
     }
     juce::Button& toggle (int sec, const char* id, const juce::String& lab)
     {
         auto* b = buttons.add (new juce::TextButton (lab)); b->setClickingTogglesState (true); addAndMakeVisible (b); bAtt.add (new BA (proc.apvts, pid (T, inst, id), *b));
         b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); b->setColour (juce::TextButton::textColourOnId, col.brighter (0.4f)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.55f));
+        b->getProperties().set ("hw", secs[(size_t) sec].finish == Silver ? 2 : 1); b->getProperties().set ("col", (juce::int64) col.getARGB());
         b->onStateChange = [this] { repaint(); }; ctls.push_back ({ b, {}, sec, 1 }); return *b;
     }
     juce::ComboBox& combo (int sec, const char* id, const juce::String& lab, const juce::StringArray& items)
     {
         auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c); c->addItemList (items, 1); cAtt.add (new CA (proc.apvts, pid (T, inst, id), *c));
+        c->setColour (juce::ComboBox::backgroundColourId, juce::Colour (0xff0b0c0e)); c->setColour (juce::ComboBox::outlineColourId, juce::Colours::black); c->setColour (juce::ComboBox::textColourId, juce::Colour (0xffffd9a0));
         c->onChange = [this] { repaint(); }; ctls.push_back ({ c, lab, sec, 2 }); return *c;
     }
 
@@ -54,9 +58,9 @@ public:
             {
                 const int row = k / secs[si].cols, colI = k % secs[si].cols; ++k;
                 const float cx = x + cell * (float) colI, cy = (float) st.getY() + 30 + (float) row * kRowH;
-                if (c.kind == 0) c.c->setBounds (juce::roundToInt (cx + cell / 2 - 29), juce::roundToInt (cy), 58, 58);
-                else if (c.kind == 1) c.c->setBounds (juce::roundToInt (cx + 5), juce::roundToInt (cy + 16), juce::roundToInt (cell - 10), 26);
-                else c.c->setBounds (juce::roundToInt (cx + 4), juce::roundToInt (cy + 18), juce::roundToInt (cell - 8), 26);
+                if (c.kind == 0) c.c->setBounds (juce::roundToInt (cx + cell / 2 - 31), juce::roundToInt (cy - 2), 62, 62);
+                else if (c.kind == 1) c.c->setBounds (juce::roundToInt (cx + 5), juce::roundToInt (cy + 20), juce::roundToInt (cell - 10), 28);
+                else c.c->setBounds (juce::roundToInt (cx + 4), juce::roundToInt (cy + 22), juce::roundToInt (cell - 8), 26);
             }
             x += w + kGap;
         }
@@ -67,22 +71,34 @@ public:
         const auto pn = panel().toFloat(); g.setColour (juce::Colour (0xff131417)); g.fillRoundedRectangle (pn, 14); g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (pn, 14, 1.2f);
         g.setColour (ui::text()); g.setFont (font (20, true)); g.drawText (title, pn.withHeight (56).reduced (24, 0), juce::Justification::centredLeft);
         g.setColour (ui::dim()); g.setFont (font (11)); g.drawText (hint, pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
-        const auto gr = graph(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (gr, 10); g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (gr, 10, 1);
-        { juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (gr.toNearestInt()); paintGraph (g, gr.reduced (10, 8)); }
+        const auto gr = graph();
+        {   // la gráfica como la pantalla del equipo: marco metálico y cristal
+            const auto fr = gr.expanded (7); juce::ColourGradient m (juce::Colour (0xff4a4d54), 0, fr.getY(), juce::Colour (0xff17181b), 0, fr.getBottom(), false); g.setGradientFill (m); g.fillRoundedRectangle (fr, 13);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.drawRoundedRectangle (fr, 13, 1.f); g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawLine (fr.getX() + 12, fr.getY() + 1, fr.getRight() - 12, fr.getY() + 1, 1.f);
+            for (auto pt : { fr.getTopLeft().translated (9, 9), fr.getTopRight().translated (-9, 9), fr.getBottomLeft().translated (9, -9), fr.getBottomRight().translated (-9, -9) }) screw (g, pt, 3.2f);
+        }
+        g.setColour (juce::Colour (0xff060708)); g.fillRoundedRectangle (gr, 8);
+        { juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (gr.toNearestInt()); paintGraph (g, gr.reduced (10, 8));
+          g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.05f), 0, gr.getY(), juce::Colours::transparentWhite, 0, gr.getY() + gr.getHeight() * 0.35f, false)); g.fillRoundedRectangle (gr, 8); }
+        g.setColour (juce::Colours::black); g.drawRoundedRectangle (gr, 8, 1.5f);
         // franja de controles: una caja por sección
         const auto st = strip();
         for (size_t si = 0; si < secs.size() && si < secX.size(); ++si)
         {
-            const juce::Rectangle<float> box (secX[si].first - 6, (float) st.getY(), secX[si].second + 12, (float) st.getHeight());
-            g.setColour (juce::Colour (0xff0d0e11)); g.fillRoundedRectangle (box, 10);
-            g.setColour (col.withAlpha (0.85f)); g.setFont (font (11, true)); g.drawText (secs[si].title, box.reduced (12, 0).withHeight (26), juce::Justification::centredLeft);
+            const juce::Rectangle<float> box (secX[si].first - kPad, (float) st.getY(), secX[si].second + kPad * 2, (float) st.getHeight());
+            faceplate (g, box, secs[si].finish, secs[si].title);
+            faceplateExtras (g, (int) si, box, juce::Rectangle<float> (secX[si].first + cellW() * (float) (secs[si].cols - 1), (float) st.getY() + 26, cellW(), kRowH));
         }
-        g.setColour (ui::dim()); g.setFont (font (10));
         for (auto& c : ctls) if (c.label.isNotEmpty())
         {
-            const auto b = c.c->getBounds(); const float cell = cellW();
-            const juce::Rectangle<float> lr ((float) b.getCentreX() - cell / 2, c.kind == 0 ? (float) b.getBottom() : (float) b.getY() - 15, cell, 14);
-            g.drawText (c.label, lr, juce::Justification::centred);
+            const auto b = c.c->getBounds(); const float cell = cellW(); const bool silver = secs[(size_t) c.sec].finish == Silver;
+            const juce::Rectangle<float> lr ((float) b.getCentreX() - cell / 2, c.kind == 0 ? (float) b.getBottom() - 1 : (float) b.getY() - 15, cell, 13);
+            g.setColour (silver ? juce::Colour (0xff1c1d20) : juce::Colours::white.withAlpha (0.82f)); g.setFont (font (9.5f, true)); g.drawText (c.label, lr, juce::Justification::centred);
+            if (c.kind == 0) if (auto* sl = dynamic_cast<juce::Slider*> (c.c))
+            {   // valor en una ventanita debajo del nombre
+                const auto vr = juce::Rectangle<float> ((float) b.getCentreX() - 30, lr.getBottom() + 1, 60, 13); g.setColour (juce::Colour (0xff050506).withAlpha (silver ? 0.85f : 0.7f)); g.fillRoundedRectangle (vr, 3);
+                g.setColour (col.brighter (0.5f)); g.setFont (font (9.5f)); g.drawText (sl->getTextFromValue (sl->getValue()), vr, juce::Justification::centred);
+            }
         }
     }
     void mouseDown (const juce::MouseEvent& e) override { if (! panel().contains (e.getPosition())) { if (onClose) onClose(); return; } if (graph().contains (e.position)) graphDown (e); }
@@ -100,6 +116,38 @@ protected:
     virtual void graphDouble (const juce::MouseEvent&) {}
     virtual void graphMove (const juce::MouseEvent&) {}
     virtual void tickAdv() {}
+    virtual void faceplateExtras (juce::Graphics&, int /*section*/, juce::Rectangle<float> /*panel*/, juce::Rectangle<float> /*lastCell*/) {}
+    static void screw (juce::Graphics& g, juce::Point<float> c, float r)
+    {
+        juce::ColourGradient m (juce::Colour (0xffd4d6db), c.x - r, c.y - r, juce::Colour (0xff5a5d63), c.x + r, c.y + r, false); g.setGradientFill (m); g.fillEllipse (c.x - r, c.y - r, r * 2, r * 2);
+        g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawEllipse (c.x - r, c.y - r, r * 2, r * 2, 0.7f); g.drawLine (c.x - r * 0.65f, c.y - r * 0.3f, c.x + r * 0.65f, c.y + r * 0.3f, 1.f);
+    }
+    // frente de un equipo de rack: metal cepillado, orejas con agujeros y tornillos, nombre grabado
+    void faceplate (juce::Graphics& g, juce::Rectangle<float> box, int finish, const juce::String& name)
+    {
+        const juce::Colour top = finish == Silver ? juce::Colour (0xffd9dbdf) : finish == Navy ? juce::Colour (0xff1f3550) : juce::Colour (0xff2a2c31),
+                           bot = finish == Silver ? juce::Colour (0xff9ea2a9) : finish == Navy ? juce::Colour (0xff0f1c2c) : juce::Colour (0xff111215);
+        { juce::Path sh; sh.addRoundedRectangle (box, 4); juce::DropShadow (juce::Colours::black.withAlpha (0.7f), 12, { 0, 4 }).drawForPath (g, sh); }
+        g.setGradientFill (juce::ColourGradient (top, 0, box.getY(), bot, 0, box.getBottom(), false)); g.fillRoundedRectangle (box, 4);
+        { juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (box.toNearestInt()); juce::Random rnd (17);   // cepillado
+          for (float y = box.getY(); y < box.getBottom(); y += 1.5f) { g.setColour ((finish == Silver ? juce::Colours::white : juce::Colours::white).withAlpha (rnd.nextFloat() * (finish == Silver ? 0.12f : 0.035f))); g.drawHorizontalLine ((int) y, box.getX(), box.getRight()); } }
+        g.setColour (juce::Colours::white.withAlpha (finish == Silver ? 0.6f : 0.14f)); g.drawLine (box.getX() + 2, box.getY() + 1, box.getRight() - 2, box.getY() + 1, 1.f);
+        g.setColour (juce::Colours::black.withAlpha (0.65f)); g.drawRoundedRectangle (box, 4, 1.f);
+        // orejas del rack
+        for (int side = 0; side < 2; ++side)
+        {
+            const juce::Rectangle<float> ear (side ? box.getRight() - kEar : box.getX(), box.getY(), kEar, box.getHeight());
+            g.setColour (juce::Colours::black.withAlpha (finish == Silver ? 0.12f : 0.3f)); g.fillRect (ear);
+            g.setColour (juce::Colours::black.withAlpha (0.4f)); g.drawVerticalLine ((int) (side ? ear.getX() : ear.getRight()), box.getY() + 3, box.getBottom() - 3);
+            for (float yy : { box.getY() + 16, box.getBottom() - 16 })
+            { const juce::Rectangle<float> slot (ear.getCentreX() - 3.5f, yy - 6, 7, 12); g.setColour (juce::Colour (0xff050506)); g.fillRoundedRectangle (slot, 3.5f); screw (g, slot.getCentre(), 3.4f); }
+        }
+        // nombre grabado (con su sombra) y una línea fina
+        const auto tr = box.reduced (kEar + 8, 0).withHeight (24).translated (0, 3); const bool lt = finish == Silver;
+        spacedText (g, name, tr.translated (0, 1), 10.5f, 2.f, lt ? juce::Colours::white.withAlpha (0.7f) : juce::Colours::black.withAlpha (0.8f), true);
+        spacedText (g, name, tr, 10.5f, 2.f, lt ? juce::Colour (0xff1b1c1f) : col.brighter (0.35f), true);
+        g.setColour (lt ? juce::Colours::black.withAlpha (0.18f) : col.withAlpha (0.35f)); g.drawHorizontalLine ((int) tr.getBottom() + 1, box.getX() + kEar + 10, box.getRight() - kEar - 10);
+    }
     float val (const char* id) const { auto* q = proc.param (T, inst, id); return q->convertFrom0to1 (q->getValue()); }
     void setVal (const char* id, float v) { auto* q = proc.param (T, inst, id); q->setValueNotifyingHost (q->convertTo0to1 (v)); }
     void begin (const char* id) { proc.param (T, inst, id)->beginChangeGesture(); }
@@ -112,7 +160,7 @@ protected:
         const auto p = panel(); const int h = 34 + juce::roundToInt ((float) rows * kRowH); return { p.getX() + 20, p.getBottom() - h - 16, p.getWidth() - 40, h };
     }
     juce::Rectangle<float> graph() const { const auto p = panel(), s = strip(); return juce::Rectangle<int> (p.getX() + 20, p.getY() + 60, p.getWidth() - 40, s.getY() - p.getY() - 74).toFloat(); }
-    float cellW() const { int c = 0; for (auto& s : secs) c += s.cols; const auto st = strip(); return juce::jmin (92.f, ((float) st.getWidth() - kGap * (float) (secs.size() - 1)) / (float) juce::jmax (1, c)); }
+    float cellW() const { int c = 0; for (auto& s : secs) c += s.cols; const auto st = strip(); return juce::jmin (92.f, ((float) st.getWidth() - kGap * (float) (secs.size() - 1) - kPad * 2) / (float) juce::jmax (1, c)); }
     static juce::String hzS (double v) { return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + "k" : juce::String (juce::roundToInt (v)); }
     static juce::String msS (double v) { return v < 1000 ? juce::String (v, v < 10 ? 2 : (v < 100 ? 1 : 0)) + " ms" : juce::String (v / 1000, 2) + " s"; }
     static float lx (juce::Rectangle<float> r, double f) { return r.getX() + r.getWidth() * (float) (std::log (f / 20) / std::log (1000.0)); }
@@ -124,12 +172,12 @@ protected:
     }
 
     DonatelloRackProcessor& proc; const Type T; const int inst; juce::String title, hint; juce::Colour col; std::function<void()> onClose;
-    static constexpr float kRowH = 86, kGap = 18;
+    static constexpr float kRowH = 104, kGap = 52, kPad = 22, kEar = 16;
 
 private:
     void timerCallback() override { tickAdv(); }
     struct Ctl { juce::Component* c; juce::String label; int sec, kind; };
-    struct Sec { juce::String title; int cols; };
+    struct Sec { juce::String title; int cols, finish; };
     std::vector<Sec> secs; std::vector<Ctl> ctls; std::vector<std::pair<float, float>> secX;
     juce::TextButton closeB; juce::OwnedArray<juce::Slider> sliders; juce::OwnedArray<juce::TextButton> buttons; juce::OwnedArray<juce::ComboBox> combos;
     juce::OwnedArray<SA> sAtt; juce::OwnedArray<BA> bAtt; juce::OwnedArray<CA> cAtt;
@@ -144,7 +192,7 @@ public:
     TripleAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Triple, i, juce::String::fromUTF8 ("TRIPLE SPACE  ·  REVERB AVANZADA"), std::move (c))
     {
         hint = juce::String::fromUTF8 ("Arrastra los puntos: DECAY (centro) · graves · agudos · LOW/HIGH CUT  ·  doble clic: valor por defecto");
-        const int sp = section ("ESPACIO", 5), ch = section (juce::String::fromUTF8 ("CARÁCTER"), 4), de = section ("DECAY EQ", 2), eq = section ("EQ DE LA REVERB", 3), stp = section (juce::String::fromUTF8 ("ESTÉREO · DUCK"), 3);
+        const int sp = section ("ESPACIO", 5, Navy), ch = section (juce::String::fromUTF8 ("CARÁCTER"), 4, Navy), de = section ("DECAY EQ", 2, Navy), eq = section ("EQ DE LA REVERB", 3, Navy), stp = section (juce::String::fromUTF8 ("ESTÉREO · DUCK"), 3, Navy);
         knob (sp, "dec", "DECAY", [this] (double v) { return juce::String (midRT (v), 1) + " s"; });
         knob (sp, "pre", "PRE-DELAY", [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; });
         knob (sp, "size", "SIZE", pct0); knob (sp, "dist", "DISTANCE", pct0); knob (sp, "amt", "MIX", pct0);
@@ -262,7 +310,7 @@ public:
             knob (s, ("hp" + n).toRawUTF8(), "HPF", [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v); });
             knob (s, ("lp" + n).toRawUTF8(), "LPF", [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzS (v); });
         }
-        const int g = section ("GLOBAL", 2); toggle (g, "sync", "SYNC DAW");
+        const int g = section ("GLOBAL", 2); toggle (g, "sync", "SYNC");
         knob (g, "lc", "LOW CUT", [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v); }); knob (g, "hc", "HIGH CUT", [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzS (v); });
     }
 
@@ -326,14 +374,14 @@ public:
     DualAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Dual, i, juce::String::fromUTF8 ("DUAL COMP  ·  FET + OPTO AVANZADO"), std::move (c))
     {
         hint = juce::String::fromUTF8 ("FET (1176) primero, luego OPTO (LA-2A) · el umbral se adapta solo a tu voz: INPUT y PEAK REDUCTION lo mueven");
-        const int f = section (juce::String::fromUTF8 ("FET  ·  1176"), 5), o = section (juce::String::fromUTF8 ("OPTO  ·  LA-2A"), 4), g = section ("GENERAL", 3);
+        const int f = section (juce::String::fromUTF8 ("FET  ·  1176"), 6, Black), o = section (juce::String::fromUTF8 ("OPTO  ·  LA-2A"), 5, Silver), g = section ("GENERAL", 3, Black);
         toggle (f, "fOn", "FET ON"); knob (f, "fIn", "INPUT", [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true);
         combo (f, "fRat", "RATIO", echoTimes (8));
         knob (f, "fAtk", "ATTACK", [] (double v) { return v < 1 ? juce::String (juce::roundToInt (v * 1000)) + juce::String::fromUTF8 (" µs") : juce::String (v, 1) + " ms"; });
         knob (f, "fRel", "RELEASE", [] (double v) { return v < 1000 ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v / 1000, 2) + " s"; });
         toggle (o, "oOn", "OPTO ON"); knob (o, "oPk", "PEAK RED.", [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true);
         toggle (o, "oLim", "LIMIT"); knob (o, "oEmp", "EMPHASIS", [] (double v) { return v < 0.5 ? juce::String ("OFF") : pct0 (v); });
-        knob (g, "amt", "MIX", pct0); knob (g, "scHp", "SC HPF", [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v); }); toggle (g, "mkOn", "AUTO MAKEUP");
+        knob (g, "amt", "MIX", pct0); knob (g, "scHp", "SC HPF", [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v); }); toggle (g, "mkOn", "MAKEUP");
         hist.assign (180, { 0.f, 0.f });
     }
 
@@ -341,7 +389,7 @@ private:
     void tickAdv() override
     {
         const float a = proc.grFet[inst].load(), b = proc.grOpto[inst].load(); fv = a > fv ? a : std::max (a, fv - 0.6f); ov = b > ov ? b : std::max (b, ov - 0.3f);
-        hist.erase (hist.begin()); hist.push_back ({ fv, ov }); repaint (graph().toNearestInt());
+        hist.erase (hist.begin()); hist.push_back ({ fv, ov }); repaint (graph().expanded (8).toNearestInt()); repaint (strip());
     }
     void paintGraph (juce::Graphics& g, juce::Rectangle<float> r) override
     {
@@ -366,6 +414,19 @@ private:
         g.drawText (juce::String::fromUTF8 ("RATIO FET ") + echoTimes (8)[juce::roundToInt (val ("fRat"))] + (val ("oLim") > 0.5f ? juce::String::fromUTF8 ("  ·  OPTO LIMIT") : juce::String::fromUTF8 ("  ·  OPTO COMP")), juce::Rectangle<float> (side.getX(), side.getY() + 150, side.getWidth(), 14), juce::Justification::left);
         g.drawText (juce::String::fromUTF8 ("REDUCCIÓN DE GANANCIA · últimos 6 s"), plot.withTrimmedTop (plot.getHeight() - 14).withTrimmedLeft (40), juce::Justification::left);
     }
+    // VU de aguja en la última celda del frente FET (negro) y del OPTO (plateado): muestra la reducción de cada etapa
+    void faceplateExtras (juce::Graphics& g, int si, juce::Rectangle<float>, juce::Rectangle<float> cell) override
+    {
+        if (si > 1) return; const float gr = si ? ov : fv; const auto r = cell.reduced (6, 10).withTrimmedTop (4);
+        g.setColour (juce::Colour (0xff1a1a1c)); g.fillRoundedRectangle (r, 4);
+        const auto face = r.reduced (3); g.setGradientFill (juce::ColourGradient (juce::Colour (0xfff6e7b8), 0, face.getY(), juce::Colour (0xffd9c48a), 0, face.getBottom(), false)); g.fillRoundedRectangle (face, 2);
+        const juce::Point<float> pv (face.getCentreX(), face.getBottom() + face.getHeight() * 0.35f); const float L = face.getHeight() * 1.05f, a0 = -0.85f, a1 = 0.85f;
+        g.setColour (juce::Colour (0xff2b2418)); for (int k = 0; k <= 6; ++k) { const float a = a1 - (a1 - a0) * (float) k / 6; g.drawLine (pv.x + L * 0.82f * std::sin (a), pv.y - L * 0.82f * std::cos (a), pv.x + L * 0.92f * std::sin (a), pv.y - L * 0.92f * std::cos (a), 1.f); }
+        g.setFont (font (7.5f, true)); g.drawText ("GR", face.withTrimmedTop (face.getHeight() * 0.55f), juce::Justification::centred);
+        { juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (face.toNearestInt()); const float a = a1 - (a1 - a0) * juce::jlimit (0.f, 1.f, gr / 20.f);
+          g.setColour (juce::Colour (0xffb3261e)); g.drawLine (pv.x, pv.y, pv.x + L * std::sin (a), pv.y - L * std::cos (a), 1.4f); }
+        g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.35f), 0, face.getY(), juce::Colours::transparentWhite, 0, face.getCentreY(), false)); g.fillRoundedRectangle (face, 2);
+    }
     std::vector<std::pair<float, float>> hist; float fv = 0, ov = 0;
 };
 
@@ -376,12 +437,12 @@ public:
     SilkAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Silk, i, juce::String::fromUTF8 ("SILK  ·  DE-ESSER AVANZADO"), std::move (c))
     {
         hint = juce::String::fromUTF8 ("Arrastra la banda para elegir la frecuencia · la curva muestra cuánto se baja ahora mismo");
-        const int d = section (juce::String::fromUTF8 ("DETECCIÓN"), 3), y = section (juce::String::fromUTF8 ("DINÁMICA"), 5), m = section ("MODO MUTE S", 2);
+        const int d = section (juce::String::fromUTF8 ("DETECCIÓN"), 3, Silver), y = section (juce::String::fromUTF8 ("DINÁMICA"), 5, Silver), m = section ("MODO MUTE S", 2, Silver);
         knob (d, "freq", "FREQ", [] (double v) { return hzS (v); }); knob (d, "thr", "THRESHOLD", [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true);
         knob (d, "bw", "ANCHO", [] (double v) { return juce::String::fromUTF8 ("×") + juce::String (v, 2); });
         knob (y, "amt", "AMOUNT", pct0); knob (y, "rng", "RANGE", [] (double v) { return v < 0 ? juce::String ("AUTO") : juce::String (v, 1) + " dB"; });
         knob (y, "atk", "ATTACK", [] (double v) { return juce::String (v, 2) + " ms"; }); knob (y, "rel", "RELEASE", [] (double v) { return juce::String (v, v < 100 ? 1 : 0) + " ms"; });
-        toggle (y, "wide", "BANDA COMPLETA");
+        toggle (y, "wide", "WIDE");
         knob (m, "mix", "S MIX", pct0); knob (m, "hold", "HOLD", [] (double v) { return juce::String (v, 1) + " ms"; });
         hist.assign (180, 0.f);
     }

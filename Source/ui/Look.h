@@ -147,6 +147,7 @@ public:
     // knob: aro de color fino con brillo suave, cuerpo metálico oscuro, indicador blanco y valor en el centro
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
     {
+        if (const int hw = s.getProperties()["hw"]; hw > 0) { drawHardwareKnob (g, x, y, w, h, pos, a0, a1, s, hw); return; }
         const auto col = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("col", (juce::int64) 0xff3ddbb4));
         const bool bip = s.getProperties()["bip"]; const bool showVal = s.getProperties().getWithDefault ("showValue", true); const bool red = s.getProperties()["red"];
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (5); const float d = std::min (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
@@ -176,6 +177,39 @@ public:
         ptr.startNewSubPath (c.x + p0 * std::sin (ang), c.y - p0 * std::cos (ang)); ptr.lineTo (c.x + p1 * std::sin (ang), c.y - p1 * std::cos (ang));
         g.setColour (juce::Colours::white.withAlpha (0.95f)); g.strokePath (ptr, juce::PathStrokeType (juce::jmax (1.8f, d * 0.018f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         if (showVal) { g.setColour (text()); g.setFont (font (juce::jmax (11.f, d * 0.15f))); g.drawText (s.getTextFromValue (s.getValue()), r.withSizeKeepingCentre (d * 0.8f, d * 0.3f), juce::Justification::centred); }
+    }
+
+    // knob de equipo real (ventanas avanzadas): marcas grabadas en el panel alrededor y perilla metálica
+    //  hw 1: panel oscuro → perilla plateada con faldón · hw 2: panel plateado → perilla negra con línea blanca
+    void drawHardwareKnob (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s, int hw)
+    {
+        const auto col = juce::Colour ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("col", (juce::int64) 0xff3ddbb4));
+        auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2); const float d = std::min (r.getWidth(), r.getHeight()); r = r.withSizeKeepingCentre (d, d);
+        const auto c = r.getCentre(); const float rad = d / 2, ang = a0 + pos * (a1 - a0); const bool dark = hw == 1;
+        // marcas de la escala (grabadas)
+        const auto tick = dark ? juce::Colours::white.withAlpha (0.55f) : juce::Colour (0xff1a1a1c).withAlpha (0.7f);
+        for (int k = 0; k <= 10; ++k) { const float a = a0 + (a1 - a0) * (float) k / 10, r0 = rad * 0.86f, r1 = rad * (k % 5 == 0 ? 1.0f : 0.95f);
+            g.setColour (tick); g.drawLine (c.x + r0 * std::sin (a), c.y - r0 * std::cos (a), c.x + r1 * std::sin (a), c.y - r1 * std::cos (a), k % 5 == 0 ? 1.4f : 1.f); }
+        // arco de valor fino (color del módulo) por fuera de la perilla
+        { juce::Path v; const float rv = rad * 0.8f; v.addCentredArc (c.x, c.y, rv, rv, 0, a0, ang, true); g.setColour (col.withAlpha (s.isEnabled() ? 0.9f : 0.3f)); g.strokePath (v, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+        const float kr = rad * 0.68f;
+        { juce::Path sh; sh.addEllipse (c.x - kr, c.y - kr + d * 0.05f, kr * 2, kr * 2); juce::DropShadow (juce::Colours::black.withAlpha (dark ? 0.8f : 0.5f), (int) (d * 0.1f), {}).drawForPath (g, sh); }
+        if (dark)
+        {   // faldón plateado + tapa cepillada
+            juce::ColourGradient sk (juce::Colour (0xffd9dbe0), c.x - kr, c.y - kr, juce::Colour (0xff5d6067), c.x + kr, c.y + kr, false); g.setGradientFill (sk); g.fillEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+            const float cr = kr * 0.72f; juce::ColourGradient cap (juce::Colour (0xfff4f5f7), c.x - cr * 0.4f, c.y - cr * 0.6f, juce::Colour (0xff8d9097), c.x + cr * 0.5f, c.y + cr, true); g.setGradientFill (cap); g.fillEllipse (c.x - cr, c.y - cr, cr * 2, cr * 2);
+            g.setColour (juce::Colours::black.withAlpha (0.25f)); g.drawEllipse (c.x - cr, c.y - cr, cr * 2, cr * 2, 0.8f);
+            for (int k = 0; k < 36; ++k) { const float a = (float) k * juce::MathConstants<float>::twoPi / 36; g.setColour (juce::Colours::black.withAlpha (0.08f)); g.drawLine (c.x + cr * std::sin (a), c.y - cr * std::cos (a), c.x + kr * std::sin (a), c.y - kr * std::cos (a), 0.8f); }   // estrías del faldón
+            juce::Path p; p.startNewSubPath (c.x + kr * 0.15f * std::sin (ang), c.y - kr * 0.15f * std::cos (ang)); p.lineTo (c.x + kr * 0.98f * std::sin (ang), c.y - kr * 0.98f * std::cos (ang));
+            g.setColour (juce::Colour (0xff111214)); g.strokePath (p, juce::PathStrokeType (juce::jmax (2.f, d * 0.035f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+        else
+        {   // perilla negra de baquelita
+            juce::ColourGradient b (juce::Colour (0xff4a4c52), c.x - kr * 0.4f, c.y - kr * 0.7f, juce::Colour (0xff0b0b0d), c.x + kr * 0.4f, c.y + kr, true); g.setGradientFill (b); g.fillEllipse (c.x - kr, c.y - kr, kr * 2, kr * 2);
+            g.setColour (juce::Colours::white.withAlpha (0.1f)); g.drawEllipse (c.x - kr + 0.5f, c.y - kr + 0.5f, kr * 2 - 1, kr * 2 - 1, 1.f);
+            juce::Path p; p.startNewSubPath (c.x + kr * 0.3f * std::sin (ang), c.y - kr * 0.3f * std::cos (ang)); p.lineTo (c.x + kr * 0.95f * std::sin (ang), c.y - kr * 0.95f * std::cos (ang));
+            g.setColour (juce::Colours::white); g.strokePath (p, juce::PathStrokeType (juce::jmax (2.f, d * 0.035f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
     }
 
     // fader horizontal OUT GAIN: línea fina, puntos de escala y tirador con línea blanca
@@ -230,9 +264,27 @@ public:
     void positionComboBoxText (juce::ComboBox& b, juce::Label& l) override { l.setBounds (8, 0, b.getWidth() - 26, b.getHeight()); l.setFont (getComboBoxFont (b)); l.setJustificationType (juce::Justification::centredLeft); }
     juce::Font getPopupMenuFont() override { return font (14); }
     juce::Font getTextButtonFont (juce::TextButton&, int h) override { return font (juce::jmin (16.f, (float) h * 0.45f)); }
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool hl, bool down) override
+    {
+        if (const int hw = b.getProperties()["hw"]; hw > 0)
+        { g.setColour (hw == 1 ? juce::Colours::white.withAlpha (b.getToggleState() ? 0.95f : 0.65f) : juce::Colour (0xff17181b).withAlpha (b.getToggleState() ? 0.95f : 0.7f));
+          g.setFont (font (juce::jmin (11.5f, (float) b.getHeight() * 0.42f), true)); g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedLeft (20).withTrimmedRight (4), juce::Justification::centred); return; }
+        LookAndFeel_V4::drawButtonText (g, b, hl, down);
+    }
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& bgc, bool hl, bool down) override
     {
         auto r = b.getLocalBounds().toFloat().reduced (0.5f); const bool on = b.getToggleState();
+        if (const int hw = b.getProperties()["hw"]; hw > 0)
+        {   // botón de equipo: metálico con piloto que se enciende
+            const auto c = juce::Colour ((juce::uint32) (juce::int64) b.getProperties().getWithDefault ("col", (juce::int64) 0xff3ddbb4));
+            juce::ColourGradient m (hw == 1 ? juce::Colour (0xff3b3e45) : juce::Colour (0xfff0f1f3), 0, r.getY(), hw == 1 ? juce::Colour (0xff15161a) : juce::Colour (0xffa9acb2), 0, r.getBottom(), false);
+            g.setGradientFill (m); g.fillRoundedRectangle (r, 5); if (down) { g.setColour (juce::Colours::black.withAlpha (0.15f)); g.fillRoundedRectangle (r, 5); }
+            g.setColour (juce::Colours::black.withAlpha (0.55f)); g.drawRoundedRectangle (r, 5, 1.f); g.setColour (juce::Colours::white.withAlpha (hl ? 0.35f : 0.18f)); g.drawLine (r.getX() + 5, r.getY() + 1.2f, r.getRight() - 5, r.getY() + 1.2f, 1.f);
+            const float lr = 4.f, lx = r.getX() + 11, ly = r.getCentreY();
+            if (on) { g.setColour (c.withAlpha (0.35f)); g.fillEllipse (lx - lr * 2.2f, ly - lr * 2.2f, lr * 4.4f, lr * 4.4f); }
+            g.setColour (on ? c.brighter (0.4f) : juce::Colour (0xff2a2b2f)); g.fillEllipse (lx - lr, ly - lr, lr * 2, lr * 2); g.setColour (juce::Colours::black.withAlpha (0.6f)); g.drawEllipse (lx - lr, ly - lr, lr * 2, lr * 2, 0.8f);
+            return;
+        }
         const auto c = b.getProperties().contains ("col") ? juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["col"]) : juce::Colour (0xff3a3d45);
         g.setColour (on ? b.findColour (juce::TextButton::buttonOnColourId) : bgc.brighter (hl ? 0.08f : 0).darker (down ? 0.1f : 0)); g.fillRoundedRectangle (r, 8);
         g.setColour (b.getProperties().contains ("col") ? c : juce::Colour (0xff3a3d45)); g.drawRoundedRectangle (r, 8, b.getProperties().contains ("col") ? 1.6f : 1.f);
