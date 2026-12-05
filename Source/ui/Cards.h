@@ -404,7 +404,7 @@ public:
     }
     void tick() override
     {
-        const float a = proc.clipL.load(), b = proc.clipR.load();   // las barras = lo que entra al OUTPUT (antes del GAIN), con o sin clipper · la salida final va en SALIDA ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);
+        const float a = proc.clipL.load(), b = proc.clipR.load(); ml = std::max (a, ml * 0.85f); mr = std::max (b, mr * 0.85f);   // las barras = lo que entra al OUTPUT (antes del GAIN), con o sin clipper · la salida final va en SALIDA
         const float o = std::max (proc.outL.load(), proc.outR.load()); outPk = o > outPk ? o : outPk * 0.95f;
         const float gq = proc.outGR.exchange (0.f); gr = gq > gr ? gq : gr * 0.88f;
         const int md = juce::roundToInt (proc.param (slot.type, slot.inst, "cmode")->convertFrom0to1 (proc.param (slot.type, slot.inst, "cmode")->getValue()));
