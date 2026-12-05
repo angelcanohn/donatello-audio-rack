@@ -20,7 +20,7 @@ public:
         for (auto* k : { &fK, &gK, &qK, &lcK, &hcK, &mixK, &rngK, &thrK, &atkK, &relK }) addAndMakeVisible (k);
         addAndMakeVisible (dynOn); addAndMakeVisible (autoB);
         autoB.setButtonText ("AUTO"); autoB.setClickingTogglesState (true); autoB.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); autoB.setColour (juce::TextButton::textColourOnId, col);
-        autoB.setTooltip (juce::String::fromUTF8 ("Umbral automático: cada banda aprende el nivel habitual de su zona y actúa solo en los picos"));
+        autoB.setTooltip (juce::String::fromUTF8 ("Umbral automático: cada banda aprende el balance habitual de su zona frente a la voz y actúa solo cuando sobresale (no depende del volumen)"));
         autoA = std::make_unique<BA> (proc.apvts, rack::pid (T, inst, "dAuto"), autoB);
         atkA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dAtk"), atkK); relA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dRel"), relK);
         setupKnob (atkK, col, [] (double v) { return juce::String (v, v < 10 ? 1 : 0); }, true); setupKnob (relK, col, [] (double v) { return juce::String (juce::roundToInt (v)); }, true);

@@ -9,7 +9,7 @@ namespace dn {
 
 // type: 0 Bell · 1 Low Shelf · 2 High Shelf · 3 Notch
 // DINÁMICO (dyn): la banda escucha solo su zona (detector propio) y suma RANGE dB cuando esa zona pasa del umbral
-//   (proporcional: todo el RANGE a 12 dB por encima). Umbral AUTO = nivel habitual de esa zona (media de ~3 s) + 3 dB.
+//   (proporcional: todo el RANGE a 12 dB por encima). Umbral AUTO = proporción habitual de esa zona frente a la voz entera (media de ~3 s) + 3 dB: no depende del volumen.
 struct SweetBand { bool on = false; int type = 0; float f = 1000, g = 0, q = 1; bool dyn = false; float range = -6, thr = -24; };
 struct SweetSettings { float amt = 0.5f; bool lcOn = false; float lc = 80; int lcSl = 1; bool hcOn = false; float hc = 16000; int hcSl = 1; std::array<SweetBand, 6> b {};
                        float atk = 10, rel = 120; bool autoThr = true; };
@@ -69,12 +69,19 @@ public:
     {
         double s = 0; for (auto& b : kBands) s += biquadMagDb (makeBiquad (b.t, b.f, fs, b.q, b.g * a), f, fs); return s;
     }
-    // compensación automática de volumen: media ponderada de la curva (30 Hz – 16 kHz), menos peso al sub
+    // compensación de volumen (fija, depende solo de AMOUNT): iguala la SONORIDAD percibida de una voz típica.
+    // Peso = espectro medio de una voz (por octava: cuerpo 150–800 Hz, cae arriba de 1 kHz) × curva K de los medidores LUFS (+4 dB arriba de ~1,7 kHz)
     static double compensationDb (double a)
     {
         double sw = 0, sv = 0;
-        for (int i = 0; i < 64; ++i) { const double f = 30 * std::pow (16000.0 / 30, i / 63.0); double w = 1; if (f < 120) w = std::pow (f / 120, 1.6); if (f > 2000) w *= 1.5; sw += w; sv += w * responseDb (a, f); }
-        return -sv / sw;
+        for (int i = 0; i < 96; ++i)
+        {
+            const double f = 30 * std::pow (16000.0 / 30, i / 95.0);
+            const double hp = std::pow (f / 150, 4) / (1 + std::pow (f / 150, 4)), voice = hp / (1 + std::pow (f / 650, 1.6));   // potencia por octava
+            const double kw = 1 + 1.5 * std::pow (f / 1700, 2) / (1 + std::pow (f / 1700, 2));                                   // ≈ +4 dB arriba
+            const double w = voice * kw; sw += w; sv += w * std::pow (10.0, responseDb (a, f) / 10);
+        }
+        return -10 * std::log10 (sv / sw);
     }
 
     void process (float* L, float* R, int n)
@@ -95,7 +102,7 @@ public:
                 for (int k = 0; k < nc[0]; ++k) { l = cutF[0][k].process (l); if (R) r = cutF[1][k].process (r); }
                 for (int b = 0; b < 6; ++b) { l = f[0][b].process (l); if (R) r = f[1][b].process (r); }
                 l *= comp; r *= comp;
-                if (nd) { const float m = 0.5f * (l + (R ? r : l)); for (int k = 0; k < nd; ++k) { const int b = dact[k]; const float a = std::fabs (det[b].process (m)); env[b] += (a - env[b]) * (a > env[b] ? atkK : relK); } }
+                if (nd) { const float m = 0.5f * (l + (R ? r : l)); { const float a = std::fabs (m); envAll += (a - envAll) * (a > envAll ? atkK : relK); } for (int k = 0; k < nd; ++k) { const int b = dact[k]; const float a = std::fabs (det[b].process (m)); env[b] += (a - env[b]) * (a > env[b] ? atkK : relK); } }
                 for (int k = 0; k < nb; ++k) { const int b = act[k]; l = eqF[0][b].process (l); if (R) r = eqF[1][b].process (r); }
                 for (int k = 0; k < nc[1]; ++k) { l = cutF[0][4 + k].process (l); if (R) r = cutF[1][4 + k].process (r); }
                 L[i] = l; if (R) R[i] = r;
@@ -131,9 +138,11 @@ private:
                 det[b].c = S.type == 1 ? makeBiquad (BqType::LowPass, std::min (fc * 1.2, fs * 0.45), fs, 0.7071, 0) : S.type == 2 ? makeBiquad (BqType::HighPass, std::min (fc * 0.85, fs * 0.45), fs, 0.7071, 0)
                                        : makeBiquad (BqType::BandPass, std::min (fc, fs * 0.45), fs, std::max (0.5, (double) S.q), 0);
                 dact[nd++] = b;
-                const float eDb = (float) gainToDb (env[b] + 1e-9f);
-                if (eDb > -70.f) lt[b] += (eDb - lt[b]) * ltK;
-                const float th = eq.autoThr ? lt[b] + 3.f : P.thr, amt = clampf ((eDb - th) / 12.f, 0.f, 1.f);
+                const float eDb = (float) gainToDb (env[b] + 1e-9f), aDb = (float) gainToDb (envAll + 1e-9f);
+                // AUTO: compara la zona con la voz entera (proporción, no volumen): reacciona cuando esa zona sobresale del balance habitual,
+                // sin importar qué tan fuerte se cante → no hay cambios de volumen solos al pasar de partes suaves a fuertes
+                const float rel = eDb - aDb; if (aDb > -70.f) lt[b] += (rel - lt[b]) * ltK;
+                const float amt = eq.autoThr ? clampf ((rel - (lt[b] + 2.f)) / 6.f, 0.f, 1.f) * (aDb > -70.f ? 1.f : 0.f) : clampf ((eDb - P.thr) / 12.f, 0.f, 1.f);
                 S.r += (P.range - S.r) * k;
                 dOff = (S.type == 3 ? 1.f : S.r) * amt * S.dfade;                     // Notch: la profundidad sigue al detector
             }
@@ -157,7 +166,7 @@ private:
         return nb;
     }
     struct BandState { float fade = 0, lf = 6.9f, g = 0, q = 1, dfade = 0, r = -6; int type = 0; };
-    Biquad det[kEq]; float env[kEq] {}, lt[kEq] { -40, -40, -40, -40, -40, -40 }; int dact[kEq] {}, nd = 0; float atkK = 0.002f, relK = 0.0002f;
+    Biquad det[kEq]; float env[kEq] {}, envAll = 0, lt[kEq] { -12, -12, -12, -12, -12, -12 }; int dact[kEq] {}, nd = 0; float atkK = 0.002f, relK = 0.0002f;
 public:
     float dynOff[kEq] {};                                                         // dB que la parte dinámica suma ahora a cada banda (para la gráfica)
 private:

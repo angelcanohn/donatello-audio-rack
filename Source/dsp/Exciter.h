@@ -107,8 +107,7 @@ public:
             const float wl = dl + hl, wr = dr + hr;                                      // señal 100 % procesada
             eD += dl * dl + dr * dr; eW += wl * wl + wr * wr;
             float ol = dl + mCur * hl, orr = dr + mCur * hr;
-            msD += (dl * dl + dr * dr - msD) * lK; msO += (ol * ol + orr * orr - msO) * lK;     // compensación de volumen lenta (solo baja)
-            const float t = msD > 1e-9f ? clampf (std::sqrt (msD / std::max (msO, 1e-12f)), 0.7f, 1.f) : 1.f; comp += (t - comp) * lK * 4;
+            comp = 1;   // sin compensación de volumen que se mueva sola
             L[i] = ol * comp * oCur; if (R) R[i] = orr * comp * oCur;
         }
         inPk = pk;
