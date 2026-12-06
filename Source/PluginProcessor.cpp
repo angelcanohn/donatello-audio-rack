@@ -25,7 +25,6 @@ DonatelloRackProcessor::DonatelloRackProcessor()
     for (const auto& T : catalog())
         for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
             for (size_t p = 0; p < T.params.size() && p < (size_t) kMaxP; ++p) P[(int) T.type][i][p] = apvts.getRawParameterValue (pid (T.type, i, T.params[p].id));
-    for (auto& t : triple) t.conv = std::make_unique<juce::dsp::Convolution> (juce::dsp::Convolution::NonUniform { 2048 });
     chainTree(); ensureOutput();
     apvts.state.addListener (this);
     publishChain();
@@ -119,7 +118,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     {
         pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); smack[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
-        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].verb.prepare (sr, samplesPerBlock); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].verb.prepare (sr, samplesPerBlock); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0);
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (2, samplesPerBlock);
     for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
@@ -129,21 +128,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
 
 void DonatelloRackProcessor::run()
 {
-    while (! threadShouldExit())
-    {
-        for (int i = 0; i < kInstances; ++i)
-        {
-            auto& t = triple[i]; if (! t.used || sr <= 0) continue;
-            const int g = t.gen.load(); if (g == t.loadedGen.load()) continue;
-            dn::TSShape X; X.k = t.want[0]; X.w[0] = t.want[1]; X.w[1] = t.want[2]; X.w[2] = t.want[3]; X.size = t.want[4]; X.er = t.want[5]; X.dist = t.want[6]; X.lo = t.want[7]; X.hi = t.want[8];
-            for (int q = 0; q < 3; ++q) { X.dk[q] = t.want[10 + q]; X.sz[q] = t.want[13 + q]; X.pre[q] = t.want[16 + q]; }
-            std::vector<float> L, R; dn::tsImpulse (sr, X, L, R);
-            juce::AudioBuffer<float> ir (2, (int) L.size()); ir.copyFrom (0, 0, L.data(), (int) L.size()); ir.copyFrom (1, 0, R.data(), (int) R.size());
-            t.conv->loadImpulseResponse (std::move (ir), sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::no);
-            t.loadedGen = g;
-        }
-        wait (120);
-    }
+    while (! threadShouldExit()) wait (500);   // (antes generaba las IR de la convolución de SPACE; el motor nuevo no las necesita)
 }
 
 double DonatelloRackProcessor::echoSeconds (int inst, int e, double bpm) const
@@ -226,18 +211,11 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         case Type::Triple:
         {
             auto& t = triple[i];
-            {   // forma de la IR: DECAY + ROOM/PLATE/HALL + SIZE + ER + DISTANCE + LOW/HIGH DECAY (índices 4 y 9…16)
+            {   // forma del espacio: DECAY + ROOM/PLATE/HALL + SIZE + ER + DISTANCE + LOW/HIGH DECAY (índices 4 y 9…16)
                 dn::TSShape X; X.k = v (s.type, i, 4); X.w[0] = v (s.type, i, 9) / 100.0; X.w[1] = v (s.type, i, 10) / 100.0; X.w[2] = v (s.type, i, 11) / 100.0;
                 X.size = v (s.type, i, 12) / 100.0; X.er = v (s.type, i, 13) / 100.0; X.dist = v (s.type, i, 14) / 100.0; X.lo = v (s.type, i, 15) / 100.0; X.hi = v (s.type, i, 16) / 100.0;
                 for (int q = 0; q < 3; ++q) { if (v (s.type, i, 18 + q) < 0.5f) X.w[q] = 0; X.dk[q] = v (s.type, i, 21 + q); X.pre[q] = v (s.type, i, 24 + q) / 1000.0; X.sz[q] = v (s.type, i, 27 + q) / 100.0; }   // capas ROOM/PLATE/HALL
-                if (! t.pubSet || X != t.pub)
-                {
-                    const bool onlyK = t.pubSet && std::abs (X.k - t.pub.k) < 0.005 && [&] { dn::TSShape Y = X; Y.k = t.pub.k; return Y == t.pub; }();
-                    if (! onlyK) { t.pub = X; t.pubSet = true; const float w[20] = { (float) X.k, (float) X.w[0], (float) X.w[1], (float) X.w[2], (float) X.size, (float) X.er, (float) X.dist, (float) X.lo, (float) X.hi, 0,
-                                                           (float) X.dk[0], (float) X.dk[1], (float) X.dk[2], (float) X.sz[0], (float) X.sz[1], (float) X.sz[2], (float) X.pre[0], (float) X.pre[1], (float) X.pre[2], 0 }; for (int q = 0; q < 20; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
-                }
-                else if (t.loadedGen.load() < 0) notify();
-                if (tsAlgo || v (s.type, i, 50) > 0.5f) t.verb.set (X);
+                t.verb.set (X);   // el motor algorítmico se ajusta al instante (nada que regenerar)
             }
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
@@ -246,18 +224,10 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             t.duck.setAmount (v (s.type, i, 7)); t.duck.setRelease (v (s.type, i, 8));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
             float* dk = duckBuf.getWritePointer (0);
-            const bool algo = tsAlgo || v (s.type, i, 50) > 0.5f;   // selector CLASSIC / NEW
-            if (algo != t.wasAlgo) { t.wasAlgo = algo; if (algo) t.verb.reset(); else t.conv->reset(); }   // al cambiar, el motor que entra arranca limpio
-            if (algo)
-            {   // motor nuevo: envío mono (mismo de-esser, EQ y pre-delay) → reverb algorítmica estéreo
+            {   // envío mono (de-esser, EQ y pre-delay) → reverb algorítmica estéreo
                 float* snd = duckBuf.getWritePointer (1);
                 for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); snd[k] = t.wet.process (l, r); }
                 t.verb.process (snd, s0, s1, n);
-            }
-            else
-            {
-                for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); s0[k] = t.wet.process (l, r); s1[k] = s0[k]; }
-                juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
             }
             if (const float wd = v (s.type, i, 17); wd != 100.f) { const float sw = wd / 100.f; for (int k = 0; k < n; ++k) { const float m = 0.5f * (s0[k] + s1[k]), d = 0.5f * (s0[k] - s1[k]) * sw; s0[k] = m + d; s1[k] = m - d; } }   // WIDTH (solo la húmeda)
             for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue() * dk[k]; L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }   // DUCK solo sobre la húmeda

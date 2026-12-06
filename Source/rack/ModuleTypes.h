@@ -73,7 +73,7 @@ inline const std::vector<TypeInfo>& catalog()
             { "q2on", "EQ 2 On", 0, 1, 1, 0, 1, true }, { "q2t", "EQ 2 Type", 0, 3, 1, 0, 1, false, 6 }, { "q2f", "EQ 2 Freq", 20, 20000, 1, 600, 0.25f }, { "q2g", "EQ 2 Gain", -18, 18, 0.01f, 0 }, { "q2q", "EQ 2 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
             { "q3on", "EQ 3 On", 0, 1, 1, 0, 1, true }, { "q3t", "EQ 3 Type", 0, 3, 1, 0, 1, false, 6 }, { "q3f", "EQ 3 Freq", 20, 20000, 1, 2500, 0.25f }, { "q3g", "EQ 3 Gain", -18, 18, 0.01f, 0 }, { "q3q", "EQ 3 Q", 0.1f, 18, 0.01f, 1.0, 0.3f },
             { "q4on", "EQ 4 On", 0, 1, 1, 0, 1, true }, { "q4t", "EQ 4 Type", 0, 3, 1, 2, 1, false, 6 }, { "q4f", "EQ 4 Freq", 20, 20000, 1, 8000, 0.25f }, { "q4g", "EQ 4 Gain", -18, 18, 0.01f, 0 }, { "q4q", "EQ 4 Q", 0.1f, 18, 0.01f, 0.7, 0.3f },
-            { "eng", "Engine", 0, 1, 1, 0, 1, true },   // 0 CLASSIC (convolución) · 1 NEW (algorítmico)
+            { "eng", "Engine (retired)", 0, 1, 1, 0, 1, true },   // ya no se usa: SPACE siempre usa el motor algorítmico (se conserva para abrir sesiones guardadas)
             { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
         { Type::Echo,    "ec", "ECHO", "DELAY", 0xffff8a1f, 360, true, false, { { "on", "On", 0, 1, 1, 1, 1, true },
             { "a1", "Slapback", 0, 100, 0.1f, 30 }, { "a2", "Stereo", 0, 100, 0.1f, 25 }, { "a3", "Long", 0, 100, 0.1f, 20 },
