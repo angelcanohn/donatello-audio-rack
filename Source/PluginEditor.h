@@ -45,6 +45,7 @@ private:
     void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool inWheel = false;   // protección contra reentrada de la rueda
     float navGrab = 0; int lastVX = -1;
     int animTarget = -1, hoverNav = -1, downView = 0, dragMode = 0; bool dragged = false;
 

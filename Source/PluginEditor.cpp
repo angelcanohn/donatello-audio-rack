@@ -667,7 +667,12 @@ void RackRoot::mouseUp (const juce::MouseEvent& e)
 void RackRoot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (flowArea().contains (e.getPosition())) { view.setViewPosition (view.getViewPositionX() - juce::roundToInt ((w.deltaX + w.deltaY) * 600), 0); repaint (flowArea()); return; }
-    if (view.getBounds().contains (e.getPosition())) view.mouseWheelMove (e.getEventRelativeTo (&view), w);
+    // la rueda sobre los módulos desplaza el rack aquí mismo. Antes se reenviaba al Viewport, y cuando no había nada que desplazar
+    // (todo cabe en la ventana) el Viewport la devolvía al rack → bucle infinito → el DAW se cerraba. Ya no se reenvía.
+    if (inWheel) return;
+    const juce::ScopedValueSetter<bool> guard (inWheel, true);
+    if (view.getBounds().contains (e.getPosition()) && view.getViewedComponent() != nullptr && view.getViewedComponent()->getWidth() > view.getViewWidth())
+        view.setViewPosition (view.getViewPositionX() - juce::roundToInt ((std::abs (w.deltaX) > std::abs (w.deltaY) ? w.deltaX : w.deltaY) * 400), 0);
 }
 
 void RackRoot::resized()
