@@ -20,7 +20,7 @@ public:
         for (auto* k : { &fK, &gK, &qK, &lcK, &hcK, &mixK, &rngK, &thrK, &atkK, &relK }) addAndMakeVisible (k);
         addAndMakeVisible (dynOn); addAndMakeVisible (autoB);
         autoB.setButtonText ("AUTO"); autoB.setClickingTogglesState (true); autoB.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); autoB.setColour (juce::TextButton::textColourOnId, col);
-        autoB.setTooltip (juce::String::fromUTF8 ("Umbral automático: cada banda aprende el balance habitual de su zona frente a la voz y actúa solo cuando sobresale (no depende del volumen)"));
+        autoB.setTooltip (juce::String::fromUTF8 ("Auto threshold: each band learns its usual balance against the voice and only acts when it sticks out (independent of loudness)"));
         autoA = std::make_unique<BA> (proc.apvts, rack::pid (T, inst, "dAuto"), autoB);
         atkA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dAtk"), atkK); relA = std::make_unique<SA> (proc.apvts, rack::pid (T, inst, "dRel"), relK);
         setupKnob (atkK, col, [] (double v) { return juce::String (v, v < 10 ? 1 : 0); }, true); setupKnob (relK, col, [] (double v) { return juce::String (juce::roundToInt (v)); }, true);
@@ -58,17 +58,17 @@ public:
     {
         g.fillAll (juce::Colours::black.withAlpha (0.62f));
         const auto pn = panel().toFloat(); g.setColour (juce::Colour (0xff131417)); g.fillRoundedRectangle (pn, 14); g.setColour (col.withAlpha (0.35f)); g.drawRoundedRectangle (pn, 14, 1.2f);
-        g.setColour (ui::text()); g.setFont (font (20, true)); g.drawText ("SWEET TRICK  " + juce::String::fromUTF8 ("·") + "  EQ", pn.withHeight (56).reduced (24, 0), juce::Justification::centredLeft);
-        if (pn.getWidth() > 1180) g.setColour (ui::dim()); else g.setColour (juce::Colours::transparentBlack); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Clic: crear banda · Arrastrar: frecuencia/ganancia · Rueda: Q · Clic derecho: tipo / dinámico · Esc para cerrar"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
+        g.setColour (ui::text()); g.setFont (font (20, true)); g.drawText ("EQ  " + juce::String::fromUTF8 ("·") + "  ANALOG EQ", pn.withHeight (56).reduced (24, 0), juce::Justification::centredLeft);
+        if (pn.getWidth() > 1180) g.setColour (ui::dim()); else g.setColour (juce::Colours::transparentBlack); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("Click: add band · Drag: frequency/gain · Wheel: Q · Right-click: type / dynamic · Esc to close"), pn.withHeight (56).reduced (24, 0).withTrimmedRight (60), juce::Justification::centredRight);
         paintGraph (g);
         // franja inferior
         const auto st = strip().toFloat(); g.setColour (juce::Colour (0xff0d0e11)); g.fillRoundedRectangle (st, 10);
         g.setFont (font (11, true));
         auto hdr = [&] (const juce::String& s, float x, float w, juce::Colour c) { g.setColour (c); g.drawText (s, juce::Rectangle<float> (x, st.getY() + 6, w, 14), juce::Justification::centredLeft); };
-        hdr ("BANDA " + juce::String (sel + 1), st.getX() + 12, 140, bandCol (sel));
+        hdr ("BAND " + juce::String (sel + 1), st.getX() + 12, 140, bandCol (sel));
         g.setColour (ui::dim()); g.setFont (font (10)); for (auto [k, t] : { std::pair<juce::Slider*, const char*> { &fK, "FREQ" }, { &gK, "GAIN" }, { &qK, "Q" }, { &lcK, "LOW CUT" }, { &hcK, "HIGH CUT" }, { &mixK, "PULTEC MIX" }, { &rngK, "RANGE" }, { &thrK, "THRESHOLD" }, { &atkK, "ATTACK ms" }, { &relK, "RELEASE ms" } })
             g.drawText (t, k->getBounds().toFloat().withY ((float) k->getBottom()).withHeight (14).expanded (20, 0), juce::Justification::centred);
-        hdr (juce::String::fromUTF8 ("DINÁMICO · BANDA ") + juce::String (sel + 1), (float) dynOn.getX(), 200, val (bid (sel, "d")) > 0.5f ? bandCol (sel) : ui::dim());
+        hdr (juce::String::fromUTF8 ("DYNAMIC · BAND ") + juce::String (sel + 1), (float) dynOn.getX(), 200, val (bid (sel, "d")) > 0.5f ? bandCol (sel) : ui::dim());
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawVerticalLine (dynOn.getX() - 14, st.getY() + 10, st.getBottom() - 10);
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawVerticalLine (strip().getX() + 404, st.getY() + 10, st.getBottom() - 10); g.drawVerticalLine (strip().getRight() - 104, st.getY() + 10, st.getBottom() - 10);
     }
@@ -179,7 +179,7 @@ private:
         {
             const int t = juce::roundToInt (val (bid (h, "t"))); const char* nm[4] = { "Bell", "Low Shelf", "High Shelf", "Notch" };
             for (int i = 0; i < 4; ++i) m.addItem (1 + i, nm[i], true, i == t);
-            m.addSeparator(); m.addItem (11, juce::String::fromUTF8 ("Dinámica"), true, val (bid (h, "d")) > 0.5f); m.addItem (10, "Quitar banda");
+            m.addSeparator(); m.addItem (11, juce::String::fromUTF8 ("Dynamic"), true, val (bid (h, "d")) > 0.5f); m.addItem (10, "Remove band");
             m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sp, h] (int r) { if (! sp) return; if (r >= 1 && r <= 4) sp->setNow (sp->bid (h, "t"), (float) (r - 1)); if (r == 10) sp->setNow (sp->bid (h, "on"), 0);
                 if (r == 11) sp->setNow (sp->bid (h, "d"), sp->val (sp->bid (h, "d")) > 0.5f ? 0.f : 1.f); sp->repaint(); });
         }
@@ -187,7 +187,7 @@ private:
         {
             const bool hc = h == 7; const auto sl = rack::pid (T, inst, hc ? "hcSl" : "lcSl"), on = rack::pid (T, inst, hc ? "hcOn" : "lcOn"); const int cur = juce::roundToInt (val (sl));
             for (int i = 0; i < 3; ++i) m.addItem (1 + i, rack::echoTimes (5)[i], true, i == cur);
-            m.addSeparator(); m.addItem (10, val (on) > 0.5f ? "Desactivar" : "Activar");
+            m.addSeparator(); m.addItem (10, val (on) > 0.5f ? "Disable" : "Enable");
             m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sp, sl, on] (int r) { if (! sp) return; if (r >= 1 && r <= 3) sp->setNow (sl, (float) (r - 1)); if (r == 10) sp->setNow (on, sp->val (on) > 0.5f ? 0.f : 1.f); sp->repaint(); });
         }
     }

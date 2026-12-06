@@ -217,9 +217,9 @@ inline juce::String pct0 (double v) { return juce::String (juce::roundToInt (v))
 class TripleAdv : public AdvWin
 {
 public:
-    TripleAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Triple, i, juce::String::fromUTF8 ("TRIPLE SPACE  ·  3 REVERBS"), std::move (c))
+    TripleAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Triple, i, juce::String::fromUTF8 ("SPACE  ·  3 REVERBS"), std::move (c))
     {
-        custom = true; hint = juce::String::fromUTF8 ("EQ: clic crea una banda · arrastra · rueda: ancho · doble clic: quitar · clic derecho: tipo");
+        custom = true; hint = juce::String::fromUTF8 ("EQ: click adds a band · drag · wheel: width · double-click: remove · right-click: type");
         mixK = &mk ("amt", juce::Colour (0xffa855f7), pct0, true); outK = &mk ("out", juce::Colours::white, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true, true);
         const char* L[3] = { "r", "p", "h" }; const char* lv[3] = { "rm", "pl", "hl" };
         for (int k = 0; k < 3; ++k)
@@ -272,9 +272,9 @@ private:
         for (auto [b, t] : { std::pair<juce::Rectangle<int>, const char*> { mxr, "MIX" }, { otr, "OUT" } })
         { g.setColour (ui::text()); g.setFont (font (16, true)); g.drawText (t, b.withY (b.getY() - 30).withHeight (24), juce::Justification::centred); }
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawVerticalLine ((mxr.getRight() + otr.getX()) / 2, (float) mxr.getY() - 20, (float) mxr.getBottom() + 10);
-        g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText ("TODAS LAS CAPAS", juce::Rectangle<int> (mxr.getX() - 20, mxr.getBottom() + 8, otr.getRight() - mxr.getX() + 40, 14), juce::Justification::centred);
+        g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText ("ALL LAYERS", juce::Rectangle<int> (mxr.getX() - 20, mxr.getBottom() + 8, otr.getRight() - mxr.getX() + 40, 14), juce::Justification::centred);
         // ---- capas
-        const char* nm[3] = { "ROOM", "PLATE", "HALL" }; const char* sub[3] = { "Corta y natural", "Brillante y densa", "Grande y envolvente" };
+        const char* nm[3] = { "ROOM", "PLATE", "HALL" }; const char* sub[3] = { "Short & natural", "Bright & dense", "Big & enveloping" };
         for (int k = 0; k < 3; ++k)
         {
             const auto c = card (k).toFloat(); const auto lc = layerCol (k); const bool on = pw[k]->getToggleState(); glowCard (g, c, lc, on);
@@ -291,7 +291,7 @@ private:
         // ---- general
         const auto gb = genBar().toFloat(); g.setColour (juce::Colour (0xff0d0e12)); g.fillRoundedRectangle (gb, 12); g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (gb, 12, 1);
         g.setColour (ui::dim()); g.setFont (font (11, true)); g.drawText ("GENERAL", juce::Rectangle<float> (gb.getX() + 18, gb.getY(), 90, gb.getHeight()), juce::Justification::centredLeft);
-        const char* gn[5] = { "DECAY (TODAS)", "PRE-DELAY", "DUCK", "RELEASE", "WIDTH" };
+        const char* gn[5] = { "DECAY (ALL)", "PRE-DELAY", "DUCK", "RELEASE", "WIDTH" };
         for (int k = 0; k < 5; ++k) { const auto b = gen[k]->getBounds().toFloat(); g.setColour (ui::text().withAlpha (0.8f)); g.setFont (font (10.5f, true)); g.drawText (gn[k], juce::Rectangle<float> (b.getRight() + 8, b.getY() + 4, 140, 14), juce::Justification::centredLeft);
             g.setColour (juce::Colour (0xffc9d1e0)); g.setFont (font (12.5f)); g.drawText (gen[k]->getTextFromValue (gen[k]->getValue()), juce::Rectangle<float> (b.getRight() + 8, b.getY() + 20, 140, 16), juce::Justification::centredLeft); }
     }
@@ -342,7 +342,7 @@ private:
                 g.setColour (ui::text()); g.setFont (font (11.5f, true)); g.drawText (t, juce::Rectangle<float> (pt.x - 120, pt.y - 30, 240, 14), juce::Justification::centred);
             }
         }
-        g.setColour (ui::dim()); g.setFont (font (11, true)); g.drawText ("EQ DE LA REVERB", r.withHeight (14), juce::Justification::topRight);
+        g.setColour (ui::dim()); g.setFont (font (11, true)); g.drawText ("REVERB EQ", r.withHeight (14), juce::Justification::topRight);
     }
     void graphDown (const juce::MouseEvent& e) override
     {
@@ -391,7 +391,7 @@ private:
     void menu (int k)
     {
         juce::PopupMenu m; const int t = juce::roundToInt (bv (k, "t")); const char* nm[4] = { "Bell", "Low Shelf", "High Shelf", "Notch" };
-        for (int i = 0; i < 4; ++i) m.addItem (i + 1, nm[i], true, i == t); m.addSeparator(); m.addItem (10, "Quitar banda");
+        for (int i = 0; i < 4; ++i) m.addItem (i + 1, nm[i], true, i == t); m.addSeparator(); m.addItem (10, "Remove band");
         juce::Component::SafePointer<TripleAdv> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options(), [safe, k] (int r) { if (safe == nullptr || r == 0) return; auto* s = safe.getComponent();
             const auto id = r == 10 ? s->bid (k, "on") : s->bid (k, "t"); s->begin (id.toRawUTF8()); s->setVal (id.toRawUTF8(), r == 10 ? 0.f : (float) (r - 1)); s->end (id.toRawUTF8()); s->repaint(); });
@@ -405,7 +405,7 @@ private:
 class EchoAdv : public AdvWin
 {
 public:
-    EchoAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Echo, i, juce::String::fromUTF8 ("ECHOLOGY  ·  3 DELAY"), std::move (c))
+    EchoAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Echo, i, juce::String::fromUTF8 ("ECHO  ·  3 DELAYS"), std::move (c))
     {
         custom = true;
         for (int e = 0; e < 3; ++e)
@@ -420,7 +420,7 @@ public:
             mxK[e] = &mk (("a" + n).toRawUTF8(), ec, pct0);
             for (int d = 0; d < 2; ++d) { auto* b = arrows.add (new juce::TextButton (d ? juce::String::fromUTF8 ("▶") : juce::String::fromUTF8 ("◀"))); addAndMakeVisible (b); b->onClick = [this, e, d] { step (e, d ? 1 : -1); }; }
         }
-        for (int m = 0; m < 2; ++m) { auto* b = modeB.add (new juce::TextButton (m ? "PARALELO" : "SERIAL")); addAndMakeVisible (b); b->setClickingTogglesState (false); b->getProperties().set ("col", (juce::int64) 0xff22d3ee);
+        for (int m = 0; m < 2; ++m) { auto* b = modeB.add (new juce::TextButton (m ? "PARALLEL" : "SERIAL")); addAndMakeVisible (b); b->setClickingTogglesState (false); b->getProperties().set ("col", (juce::int64) 0xff22d3ee);
             b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff22d3ee).withAlpha (0.25f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff67e8f9)); b->onClick = [this, m] { begin ("serial"); setVal ("serial", m ? 0.f : 1.f); end ("serial"); syncButtons(); }; }
         const char* tn[3] = { "CLEAN", "ANALOG", "TAPE" };
         for (int t = 0; t < 3; ++t) { auto* b = toneB.add (new juce::TextButton (tn[t])); addAndMakeVisible (b); b->setClickingTogglesState (false); b->getProperties().set ("col", (juce::int64) 0xff22d3ee);
@@ -477,7 +477,7 @@ private:
         // línea de tiempo
         const auto gr = graph(); g.setColour (juce::Colour (0xff07080a)); g.fillRoundedRectangle (gr, 12); g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (gr, 12, 1);
         { juce::Graphics::ScopedSaveState ss (g); g.reduceClipRegion (gr.toNearestInt()); paintTimeline (g, gr.reduced (10, 8)); }
-        const char* nm[3] = { "SLAPBACK", "STEREO", "LONG" }; const char* sub[3] = { "ECO CORTO", "PING-PONG", "ECO LARGO" };
+        const char* nm[3] = { "SLAPBACK", "STEREO", "LONG" }; const char* sub[3] = { "SHORT ECHO", "PING-PONG", "LONG ECHO" };
         for (int e = 0; e < 3; ++e)
         {
             const auto c = card (e).toFloat(); const auto ec = engCol (e); const bool on = pw[e]->getToggleState(); glowCard (g, c, ec, on);
@@ -487,7 +487,7 @@ private:
             const auto ab = arrows[e * 2]->getBounds(), bb = arrows[e * 2 + 1]->getBounds(); const juce::Rectangle<float> disp ((float) ab.getRight() + 6, (float) ab.getY(), (float) (bb.getX() - ab.getRight() - 12), (float) ab.getHeight());
             g.setColour (juce::Colour (0xff050607)); g.fillRoundedRectangle (disp, 8); g.setColour (ec.withAlpha (0.4f)); g.drawRoundedRectangle (disp, 8, 1);
             const juce::String n (e + 1); const float fr = val (("tm" + n).toRawUTF8()); const auto lab = echoTimes (e)[juce::roundToInt (val (("t" + n).toRawUTF8()))];
-            g.setColour (ec.brighter (0.3f)); g.setFont (font (20, true)); g.drawText (fr >= 20 ? juce::String::fromUTF8 ("LIBRE · ") + msS (fr) : lab, disp, juce::Justification::centred);
+            g.setColour (ec.brighter (0.3f)); g.setFont (font (20, true)); g.drawText (fr >= 20 ? juce::String::fromUTF8 ("FREE · ") + msS (fr) : lab, disp, juce::Justification::centred);
             for (auto [s, t] : { std::pair<juce::Slider*, const char*> { tK[e], "DELAY" }, { fbK[e], "FEEDBACK" } })
             { const auto b = s->getBounds().toFloat(); g.setColour (ui::text()); g.setFont (font (13, true)); g.drawText (t, b.withY (b.getBottom() + 2).withHeight (16).expanded (30, 0), juce::Justification::centred); }
             g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawHorizontalLine (hpK[e]->getY() - 12, c.getX() + 16, c.getRight() - 16);
@@ -528,7 +528,7 @@ private:
             g.drawText (juce::String (nm[e]) + "  " + msS (t * 1000), juce::Rectangle<float> (ft.x + 9, ft.y - 8 - (float) e * 16, 200, 14), juce::Justification::centredLeft);
         }
         g.setColour (ui::dim()); g.setFont (font (10.5f));
-        g.drawText (juce::String::fromUTF8 (ser ? "SERIAL: cada delay alimenta al siguiente  ·  " : "") + juce::String::fromUTF8 ("arrastra el primer eco: tiempo libre · doble clic: volver a la lista"), r.withHeight (14), juce::Justification::centredRight);
+        g.drawText (juce::String::fromUTF8 (ser ? "SERIAL: each delay feeds the next  ·  " : "") + juce::String::fromUTF8 ("drag the first echo: free time · double-click: back to the list"), r.withHeight (14), juce::Justification::centredRight);
     }
     int hitTap (juce::Point<float> p) const { const auto r = graph().reduced (10, 8); for (int e = 2; e >= 0; --e) if (mixOf (e) >= 0.002 && firstTap (e, r).getDistanceFrom (p) < 12) return e; return -1; }
     static const char* tmId (int e) { static const char* I[3] = { "tm1", "tm2", "tm3" }; return I[e]; }
@@ -575,9 +575,9 @@ public:
 class DualAdv : public AdvWin
 {
 public:
-    DualAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Dual, i, juce::String::fromUTF8 ("DUAL COMP  ·  FET + OPTO"), std::move (c))
+    DualAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Dual, i, juce::String::fromUTF8 ("DUAL  ·  FET + OPTO"), std::move (c))
     {
-        custom = true; hint = juce::String::fromUTF8 ("La señal pasa primero por el FET y luego por el OPTO · en cada VU elige qué ver: entrada, reducción o salida");
+        custom = true; hint = juce::String::fromUTF8 ("The signal goes through the FET first, then the OPTO · on each VU choose what to see: input, reduction or output");
         const auto ink = juce::Colour (0xff1d1d20);
         input = &mk ("fIn", ink, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, false, true);
         atk = &mk ("fAtk", ink, [] (double v) { return v < 1 ? juce::String (juce::roundToInt (v * 1000)) + juce::String::fromUTF8 (" µs") : juce::String (v, 1) + " ms"; });
@@ -593,7 +593,7 @@ public:
         for (auto* s : { mix, sc }) s->getProperties().set ("hw", 4);
         const char* sw[3] = { "fOn", "oOn", "oLim" };
         for (int k = 0; k < 3; ++k) { addAndMakeVisible (bat[k]); batA[k] = std::make_unique<BA> (proc.apvts, pid (T, inst, sw[k]), bat[k]); bat[k].onStateChange = [this] { repaint(); }; }
-        bat[2].setTooltip ("Arriba: LIMIT · abajo: COMPRESS");
+        bat[2].setTooltip ("Up: LIMIT · down: COMPRESS");
         for (int u = 0; u < 2; ++u) for (int m = 0; m < 3; ++m)
         {
             auto* b = meterB.add (new juce::TextButton (m == 0 ? "IN" : m == 1 ? "GR" : "OUT")); addAndMakeVisible (b); b->setClickingTogglesState (false); b->getProperties().set ("meter", 1);
@@ -765,12 +765,12 @@ private:
 class SilkAdv : public AdvWin
 {
 public:
-    SilkAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Silk, i, juce::String::fromUTF8 ("SILK  ·  DE-ESSER AVANZADO"), std::move (c))
+    SilkAdv (DonatelloRackProcessor& p, int i, std::function<void()> c) : AdvWin (p, Type::Silk, i, juce::String::fromUTF8 ("SILK  ·  ADVANCED DE-ESSER"), std::move (c))
     {
-        hint = juce::String::fromUTF8 ("Arrastra la banda para elegir la frecuencia · la curva muestra cuánto se baja ahora mismo");
-        const int d = section (juce::String::fromUTF8 ("DETECCIÓN"), 3, Silver), y = section (juce::String::fromUTF8 ("DINÁMICA"), 5, Silver), m = section ("MODO MUTE S", 2, Silver);
+        hint = juce::String::fromUTF8 ("Drag the band to pick the frequency · the curve shows how much is being reduced right now");
+        const int d = section (juce::String::fromUTF8 ("DETECTION"), 3, Silver), y = section (juce::String::fromUTF8 ("DYNAMICS"), 5, Silver), m = section ("MUTE S MODE", 2, Silver);
         knob (d, "freq", "FREQ", [] (double v) { return hzS (v); }); knob (d, "thr", "THRESHOLD", [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true);
-        knob (d, "bw", "ANCHO", [] (double v) { return juce::String::fromUTF8 ("×") + juce::String (v, 2); });
+        knob (d, "bw", "WIDTH", [] (double v) { return juce::String::fromUTF8 ("×") + juce::String (v, 2); });
         knob (y, "amt", "AMOUNT", pct0); knob (y, "rng", "RANGE", [] (double v) { return v < 0 ? juce::String ("AUTO") : juce::String (v, 1) + " dB"; });
         knob (y, "atk", "ATTACK", [] (double v) { return juce::String (v, 2) + " ms"; }); knob (y, "rel", "RELEASE", [] (double v) { return juce::String (v, v < 100 ? 1 : 0) + " ms"; });
         toggle (y, "wide", "WIDE");
@@ -801,7 +801,7 @@ private:
         g.setColour (juce::Colours::white.withAlpha (0.04f)); g.fillRoundedRectangle (bot, 6);
         juce::Path h; for (size_t i = 0; i < hist.size(); ++i) { const float x = bot.getX() + bot.getWidth() * (float) i / (float) (hist.size() - 1), y = bot.getY() + 4 + (bot.getHeight() - 8) * juce::jlimit (0.f, 1.f, hist[i] / 18.f); i ? h.lineTo (x, y) : h.startNewSubPath (x, y); }
         glowStroke (g, h, juce::Colour (0xffec4899), 1.8f, 8);
-        g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("REDUCCIÓN  -") + juce::String (gr, 1) + " dB", bot.reduced (8, 4), juce::Justification::topRight);
+        g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("REDUCTION  -") + juce::String (gr, 1) + " dB", bot.reduced (8, 4), juce::Justification::topRight);
     }
     void graphDown (const juce::MouseEvent& e) override { const auto r = graph().reduced (10, 8); if (e.position.y < r.getY() + r.getHeight() * 0.68f) { drag = true; begin ("freq"); graphDrag (e); } }
     void graphDrag (const juce::MouseEvent& e) override { if (! drag) return; const auto r = graph().reduced (10, 8); setVal ("freq", (float) juce::jlimit (2000.0, 12000.0, 500 * std::pow (40.0, juce::jlimit (0.0, 1.0, (double) ((e.position.x - r.getX()) / r.getWidth()))))); repaint(); }

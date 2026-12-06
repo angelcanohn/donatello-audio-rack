@@ -30,7 +30,7 @@ public:
 class IconButton : public juce::Button
 {
 public:
-    explicit IconButton (int k) : juce::Button (k ? "del" : "dup"), kind (k) { setTooltip (k ? "Eliminar" : "Duplicar"); }
+    explicit IconButton (int k) : juce::Button (k ? "del" : "dup"), kind (k) { setTooltip (k ? "Delete" : "Duplicate"); }
     void paintButton (juce::Graphics& g, bool hl, bool down) override
     {
         auto r = getLocalBounds().toFloat().reduced (1); const auto acc = kind ? juce::Colour (0xffff5a5a) : ui::text();
@@ -69,7 +69,7 @@ struct OverlayHost { virtual ~OverlayHost() = default; virtual void openSweetEQ 
 class AdvButton : public juce::Button
 {
 public:
-    explicit AdvButton (juce::Colour c) : juce::Button ("adv"), col (c) { setTooltip (juce::String::fromUTF8 ("Controles avanzados")); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    explicit AdvButton (juce::Colour c) : juce::Button ("adv"), col (c) { setTooltip (juce::String::fromUTF8 ("Advanced controls")); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void paintButton (juce::Graphics& g, bool hl, bool down) override
     {
         const auto r = getLocalBounds().toFloat().reduced (1); g.setColour (col.withAlpha (down ? 0.36f : hl ? 0.26f : 0.14f)); g.fillRoundedRectangle (r, 7);
@@ -224,12 +224,12 @@ protected:
         juce::PopupMenu m;
         if (I.type != Type::Input)
         {
-            m.addItem (1, isOn() ? "Desactivar" : "Activar");
-            if (! I.unique) m.addItem (2, "Duplicar");
-            m.addItem (4, "Restablecer valores");
-            if (I.type != Type::Output) { m.addSeparator(); m.addItem (3, "Eliminar"); }
+            m.addItem (1, isOn() ? "Disable" : "Enable");
+            if (! I.unique) m.addItem (2, "Duplicate");
+            m.addItem (4, "Reset values");
+            if (I.type != Type::Output) { m.addSeparator(); m.addItem (3, "Delete"); }
         }
-        else m.addItem (4, "Restablecer valores");
+        else m.addItem (4, "Reset values");
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&dots), [this] (int r)
         {
             if (r == 1) power.setToggleState (! power.getToggleState(), juce::sendNotification);
@@ -364,13 +364,13 @@ public:
         // lectura exacta
         const float tx = m.getX() + 2 * bw + 36, tw = m.getRight() - tx;
         const float pk = dbOf (std::max (hold[0], hold[1])), rm = dbOf (std::max (proc.inRmsL.load(), proc.inRmsR.load()));
-        g.setColour (ui::dim()); g.setFont (font (9, true)); g.drawText ("PICO", juce::Rectangle<float> (tx, top - 4, tw, 11), juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (9, true)); g.drawText ("PEAK", juce::Rectangle<float> (tx, top - 4, tw, 11), juce::Justification::centredLeft);
         g.setColour (pk > -0.1f ? juce::Colour (0xffff4d4d) : pk > -6 ? juce::Colour (0xffffc04d) : ui::text()); g.setFont (font (15, true)); g.drawText (fmt (pk), juce::Rectangle<float> (tx, top + 7, tw, 18), juce::Justification::centredLeft);
         g.setColour (ui::dim()); g.setFont (font (9, true)); g.drawText ("RMS", juce::Rectangle<float> (tx, top + 34, tw, 11), juce::Justification::centredLeft);
         g.setColour (ui::text()); g.setFont (font (15, true)); g.drawText (fmt (rm), juce::Rectangle<float> (tx, top + 45, tw, 18), juce::Justification::centredLeft);
         g.setColour (ui::dim()); g.setFont (font (8.5f)); g.drawText ("dBFS", juce::Rectangle<float> (tx, top + 66, tw, 10), juce::Justification::centredLeft);
         g.setColour (ui::dim().withAlpha (0.8f)); g.setFont (font (8.5f)); g.drawText ("L   R", juce::Rectangle<float> (m.getX() + 1, bot + 4, 2 * bw + 6, 10), juce::Justification::centred);
-        g.drawText ("NIVEL", juce::Rectangle<float> (m.getX(), bot + 18, m.getWidth(), 12), juce::Justification::centred);
+        g.drawText ("LEVEL", juce::Rectangle<float> (m.getX(), bot + 18, m.getWidth(), 12), juce::Justification::centred);
     }
     PowerButton lcB, hcB; std::unique_ptr<BA> bAtt[2]; juce::RangedAudioParameter *lcSl = nullptr, *hcSl = nullptr; int sA = -1, sB = -1;
     float bar[2] {}, hold[2] {}; juce::uint32 holdT[2] {}; bool clip = false;
@@ -386,10 +386,10 @@ public:
         knob (knobs, atts, "gain", col, dbFmt);
         knob (knobs, atts, "ceil", col, [] (double v) { return juce::String (v, 1) + " dB"; }, false);
         knobs[1]->onValueChange = [this] { repaint(); }; knobs[0]->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("GAIN: nivel final, va después del clipper (no mueve la línea roja ni cambia cuánto se recorta). La salida final se ve abajo a la derecha"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("CEILING: a partir de aquí el clipper recorta (antes del GAIN)"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("GAIN: final level, after the clipper (it doesn't move the red line or change how much is clipped). The final output is shown bottom right"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("CEILING: the clipper cuts above this (before GAIN)"));
         addAndMakeVisible (clipB); clipAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "clip"), clipB); clipB.onStateChange = [this] { repaint(); };
-        clipB.setTooltip (juce::String::fromUTF8 ("CLIPPER al final de todo: sube el GAIN y el techo nunca se pasa"));
+        clipB.setTooltip (juce::String::fromUTF8 ("CLIPPER at the very end: raise GAIN and the ceiling is never exceeded"));
         const char* nm[3] = { "SOFT", "HARD", "LIMIT" };
         for (int m = 0; m < 3; ++m)
         {
@@ -397,9 +397,9 @@ public:
             b.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.3f)); b.setColour (juce::TextButton::textColourOnId, col); b.getProperties().set ("col", (juce::int64) col.getARGB());
             b.onClick = [this, m] { if (auto* q = proc.param (slot.type, slot.inst, "cmode")) { q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 ((float) m)); q->endChangeGesture(); } };
         }
-        modeB[0].setTooltip (juce::String::fromUTF8 ("Recorte suave: redondea los picos (más cálido)"));
-        modeB[1].setTooltip (juce::String::fromUTF8 ("Recorte duro: máximo volumen, ataque del snare intacto"));
-        modeB[2].setTooltip (juce::String::fromUTF8 ("Limitador sin latencia + recorte de seguridad (más transparente)"));
+        modeB[0].setTooltip (juce::String::fromUTF8 ("Soft clip: rounds the peaks (warmer)"));
+        modeB[1].setTooltip (juce::String::fromUTF8 ("Hard clip: maximum loudness, snare attack intact"));
+        modeB[2].setTooltip (juce::String::fromUTF8 ("Zero-latency limiter + safety clip (more transparent)"));
     }
     void layout() override
     {
@@ -446,8 +446,8 @@ public:
             juce::Path tri; tri.addTriangle ((float) x0 - 12, cy - 5, (float) x0 - 12, cy + 5, (float) x0 - 5, cy); g.fillPath (tri);
         }
         // el medidor muestra lo que entra al GAIN (mismo punto que la línea roja); la salida final, en número
-        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("SALIDA", getWidth() - 70, m.getBottom() - 28, 60, 12, juce::Justification::centredRight);
-        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("ENTRADA", m.getX() - 4, m.getY() - 15, 60, 12, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("OUTPUT", getWidth() - 70, m.getBottom() - 28, 60, 12, juce::Justification::centredRight);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText ("INPUT", m.getX() - 4, m.getY() - 15, 60, 12, juce::Justification::centredLeft);
         g.setColour (ui::text().withAlpha (0.9f)); g.setFont (font (11.5f)); g.drawText (juce::String (juce::Decibels::gainToDecibels (outPk, -60.f), 1) + " dB", getWidth() - 74, m.getBottom() - 15, 64, 14, juce::Justification::centredRight);
         g.setFont (font (11)); g.setColour (ui::dim());
         for (int d : { 0, -6, -12, -18, -24, -36, -48, -60 }) { const float y = db2y ((float) d); g.drawHorizontalLine ((int) y, (float) x0 + 60, (float) x0 + 68); g.drawText (juce::String (d), x0 + 72, (int) y - 7, 40, 14, juce::Justification::centredLeft); }
@@ -563,7 +563,7 @@ public:
     {
         knob (knobs, atts, "amt", col, pctFmt); knob (knobs, atts, "mix", col, pctFmt);
         freqP = proc.param (s.type, s.inst, "freq"); listenP = proc.param (s.type, s.inst, "listen"); modeP = proc.param (s.type, s.inst, "mode"); spec.fill (-120);
-        const char* nm[2] = { "DINÁMICO", "MUTE S" };
+        const char* nm[2] = { "DYNAMIC", "MUTE S" };
         for (int i = 0; i < 2; ++i)
         {
             auto* b = modeB.add (new juce::TextButton (juce::String::fromUTF8 (nm[i]))); addAndMakeVisible (b); b->setClickingTogglesState (false);
@@ -608,8 +608,8 @@ public:
     {
         ModuleCard::paint (g);
         if (! mute()) label (g, "DE-ESS", { getWidth() / 2 - 84, 280, 140, 24 }, 17);
-        else { label (g, "SENSIBILIDAD", { knobs[0]->getX() - 6, 254, knobs[0]->getWidth() + 12, 20 }, 12.f); label (g, "MIX S", { knobs[1]->getX(), 254, knobs[1]->getWidth(), 20 }, 12.5f);
-               g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muteadas"), juce::Rectangle<int> (knobs[1]->getX() - 10, 274, knobs[1]->getWidth() + 20, 16), juce::Justification::centred); }
+        else { label (g, "SENSITIVITY", { knobs[0]->getX() - 6, 254, knobs[0]->getWidth() + 12, 20 }, 12.f); label (g, "MIX S", { knobs[1]->getX(), 254, knobs[1]->getWidth(), 20 }, 12.5f);
+               g.setColour (ui::dim()); g.setFont (font (10.5f)); g.drawText (juce::String::fromUTF8 ("0% = S muted"), juce::Rectangle<int> (knobs[1]->getX() - 10, 274, knobs[1]->getWidth() + 20, 16), juce::Justification::centred); }
         {   // medidor DS: cuánto baja DE VERDAD la S (agudos que entran contra los que salen), escala lineal cada 3 dB + número con pico retenido
             const auto mr = meterArea(); g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (mr, 5);
             auto yv = [&] (float db) { return mr.getY() + mr.getHeight() * juce::jlimit (0.f, 1.f, db / 15.f); };
@@ -637,7 +637,7 @@ public:
         const float dy = r.getY() + 46 + gr * 3; g.setColour (juce::Colours::white); g.fillEllipse (xs - 7, dy - 7, 14, 14); g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawEllipse (xs - 7, dy - 7, 14, 14, 1.5f);
         const auto tag = juce::Rectangle<float> (xs - (mute() ? 36 : 52), r.getY() + 4, mute() ? 72.f : 104.f, 20).constrainedWithin (r); g.setColour (juce::Colour (0xff141518)); g.fillRoundedRectangle (tag, 5); g.setColour (juce::Colours::white.withAlpha (0.5f)); g.drawRoundedRectangle (tag, 5, 1);
         g.setColour (ui::text()); g.setFont (font (12.5f, true)); g.drawText ((mute() ? juce::String() : juce::String ("FOCUS ")) + hzFmt (fsel), tag, juce::Justification::centred);
-        if (listening) { g.setColour (ui::text()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("🎧 escuchando la banda"), r.withTrimmedTop (r.getHeight() - 36).withHeight (16), juce::Justification::centred); }
+        if (listening) { g.setColour (ui::text()); g.setFont (font (11)); g.drawText (juce::String::fromUTF8 ("🎧 listening to the band"), r.withTrimmedTop (r.getHeight() - 36).withHeight (16), juce::Justification::centred); }
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -664,13 +664,13 @@ public:
         knob (knobs, atts, "dec", col, [] (double v) { return juce::String (3.0 * v, 1) + " s"; });
         knob (knobs, atts, "pre", col, [] (double v) { return juce::String (juce::roundToInt (v)) + " ms"; }, false);
         knob (knobs, atts, "amt", col, pctFmt, false);
-        knob (knobs, atts, "tone", col, [] (double v) { return std::abs (v) < 3 ? juce::String ("Neutral") : (v < 0 ? juce::String::fromUTF8 ("Cálido ") : "Brillante ") + juce::String (juce::roundToInt (std::abs (v))); }, false, true);
+        knob (knobs, atts, "tone", col, [] (double v) { return std::abs (v) < 3 ? juce::String ("Neutral") : (v < 0 ? juce::String::fromUTF8 ("Warm ") : "Bright ") + juce::String (juce::roundToInt (std::abs (v))); }, false, true);
         knob (knobs, atts, "lc", col, [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzFmt (v); }, false); knob (knobs, atts, "hc", col, [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzFmt (v); }, false);
         knob (knobs, atts, "duck", col, [] (double v) { return v < 0.5 ? juce::String ("OFF") : juce::String (juce::roundToInt (v)) + "%"; }, false);
         knob (knobs, atts, "drel", col, [] (double v) { return v < 1000 ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v / 1000.0, 2) + " s"; }, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[6]->setTooltip (juce::String::fromUTF8 ("DUCK: baja la reverb mientras cantas y la devuelve al callar (solo la señal húmeda)"));
-        knobs[7]->setTooltip (juce::String::fromUTF8 ("RELEASE: qué tan suave vuelve la reverb al terminar la frase"));
+        knobs[6]->setTooltip (juce::String::fromUTF8 ("DUCK: lowers the reverb while you sing and brings it back in the gaps (wet signal only)"));
+        knobs[7]->setTooltip (juce::String::fromUTF8 ("RELEASE: how smoothly the reverb comes back after the phrase"));
     }
     void layout() override
     {
@@ -758,9 +758,9 @@ public:
     {
         knob (knobs, atts, "air", col, pctFmt); knob (knobs, atts, "pres", juce::Colour (0xffc8b6ff), pctFmt); knob (knobs, atts, "mix", col, pctFmt);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("AIR: brillo sedoso arriba de 9 kHz. Sube los detalles suaves, no las «s» fuertes"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("PRESENCE: claridad alrededor de 3 kHz, sin volverse estridente"));
-        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: cuánto del realce paralelo se suma a la voz"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("AIR: silky shine above 9 kHz. Lifts soft detail, not harsh S's"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("PRESENCE: clarity around 3 kHz without getting harsh"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: how much of the parallel enhancement is added to the voice"));
     }
     void layout() override
     {
@@ -814,10 +814,10 @@ public:
         knob (knobs, atts, "depth", col, pctFmt);
         knob (knobs, atts, "sharp", col, pctFmt, false); knob (knobs, atts, "sel", col, pctFmt, false); knob (knobs, atts, "mix", col, pctFmt, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("DEPTH: cuánto se bajan las resonancias ásperas (y hasta dónde)"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("SHARPNESS: alto = busca picos finos y precisos · bajo = zonas más anchas"));
-        knobs[2]->setTooltip (juce::String::fromUTF8 ("SELECTIVITY: alto = solo lo que sobresale mucho · bajo = trabaja más parejo"));
-        knobs[3]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla paralela con la voz original"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("DEPTH: how much harsh resonances are reduced (and how far)"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("SHARPNESS: high = narrow, precise peaks · low = wider areas"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("SELECTIVITY: high = only what sticks out a lot · low = works more evenly"));
+        knobs[3]->setTooltip (juce::String::fromUTF8 ("MIX: parallel blend with the original voice"));
         hardP = proc.param (s.type, s.inst, "hard"); loP = proc.param (s.type, s.inst, "lo"); hiP = proc.param (s.type, s.inst, "hi");
         const char* nm[2] = { "SOFT", "HARD" };
         for (int i = 0; i < 2; ++i)
@@ -825,12 +825,12 @@ public:
             auto* b = modeB.add (new juce::TextButton (nm[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
             b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
             b->onClick = [this, i] { hardP->beginChangeGesture(); hardP->setValueNotifyingHost ((float) i); hardP->endChangeGesture(); syncMode(); };
-            b->setTooltip (i ? juce::String::fromUTF8 ("HARD: más firme y rápido") : juce::String::fromUTF8 ("SOFT: suave y musical"));
+            b->setTooltip (i ? juce::String::fromUTF8 ("HARD: firmer and faster") : juce::String::fromUTF8 ("SOFT: gentle and musical"));
         }
         deltaB.setButtonText ("DELTA"); deltaB.setClickingTogglesState (true); addAndMakeVisible (deltaB); deltaAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "delta"), deltaB);
         deltaB.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffec4899).withAlpha (0.85f)); deltaB.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214));
         deltaB.getProperties().set ("col", (juce::int64) juce::Colour (0xffec4899).getARGB());
-        deltaB.setTooltip (juce::String::fromUTF8 ("DELTA: escuchar solo lo que se está quitando"));
+        deltaB.setTooltip (juce::String::fromUTF8 ("DELTA: hear only what is being removed"));
         spec.fill (-120); red.fill (0); syncMode();
     }
     void syncMode() { const bool h = hardP->getValue() > 0.5f; modeB[0]->setToggleState (! h, juce::dontSendNotification); modeB[1]->setToggleState (h, juce::dontSendNotification); }
@@ -861,7 +861,7 @@ public:
         label (g, "DEPTH", { getWidth() / 2 - 62, 228, 124, 20 }, 15);
         auto small = [&] (juce::Slider* k, const char* t) { label (g, t, { k->getX() - 20, k->getBottom() - 2, k->getWidth() + 40, 13 }, 10.5f); label (g, k->getTextFromValue (k->getValue()), { k->getX() - 20, k->getBottom() + 10, k->getWidth() + 40, 13 }, 10.5f, ui::dim()); };
         small (knobs[1], "SHARPNESS"); small (knobs[2], "SELECTIVITY"); small (knobs[3], "MIX");
-        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCCIÓN"), getWidth() - 86, 200, 76, 14, juce::Justification::centred);
+        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCTION"), getWidth() - 86, 200, 76, 14, juce::Justification::centred);
         g.setColour (gr > 0.3f ? juce::Colour (0xffec4899) : ui::text().withAlpha (0.8f)); g.setFont (font (15, true)); g.drawText ("-" + juce::String (gr, 1) + " dB", getWidth() - 86, 216, 76, 20, juce::Justification::centred);
         const auto r = graphArea(); if (r.getHeight() < 40) return;
         g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (r, 8);
@@ -928,9 +928,9 @@ public:
         knob (knobs, atts, "gain", col, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, false);
         knob (knobs, atts, "mix", col, pctFmt, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("SQUEEZE: cuánto se comprime. Nivelador lento + compresor suave: aunque lo subas mucho no bombea ni respira"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("GAIN: recupera el volumen (manual, nunca se mueve solo)"));
-        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla paralela con la voz sin comprimir"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("SQUEEZE: how much it compresses. Slow leveler + gentle compressor: even pushed hard it doesn't pump or breathe"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("GAIN: makes up the level (manual, never moves on its own)"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("MIX: parallel blend with the uncompressed voice"));
         hist.assign (120, 0.f);
     }
     void layout() override
@@ -958,7 +958,7 @@ public:
         for (size_t i = 0; i < hist.size(); ++i) { const float x = x0 + w * (float) i / (float) (hist.size() - 1), yy = y (hist[i]); i ? p.lineTo (x, yy) : p.startNewSubPath (x, yy); }
         f = p; f.lineTo (x0 + w, top); f.lineTo (x0, top); f.closeSubPath();
         g.setGradientFill (juce::ColourGradient (col.withAlpha (0.35f), 0, top, col.withAlpha (0.02f), 0, bot, false)); g.fillPath (f); glowStroke (g, p, col, 1.8f, 8);
-        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCCIÓN"), juce::Rectangle<float> (r.getX() + 10, r.getY() + 4, 100, 14), juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (10)); g.drawText (juce::String::fromUTF8 ("REDUCTION"), juce::Rectangle<float> (r.getX() + 10, r.getY() + 4, 100, 14), juce::Justification::centredLeft);
         g.setColour (gr > 0.3f ? col.brighter (0.4f) : ui::text().withAlpha (0.8f)); g.setFont (font (13, true)); g.drawText ("-" + juce::String (gr, 1) + " dB", juce::Rectangle<float> (r.getRight() - 90, r.getY() + 3, 82, 16), juce::Justification::centredRight);
     }
 private:
@@ -978,13 +978,13 @@ public:
         knob (knobs, atts, "sustain", col, [] (double v) { return (v > 0.5 ? "+" : "") + juce::String (juce::roundToInt (v)) + "%"; }, false);
         knob (knobs, atts, "smash", col, pctFmt, false); knob (knobs, atts, "mix", col, pctFmt, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("PUNCH: realza el golpe (hasta +12 dB en el ataque)"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("BODY: tono que se dispara con cada golpe (bombo: el «thump» · redoblante: el cuerpo)"));
-        knobs[2]->setTooltip (juce::String::fromUTF8 ("CRACK: el ataque brillante (bombo: el click del mazo · redoblante: bordonera y aro)"));
-        knobs[3]->setTooltip (juce::String::fromUTF8 ("TUNE: afina el BODY ±12 semitonos"));
-        knobs[4]->setTooltip (juce::String::fromUTF8 ("SUSTAIN: − seca la cola · + la hace sonar más"));
-        knobs[5]->setTooltip (juce::String::fromUTF8 ("SMASH: compresión paralela fuerte con saturación: el tamaño y la potencia"));
-        knobs[6]->setTooltip (juce::String::fromUTF8 ("MIX: mezcla con la batería original"));
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("PUNCH: boosts the hit (up to +12 dB on the attack)"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("BODY: tone triggered by every hit (kick: the thump · snare: the body)"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("CRACK: the bright attack (kick: beater click · snare: wires and rim)"));
+        knobs[3]->setTooltip (juce::String::fromUTF8 ("TUNE: tunes the BODY ±12 semitones"));
+        knobs[4]->setTooltip (juce::String::fromUTF8 ("SUSTAIN: − dries the tail · + makes it ring longer"));
+        knobs[5]->setTooltip (juce::String::fromUTF8 ("SMASH: heavy parallel compression with saturation: size and power"));
+        knobs[6]->setTooltip (juce::String::fromUTF8 ("MIX: blend with the original drums"));
         snP = proc.param (s.type, s.inst, "snare");
         const char* nm[3] = { "KICK", "SNARE", "TOMS" };
         for (int i = 0; i < 3; ++i)
@@ -992,7 +992,7 @@ public:
             auto* b = modeB.add (new juce::TextButton (nm[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
             b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.9f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
             b->onClick = [this, i] { snP->beginChangeGesture(); snP->setValueNotifyingHost (snP->convertTo0to1 ((float) i)); snP->endChangeGesture(); syncMode(); };
-            b->setTooltip (juce::String::fromUTF8 (i == 0 ? "Afinado para bombo" : i == 1 ? "Afinado para redoblante" : "Afinado para toms (TUNE: del tom de piso al tom agudo)"));
+            b->setTooltip (juce::String::fromUTF8 (i == 0 ? "Tuned for kick" : i == 1 ? "Tuned for snare" : "Tuned for toms (TUNE: from floor tom to high tom)"));
         }
         syncMode();
     }
@@ -1120,13 +1120,13 @@ public:
             g.setColour (inTune ? kOut : juce::Colours::white); g.drawEllipse (cx - R, cy - R, 2 * R, 2 * R, 1.6f);
             const int ct = juce::roundToInt (needleIn); g.setFont (font (10, true)); g.drawText ((ct > 0 ? "+" : "") + juce::String (ct), juce::Rectangle<float> (cx - R, cy - 6, 2 * R, 12), juce::Justification::centred);
           }
-          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voz   ▮ salida"), juce::Rectangle<float> (r.getX(), r.getBottom() - 15, r.getWidth(), 12), juce::Justification::centred); }
+          g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("○ voice   ▮ output"), juce::Rectangle<float> (r.getX(), r.getBottom() - 15, r.getWidth(), 12), juce::Justification::centred); }
         // ---- estado: AFINANDO (nota asentada) · LIBRE (cambio de nota: no toca la voz)
         { const auto st = status(); const bool v = shownV; const juce::Colour c = ! v ? ui::dim() : shownLock ? kOut : kFree;
           g.setColour (juce::Colour (0xff121316)); g.fillRoundedRectangle (st, 13); g.setColour (c.withAlpha (v ? 0.6f : 0.2f)); g.drawRoundedRectangle (st.reduced (0.5f), 13, 1);
           const auto dot = juce::Rectangle<float> (st.getX() + 12, st.getCentreY() - 5, 10, 10); if (v) { g.setColour (c.withAlpha (0.35f)); g.fillEllipse (dot.expanded (4)); } g.setColour (c); g.fillEllipse (dot);
           const int tr = juce::roundToInt (knobs[3]->getValue());
-          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("SIN VOZ") : shownLock ? (tr >= 80 ? juce::String ("ROBOT · ") + juce::String (juce::jmin (100, (tr - 80) * 5)) + "%" : juce::String ("AFINANDO")) : (tr > 0 ? juce::String::fromUTF8 ("CAMBIO DE NOTA · ") + juce::String (tr) + "%" : juce::String::fromUTF8 ("LIBRE · CAMBIO DE NOTA")), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
+          g.setFont (font (11.5f, true)); g.drawText (! v ? juce::String ("NO VOICE") : shownLock ? (tr >= 80 ? juce::String ("ROBOT · ") + juce::String (juce::jmin (100, (tr - 80) * 5)) + "%" : juce::String ("TUNING")) : (tr > 0 ? juce::String::fromUTF8 ("NOTE CHANGE · ") + juce::String (tr) + "%" : juce::String::fromUTF8 ("FREE · NOTE CHANGE")), st.withTrimmedLeft (30).withTrimmedRight (70), juce::Justification::centredLeft);
           const auto bar = juce::Rectangle<float> (st.getRight() - 64, st.getCentreY() - 3, 50, 6); g.setColour (juce::Colour (0xff23262c)); g.fillRoundedRectangle (bar, 3);
           g.setColour (kOut); g.fillRoundedRectangle (bar.withWidth (bar.getWidth() * juce::jlimit (0.f, 1.f, shownLk)), 3); }
         // ---- etiquetas
@@ -1134,7 +1134,7 @@ public:
         { const int sx[2] = { knobs[1]->getBounds().getCentreX(), knobs[2]->getBounds().getCentreX() }; const char* nm[2] = { "SPEED", "SENSITIVITY" };
           for (int i = 0; i < 2; ++i) label (g, nm[i], { sx[i] - 45, 290, 90, 16 }, 11);
           const auto t = knobs[3]->getBounds(); label (g, "TRANSITION", { t.getCentreX() - 60, t.getBottom() + 1, 120, 16 }, 11, kFree);
-          g.setColour (ui::dim()); g.setFont (font (9)); g.drawText (juce::String::fromUTF8 ("0 = libre · 80+ = aplana · 100 = robot"), juce::Rectangle<int> (t.getCentreX() - 90, t.getBottom() + 16, 180, 12), juce::Justification::centred); }
+          g.setColour (ui::dim()); g.setFont (font (9)); g.drawText (juce::String::fromUTF8 ("0 = free · 80+ = flattens · 100 = robot"), juce::Rectangle<int> (t.getCentreX() - 90, t.getBottom() + 16, 180, 12), juce::Justification::centred); }
         const int w = getWidth() / 2; label (g, "KEY", { 0, 402, w, 16 }, 12); label (g, "SCALE", { w, 402, w, 16 }, 12);
     }
 private:
@@ -1153,7 +1153,7 @@ public:
         addAndMakeVisible (autoB); autoB.setClickingTogglesState (true);
         autoB.getProperties().set ("col", (juce::int64) col.getARGB()); autoB.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f));
         autoB.setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); autoB.setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
-        autoB.setTooltip ("Compensa el GAIN a la salida: escuchas el limitador sin que suba el volumen");
+        autoB.setTooltip ("Compensates GAIN at the output: hear the limiter without the level going up");
         autoAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "auto"), autoB);
     }
     void layout() override
@@ -1173,7 +1173,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g); label (g, "GAIN", { 0, 222, getWidth(), 20 }, 15);
-        label (g, juce::String::fromUTF8 ("REDUCCIÓN"), { 0, 250, getWidth(), 14 }, 10.5f, ui::dim());
+        label (g, juce::String::fromUTF8 ("REDUCTION"), { 0, 250, getWidth(), 14 }, 10.5f, ui::dim());
         const auto m = meter(); const int seg = 20; const float sw = m.getWidth() / seg;
         g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (m.expanded (3), 4);
         for (int k = 0; k < seg; ++k)   // 0 … −20 dB de derecha a izquierda (como los limitadores de mastering)
@@ -1184,7 +1184,7 @@ public:
         if (hold > 0.3f) { g.setColour (juce::Colours::white); g.fillRect (m.getRight() - juce::jmin (hold, 20.f) * sw - 1, m.getY() - 3, 2.f, m.getHeight() + 6); }
         g.setFont (font (9)); g.setColour (ui::dim()); for (int d : { 0, 5, 10, 15, 20 }) g.drawText (d ? juce::String (-d) : juce::String ("0"), juce::Rectangle<float> (m.getRight() - (float) d * sw - 14, m.getBottom() + 3, 28, 11), juce::Justification::centred);
         label (g, "CEILING", { getWidth() / 4 - 50, 396, 100, 16 }, 11.5f); label (g, "RELEASE", { 3 * getWidth() / 4 - 50, 396, 100, 16 }, 11.5f);
-        label (g, juce::String::fromUTF8 ("−") + juce::String (hold, 1) + " dB  ·  techo " + juce::String (knobs[1]->getValue(), 1) + " dB", { 0, 428, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), true);
+        label (g, juce::String::fromUTF8 ("−") + juce::String (hold, 1) + " dB  ·  ceiling " + juce::String (knobs[1]->getValue(), 1) + " dB", { 0, 428, getWidth(), 18 }, 12, ui::text().withAlpha (0.85f), true);
     }
 private:
     float gr = 0, hold = 0; juce::uint32 holdT = 0; juce::TextButton autoB { "AUTO GAIN" }; std::unique_ptr<BA> autoAtt;
@@ -1242,9 +1242,9 @@ public:
         g.restoreState();
         const int k = (int) std::lround (cur);
         g.setColour (col); g.setFont (font (20, true)); g.drawText (cur >= 0 ? juce::String (nm[((k % 12) + 12) % 12]) + juce::String (k / 12 - 1) : juce::String::fromUTF8 ("—"), r.withTrimmedRight (10).withHeight (28).translated (0, 4), juce::Justification::centredRight);
-        g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("— voz    ▬ salida"), r.withTrimmedLeft (28).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
+        g.setFont (font (9)); g.setColour (ui::dim()); g.drawText (juce::String::fromUTF8 ("— voice    ▬ output"), r.withTrimmedLeft (28).withTop (r.getBottom() - 15), juce::Justification::centredLeft);
         label (g, "ROBOT", { getWidth() / 2 - 60, 380, 120, 18 }, 14);
-        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText (juce::String::fromUTF8 ("más = más robot · 100 % = saltos instantáneos"), juce::Rectangle<int> (0, 398, getWidth(), 14), juce::Justification::centred);
+        g.setColour (ui::dim()); g.setFont (font (9.5f)); g.drawText (juce::String::fromUTF8 ("more = more robotic · 100 % = instant jumps"), juce::Rectangle<int> (0, 398, getWidth(), 14), juce::Justification::centred);
         label (g, "MIX", { getWidth() - 96, 344, 100, 14 }, 10.5f);
         const int w = getWidth() / 2; label (g, "KEY", { 0, 416, w, 14 }, 11.5f); label (g, "SCALE", { w, 416, w, 14 }, 11.5f);
     }
@@ -1281,7 +1281,7 @@ public:
         label (g, juce::String (juce::roundToInt (fader.getValue())) + " %", { 4, 404, 120, 22 }, 17.f, ui::text(), true);
         // medidor de reducción: 0 arriba … −30 dB abajo, segmentos que bajan cuando quita ruido
         const auto m = meter(); const int seg = 30; const float sh = m.getHeight() / seg;
-        label (g, juce::String::fromUTF8 ("REDUCCIÓN"), { (int) m.getX() - 40, 100, (int) m.getWidth() + 80, 16 }, 11.5f, ui::dim());
+        label (g, juce::String::fromUTF8 ("REDUCTION"), { (int) m.getX() - 40, 100, (int) m.getWidth() + 80, 16 }, 11.5f, ui::dim());
         g.setColour (juce::Colour (0xff08090b)); g.fillRoundedRectangle (m.expanded (3), 4);
         for (int k = 0; k < seg; ++k)
         {
@@ -1663,9 +1663,9 @@ public:
         knob (knobs, atts, "drift", col, pctFmt, false);
         knob (knobs, atts, "speed", col, pctFmt, false);
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
-        knobs[3]->setTooltip (juce::String::fromUTF8 ("TIMING: separación entre la voz y las copias de cinta"));
-        knobs[4]->setTooltip (juce::String::fromUTF8 ("DRIFT: cuánto varía la velocidad de cada cinta (aleatorio, no periódico)"));
-        knobs[5]->setTooltip (juce::String::fromUTF8 ("SPEED: lo rápido que cambian esas variaciones"));
+        knobs[3]->setTooltip (juce::String::fromUTF8 ("TIMING: gap between the voice and the tape copies"));
+        knobs[4]->setTooltip (juce::String::fromUTF8 ("DRIFT: how much each tape's speed wanders (random, not periodic)"));
+        knobs[5]->setTooltip (juce::String::fromUTF8 ("SPEED: how fast those variations change"));
     }
     void layout() override
     {

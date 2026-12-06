@@ -28,7 +28,7 @@ public:
             r = r.withSizeKeepingCentre (r.getWidth(), 120); g.setColour (juce::Colours::white.withAlpha (hover ? 0.07f : 0.03f)); g.fillRoundedRectangle (r, 14);
             juce::Path p; p.addRoundedRectangle (r, 14); juce::Path d; const float dl[] = { 6, 5 }; juce::PathStrokeType (1.4f).createDashedStroke (d, p, dl, 2);
             g.setColour (juce::Colours::white.withAlpha (hover ? 0.6f : 0.35f)); g.fillPath (d);
-            g.setColour (ui::dim()); g.setFont (ui::font (12)); g.drawFittedText (juce::String::fromUTF8 ("Añadir\nmódulo"), getLocalBounds().withTop ((int) r.getBottom() + 8).withHeight (34), juce::Justification::centredTop, 2);
+            g.setColour (ui::dim()); g.setFont (ui::font (12)); g.drawFittedText (juce::String::fromUTF8 ("Add\nmodule"), getLocalBounds().withTop ((int) r.getBottom() + 8).withHeight (34), juce::Justification::centredTop, 2);
         }
         const auto c = r.getCentre(); const float s = small ? 6.f : 14.f; g.setColour (juce::Colours::white.withAlpha (hover || ! small ? 0.95f : 0.5f));
         g.fillRoundedRectangle (c.x - s, c.y - 1.2f, s * 2, 2.4f, 1.2f); g.fillRoundedRectangle (c.x - 1.2f, c.y - s, 2.4f, s * 2, 1.2f);
@@ -53,12 +53,12 @@ public:
         for (auto& c : cards)
         {
             addAndMakeVisible (*c);
-            c->onAction = [this] (int pos, const juce::String& a) { if (a == "dup" && ! proc.duplicateModule (pos)) ed.toast (juce::String::fromUTF8 ("Máximo 4 copias de cada módulo")); if (a == "del") proc.removeModule (pos); };
+            c->onAction = [this] (int pos, const juce::String& a) { if (a == "dup" && ! proc.duplicateModule (pos)) ed.toast (juce::String::fromUTF8 ("Max 4 copies of each module")); if (a == "del") proc.removeModule (pos); };
             c->selected = c->position == ed.selected; c->onSelect = [this] (ui::ModuleCard& card) { ed.selected = card.position; for (auto& k : cards) { k->selected = k.get() == &card; k->repaint(); } ed.repaint(); };
             c->onDragStart = [this] (ui::ModuleCard& card, const juce::MouseEvent&) { ed.startDragging ("move:" + juce::String (card.position), &card, juce::ScaledImage (card.createComponentSnapshot (card.getLocalBounds(), true, 0.6f)), true); };
         }
         for (size_t i = 0; i + 2 < cards.size(); ++i) { auto g = std::make_unique<AddButton>(); g->small = true; const int pos = (int) i; g->onClick = [this, pos] { ed.openPicker (pos); }; addAndMakeVisible (*g); gaps.push_back (std::move (g)); }
-        add = std::make_unique<AddButton>(); add->compact = true; add->setTooltip (juce::String::fromUTF8 ("Añadir módulo")); add->onClick = [this] { ed.openPicker (proc.lastMovable()); }; addAndMakeVisible (*add);
+        add = std::make_unique<AddButton>(); add->compact = true; add->setTooltip (juce::String::fromUTF8 ("Add module")); add->onClick = [this] { ed.openPicker (proc.lastMovable()); }; addAndMakeVisible (*add);
         layout();
     }
     void layout()
@@ -320,8 +320,8 @@ static void art (G& g, Type t, R r, C c, float tm)
         default: break;
     }
 }
-static const char* category (Type t) { switch (t) { case Type::Smack: return "DRUMS"; case Type::Glass: return "COMP"; case Type::Smooth: return "RESONANCIAS"; case Type::SweetAir: return "AIR"; case Type::Preamp: return "PREAMP"; case Type::PitchFix: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Dual: return "COMP"; case Type::Silk: return "DE-ESSER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Exciter: return "HARMONICS"; case Type::NoiseRed: return "DENOISE"; case Type::Output: return "OUTPUT"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::HardTune: return "PITCH"; case Type::Doubler: return "DOUBLER"; default: return ""; } }
-static const char* subtitle (Type t) { switch (t) { case Type::Smack: return "Drum Enhancer"; case Type::Glass: return "Transparent Comp"; case Type::Smooth: return "Resonance Suppressor"; case Type::SweetAir: return "Dynamic Air"; case Type::Preamp: return "Preamplificador"; case Type::PitchFix: return "Afinación natural"; case Type::Sweet: return "Analog EQ"; case Type::Dual: return "FET / Opto"; case Type::Silk: return "De-Esser"; case Type::Triple: return "Reverb"; case Type::Echo: return "Multi Delay"; case Type::Exciter: return "Saturación armónica"; case Type::NoiseRed: return "Supresor de ruido"; case Type::Output: return "Ganancia y nivel"; case Type::Quad: return "Compresión paralela"; case Type::Limiter: return "Techo de picos"; case Type::HardTune: return "Afinación dura · urbano"; case Type::Doubler: return "Doblaje de cinta ADT"; default: return ""; } }
+static const char* category (Type t) { switch (t) { case Type::PitchFix: return "PITCH"; case Type::HardTune: return "PITCH"; case Type::Sweet: return "EQ"; case Type::Silk: return "DE-ESSER"; case Type::NoiseRed: return "NOISE"; case Type::Smooth: return "RESONANCE"; case Type::Dual: return "COMP"; case Type::Glass: return "COMP"; case Type::Quad: return "PARALLEL"; case Type::Limiter: return "LIMITER"; case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Doubler: return "DOUBLER"; case Type::SweetAir: return "AIR"; case Type::Smack: return "DRUMS"; case Type::Exciter: return "SATURATION"; case Type::Preamp: return "PREAMP"; case Type::Output: return "OUTPUT"; case Type::Input: return "INPUT"; default: return ""; } }
+static const char* subtitle (Type t) { switch (t) { case Type::PitchFix: return "Pitch Correction"; case Type::HardTune: return "Hard Tune"; case Type::Sweet: return "Equalizer"; case Type::Silk: return "De-Esser"; case Type::NoiseRed: return "Noise Removal"; case Type::Smooth: return "Resonance"; case Type::Dual: return "FET + Opto"; case Type::Glass: return "Clean Comp"; case Type::Quad: return "Parallel Comp"; case Type::Limiter: return "Limiter"; case Type::Triple: return "Reverb"; case Type::Echo: return "Delay"; case Type::Doubler: return "Doubler"; case Type::SweetAir: return "Presence"; case Type::Smack: return "Drums"; case Type::Exciter: return "Saturation"; case Type::Preamp: return "Preamp"; case Type::Output: return "Output Level"; case Type::Input: return "Gain & Level"; default: return ""; } }
 static C tileColour (Type t) { switch (t) { case Type::Smack: return C (0xfff97316); case Type::Glass: return C (0xff93c5fd); case Type::Smooth: return C (0xff7dd3c0); case Type::SweetAir: return C (0xff9fd4ff); case Type::Preamp: return C (0xfff0522d); case Type::Sweet: return C (0xfff5b324); case Type::Dual: return C (0xffec4899); case Type::Silk: return C (0xff38c6f4); case Type::Triple: return C (0xff2bb5f0); case Type::Echo: return C (0xffff8a1f); case Type::Exciter: return C (0xffe0c79a); case Type::NoiseRed: return C (0xff7ddc3a); case Type::Output: return C (0xffd9dde3); case Type::Quad: return C (0xffe2b765); case Type::Limiter: return C (0xffff4d4d); case Type::HardTune: return C (0xffe056fd); case Type::Doubler: return C (0xff34d399); default: return juce::Colour (info (t).colour); } }
 }
 
@@ -332,7 +332,7 @@ public:
     ModulePicker (DonatelloRackProcessor& p, int pos, std::function<void()> close) : proc (p), insertAt (pos), onClose (std::move (close))
     {
         setWantsKeyboardFocus (true); startTimerHz (30);
-        search.setTextToShowWhenEmpty (juce::String::fromUTF8 ("Buscar módulo…"), ui::dim()); search.setFont (ui::font (16));
+        search.setTextToShowWhenEmpty (juce::String::fromUTF8 ("Search module…"), ui::dim()); search.setFont (ui::font (16));
         search.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0e0f12)); search.setColour (juce::TextEditor::outlineColourId, juce::Colours::white.withAlpha (0.16f));
         search.setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xff8b5cf6)); search.setColour (juce::TextEditor::textColourId, ui::text());
         search.setIndents (40, 8); search.onTextChange = [this] { relayout(); repaint(); };
@@ -350,24 +350,22 @@ public:
     static const std::vector<Section>& sections()
     {
         static const std::vector<Section> S {
-            { "AFINACIÓN",         Type::PitchFix, { Type::PitchFix, Type::HardTune } },
-            { "TONO Y LIMPIEZA",   Type::Sweet,    { Type::Sweet, Type::Silk, Type::Smooth, Type::NoiseRed } },
-            { "DINÁMICA",          Type::Limiter,  { Type::Dual, Type::Glass, Type::Quad, Type::Limiter } },
-            { "ESPACIO Y COLOR",   Type::Triple,   { Type::Triple, Type::Echo, Type::Doubler, Type::SweetAir } },
-            { "BATERÍA",           Type::Smack,    { Type::Smack } } };
+            { "PITCH",         Type::PitchFix, { Type::PitchFix, Type::HardTune } },
+            { "TONE & CLEANUP",   Type::Sweet,    { Type::Sweet, Type::Silk, Type::Smooth, Type::NoiseRed } },
+            { "DYNAMICS",          Type::Limiter,  { Type::Dual, Type::Glass, Type::Quad, Type::Limiter } },
+            { "SPACE & COLOR",   Type::Triple,   { Type::Triple, Type::Echo, Type::Doubler, Type::SweetAir } },
+            { "DRUMS",           Type::Smack,    { Type::Smack } } };
         return S;
     }
-    // título = lo que hace (grande) · subtítulo = nombre del módulo
-    static juce::String role (Type t) { switch (t) { case Type::PitchFix: return "AFINADOR"; case Type::HardTune: return "AUTOTUNE"; case Type::Sweet: return "ECUALIZADOR"; case Type::Silk: return "DE-ESSER";
-        case Type::NoiseRed: return "SUPRESOR DE RUIDO"; case Type::Smooth: return "RESONANCIAS"; case Type::Glass: return "COMP. TRANSPARENTE"; case Type::Smack: return juce::String::fromUTF8 ("BATERÍA"); case Type::Dual: return "COMPRESOR"; case Type::Quad: return juce::String::fromUTF8 ("COMPRESIÓN PARALELA"); case Type::Limiter: return "LIMITADOR";
-        case Type::Triple: return "REVERB"; case Type::Echo: return "DELAY"; case Type::Doubler: return "DOBLADOR"; case Type::SweetAir: return "AIRE Y PRESENCIA"; case Type::Exciter: return juce::String::fromUTF8 ("SATURACIÓN"); default: return info (t).name; } }
-    static juce::String detail (Type t) { switch (t) { case Type::PitchFix: return juce::String::fromUTF8 ("Pitch Fix · natural"); case Type::HardTune: return juce::String::fromUTF8 ("Urban Tune · duro / urbano"); case Type::Sweet: return juce::String::fromUTF8 ("Sweet Trick · EQ + analizador"); case Type::Silk: return juce::String::fromUTF8 ("Silk · controla las «s»");
-        case Type::NoiseRed: return juce::String::fromUTF8 ("Noise Suppressor · quita ruido de fondo"); case Type::Smooth: return juce::String::fromUTF8 ("Smooth · suaviza resonancias ásperas"); case Type::Glass: return juce::String::fromUTF8 ("Glass · comprime sin que se note"); case Type::Smack: return juce::String::fromUTF8 ("Smack!! · bombo, redoblante y toms enormes"); case Type::Dual: return juce::String::fromUTF8 ("Dual Comp · FET / Opto"); case Type::Quad: return juce::String::fromUTF8 ("Quad Blend · 4 compresores"); case Type::Limiter: return juce::String::fromUTF8 ("Limiter · techo de picos");
-        case Type::Triple: return juce::String::fromUTF8 ("Triple Space · room, plate, hall"); case Type::Echo: return juce::String::fromUTF8 ("Echology · multi delay"); case Type::Doubler: return juce::String::fromUTF8 ("Analog Doubler · cinta ADT"); case Type::SweetAir: return juce::String::fromUTF8 ("Sweet Air · voz abierta, sin distorsión"); case Type::Exciter: return juce::String::fromUTF8 ("Harmonics · color analógico"); default: return juce::String::fromUTF8 (""); } }
+    // título = nombre del módulo (igual que en el rack) · subtítulo = qué hace, en inglés
+    static juce::String role (Type t) { return juce::String::fromUTF8 (info (t).name); }   // el nombre grande = el mismo que en la tarjeta del rack
+    static juce::String detail (Type t) { switch (t) { case Type::PitchFix: return juce::String::fromUTF8 ("Pitch correction · natural"); case Type::HardTune: return juce::String::fromUTF8 ("Hard tune · robotic / urban"); case Type::Sweet: return juce::String::fromUTF8 ("Equalizer · analog EQ + analyzer"); case Type::Silk: return juce::String::fromUTF8 ("De-esser · tames the S\'s"); case Type::NoiseRed: return juce::String::fromUTF8 ("Noise · removes background noise"); case Type::Smooth: return juce::String::fromUTF8 ("Resonance · smooths harsh peaks"); case Type::Dual: return juce::String::fromUTF8 ("Compressor · FET + Opto"); case Type::Glass: return juce::String::fromUTF8 ("Clean comp · compresses invisibly"); case Type::Quad: return juce::String::fromUTF8 ("Parallel comp · 4 compressors"); case Type::Limiter: return juce::String::fromUTF8 ("Limiter · peak ceiling"); case Type::Triple: return juce::String::fromUTF8 ("Reverb · room, plate, hall"); case Type::Echo: return juce::String::fromUTF8 ("Delay · 3 delays"); case Type::Doubler: return juce::String::fromUTF8 ("Doubler · tape ADT"); case Type::SweetAir: return juce::String::fromUTF8 ("Presence · open, clean air"); case Type::Smack: return juce::String::fromUTF8 ("Drums · huge kick, snare & toms"); case Type::Exciter: return juce::String::fromUTF8 ("Saturation · analog color"); default: return juce::String::fromUTF8 (pk::subtitle (t)); } }
+    // palabras de búsqueda ocultas: nombres anteriores y en español (siguen encontrando el módulo)
+    static juce::String keywords (Type t) { switch (t) { case Type::PitchFix: return "pitch fix afinador afinacion natural"; case Type::HardTune: return "urban tune autotune robot duro"; case Type::Sweet: return "sweet trick ecualizador pultec analizador"; case Type::Silk: return "deesser eses sibilancia"; case Type::NoiseRed: return "noise suppressor ruido supresor"; case Type::Smooth: return "resonancias aspero soothe"; case Type::Dual: return "dual comp compresor 1176 la2a fet opto"; case Type::Glass: return "compresor transparente"; case Type::Quad: return "quad blend compresion paralela"; case Type::Limiter: return "limitador techo"; case Type::Triple: return "triple space reverb room plate hall"; case Type::Echo: return "echology delay eco"; case Type::Doubler: return "analog doubler doblador cinta"; case Type::SweetAir: return "sweet air aire presencia brillo"; case Type::Smack: return "smack bateria bombo redoblante toms kick snare"; case Type::Exciter: return "saturacion armonicos"; default: return {}; } }
     bool matches (Type t) const
     {
         const auto q = search.getText().trim().toLowerCase(); if (q.isEmpty()) return true;
-        const auto hay = (role (t) + " " + detail (t) + " " + info (t).name + " " + pk::category (t) + " " + juce::String::fromUTF8 (pk::subtitle (t))).toLowerCase()
+        const auto hay = (role (t) + " " + detail (t) + " " + keywords (t) + " " + info (t).name + " " + pk::category (t) + " " + juce::String::fromUTF8 (pk::subtitle (t))).toLowerCase()
                          .replace (juce::String::fromUTF8 ("ó"), "o").replace (juce::String::fromUTF8 ("í"), "i").replace (juce::String::fromUTF8 ("á"), "a").replace (juce::String::fromUTF8 ("é"), "e");
         const auto qq = q.replace (juce::String::fromUTF8 ("ó"), "o").replace (juce::String::fromUTF8 ("í"), "i").replace (juce::String::fromUTF8 ("á"), "a").replace (juce::String::fromUTF8 ("é"), "e");
         for (auto& w : juce::StringArray::fromTokens (qq, " ", "")) if (w.isNotEmpty() && ! hay.contains (w)) return false;
@@ -399,10 +397,10 @@ public:
         const auto p = panel(); { juce::Path sh; sh.addRoundedRectangle (p, 22); juce::DropShadow (juce::Colours::black, 40, {}).drawForPath (g, sh); }
         juce::ColourGradient pg (juce::Colour (0xff1c1e23), p.getX(), p.getY(), juce::Colour (0xff111215), p.getX(), p.getBottom(), false); g.setGradientFill (pg); g.fillRoundedRectangle (p, 22);
         g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (p, 22, 1);
-        g.setColour (ui::text()); g.setFont (ui::font (27, true)); g.drawText (juce::String::fromUTF8 ("Añadir módulo"), juce::Rectangle<float> (p.getX() + 32, p.getY() + 18, 320, 40), juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (ui::font (14)); g.drawText ("Esc para cerrar", juce::Rectangle<float> (p.getRight() - 230, p.getY() + 24, 165, 28), juce::Justification::centredRight);
+        g.setColour (ui::text()); g.setFont (ui::font (27, true)); g.drawText (juce::String::fromUTF8 ("Add module"), juce::Rectangle<float> (p.getX() + 32, p.getY() + 18, 320, 40), juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (ui::font (14)); g.drawText ("Esc to close", juce::Rectangle<float> (p.getRight() - 230, p.getY() + 24, 165, 28), juce::Justification::centredRight);
         { const auto x = closeBtn().reduced (6); g.setColour (closeHover ? juce::Colours::white : ui::text().withAlpha (0.85f)); g.drawLine (x.getX(), x.getY(), x.getRight(), x.getBottom(), 2.4f); g.drawLine (x.getRight(), x.getY(), x.getX(), x.getBottom(), 2.4f); }
-        if (tiles.empty()) { g.setColour (ui::dim()); g.setFont (ui::font (17)); g.drawText (juce::String::fromUTF8 ("Ningún módulo coincide con «") + search.getText() + juce::String::fromUTF8 ("»"), p.withTrimmedTop (90), juce::Justification::centredTop); return; }
+        if (tiles.empty()) { g.setColour (ui::dim()); g.setFont (ui::font (17)); g.drawText (juce::String::fromUTF8 ("No module matches “") + search.getText() + juce::String::fromUTF8 ("”"), p.withTrimmedTop (90), juce::Justification::centredTop); return; }
         for (auto& h : heads)
         {
             const auto& S = sections()[(size_t) h.sec]; const auto c = pk::tileColour (S.icon);
@@ -427,7 +425,7 @@ public:
             if (! ok)
             {
                 g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (r, 14);
-                const juce::String why = ! info (t).available ? juce::String::fromUTF8 ("PRÓXIMAMENTE") : info (t).unique ? juce::String::fromUTF8 ("YA ESTÁ EN EL RACK") : juce::String::fromUTF8 ("MÁXIMO 4 COPIAS");
+                const juce::String why = ! info (t).available ? juce::String::fromUTF8 ("COMING SOON") : info (t).unique ? juce::String::fromUTF8 ("ALREADY IN THE RACK") : juce::String::fromUTF8 ("MAX 4 COPIES");
                 g.setFont (ui::font (11, true)); const float bw = g.getCurrentFont().getStringWidthFloat (why) + 18; const juce::Rectangle<float> bd (r.getRight() - bw - 10, r.getY() + 10, bw, 22);
                 g.setColour (juce::Colour (0xff2a2d33)); g.fillRoundedRectangle (bd, 11); g.setColour (juce::Colours::white.withAlpha (0.15f)); g.drawRoundedRectangle (bd, 11, 1);
                 g.setColour (ui::text().withAlpha (0.85f)); g.drawText (why, bd, juce::Justification::centred);
@@ -492,7 +490,7 @@ RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
     addAndMakeVisible (presets); presets.setTextWhenNothingSelected ("Default");
     presets.onChange = [this] { const auto n = presets.getText(); if (n.isNotEmpty() && n != proc.currentPreset) { proc.loadPreset (n); toast ("Preset: " + n); } };
     prev.onClick = [this] { stepPreset (-1); }; next.onClick = [this] { stepPreset (1); };
-    ab.onClick = [this] { proc.toggleAB(); ab.setButtonText (proc.abIsB ? "A / [B]" : "[A] / B"); toast (proc.abIsB ? "Comparando: B" : "Comparando: A"); };
+    ab.onClick = [this] { proc.toggleAB(); ab.setButtonText (proc.abIsB ? "A / [B]" : "[A] / B"); toast (proc.abIsB ? "Comparing: B" : "Comparing: A"); };
     ab.setButtonText (proc.abIsB ? "A / [B]" : "[A] / B");
     more.onClick = [this] { presetMenu(); };
     proc.apvts.state.addListener (this);
@@ -544,22 +542,22 @@ void RackRoot::stepPreset (int d)
 }
 void RackRoot::presetMenu()
 {
-    juce::PopupMenu m; m.addItem (1, "Guardar preset"); m.addItem (2, juce::String::fromUTF8 ("Guardar como…")); m.addItem (3, "Eliminar este preset", proc.currentPreset != "Default");
-    m.addSeparator(); m.addItem (4, "Restablecer rack (solo INPUT)"); m.addItem (5, "Abrir carpeta de presets");
-    juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); sz.addSeparator(); sz.addItem (200, juce::String::fromUTF8 ("Ajustar tamaño automáticamente (ver todos los módulos)"), true, fitOn); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Tamaño de la ventana"), sz);
-    juce::PopupMenu sk; sk.addItem (300, juce::String::fromUTF8 ("Clásico"), true, skin == 0); sk.addItem (301, "Kawaii", true, skin == 1); sk.addItem (302, "Rock", true, skin == 2); sk.addItem (303, juce::String::fromUTF8 ("Épico"), true, skin == 3); m.addSubMenu ("Skin", sk);
+    juce::PopupMenu m; m.addItem (1, "Save preset"); m.addItem (2, juce::String::fromUTF8 ("Save as…")); m.addItem (3, "Delete this preset", proc.currentPreset != "Default");
+    m.addSeparator(); m.addItem (4, "Reset rack (INPUT only)"); m.addItem (5, "Open presets folder");
+    juce::PopupMenu sz; for (int k : { 60, 72, 85, 100, 125, 150 }) sz.addItem (100 + k, juce::String (k) + " %"); sz.addSeparator(); sz.addItem (200, juce::String::fromUTF8 ("Auto-fit window (show all modules)"), true, fitOn); m.addSeparator(); m.addSubMenu (juce::String::fromUTF8 ("Window size"), sz);
+    juce::PopupMenu sk; sk.addItem (300, juce::String::fromUTF8 ("Classic"), true, skin == 0); sk.addItem (301, "Kawaii", true, skin == 1); sk.addItem (302, "Rock", true, skin == 2); sk.addItem (303, juce::String::fromUTF8 ("Epic"), true, skin == 3); m.addSubMenu ("Skin", sk);
     m.addSeparator(); m.addItem (6, "www.angelcano.com");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&more), [this] (int r)
     {
         auto askName = [this] (const juce::String& def)
         {
-            auto* w = new juce::AlertWindow ("Guardar preset", "Nombre del preset:", juce::MessageBoxIconType::NoIcon, this);
-            w->addTextEditor ("n", def); w->addButton ("Guardar", 1, juce::KeyPress (juce::KeyPress::returnKey)); w->addButton ("Cancelar", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int res) { if (res == 1 && proc.savePreset (w->getTextEditorContents ("n"))) { refreshPresets(); toast ("Preset guardado"); } }), true);
+            auto* w = new juce::AlertWindow ("Save preset", "Preset name:", juce::MessageBoxIconType::NoIcon, this);
+            w->addTextEditor ("n", def); w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey)); w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int res) { if (res == 1 && proc.savePreset (w->getTextEditorContents ("n"))) { refreshPresets(); toast ("Preset saved"); } }), true);
         };
-        if (r == 1) { if (proc.currentPreset == "Default") askName ("Mi cadena"); else if (proc.savePreset (proc.currentPreset)) toast ("Preset guardado"); }
-        else if (r == 2) askName (proc.currentPreset == "Default" ? "Mi cadena" : proc.currentPreset + " 2");
-        else if (r == 3) { proc.presetFolder().getChildFile (proc.currentPreset + ".donnierack").deleteFile(); proc.loadDefault(); refreshPresets(); toast ("Preset eliminado"); }
+        if (r == 1) { if (proc.currentPreset == "Default") askName ("My chain"); else if (proc.savePreset (proc.currentPreset)) toast ("Preset saved"); }
+        else if (r == 2) askName (proc.currentPreset == "Default" ? "My chain" : proc.currentPreset + " 2");
+        else if (r == 3) { proc.presetFolder().getChildFile (proc.currentPreset + ".donnierack").deleteFile(); proc.loadDefault(); refreshPresets(); toast ("Preset deleted"); }
         else if (r == 4) { proc.loadDefault(); refreshPresets(); }
         else if (r == 5) proc.presetFolder().startAsProcess();
         else if (r == 6) juce::URL ("https://www.angelcano.com").launchInDefaultBrowser();
@@ -581,7 +579,7 @@ void RackRoot::setSkin (int sNew, bool save)
 void RackRoot::logoMenu()
 {
     juce::PopupMenu m; m.addSectionHeader ("DONATELLO AUDIO RACK"); m.addItem (-1, "by Angel Cano", false);
-    m.addSeparator(); m.addItem (1, juce::String::fromUTF8 ("Visitar www.angelcano.com  ↗"));
+    m.addSeparator(); m.addItem (1, juce::String::fromUTF8 ("Visit www.angelcano.com  ↗"));
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (logoArea().toNearestInt())), [] (int r) { if (r == 1) juce::URL ("https://www.angelcano.com").launchInDefaultBrowser(); });
 }
 
