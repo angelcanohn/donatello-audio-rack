@@ -119,9 +119,9 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     {
         pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); smack[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
         sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
-        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].conv->prepare ({ sr, (juce::uint32) samplesPerBlock, 2 }); triple[i].verb.prepare (sr, samplesPerBlock); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0); triple[i].loadedGen = -1;
     }
-    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (1, samplesPerBlock);
+    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (2, samplesPerBlock);
     for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
     xfStep = (float) (1.0 / (0.012 * sr)); notify();
     publishChain();   // la latencia de GLASS depende de la frecuencia de muestreo
@@ -237,6 +237,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                                                            (float) X.dk[0], (float) X.dk[1], (float) X.dk[2], (float) X.sz[0], (float) X.sz[1], (float) X.sz[2], (float) X.pre[0], (float) X.pre[1], (float) X.pre[2], 0 }; for (int q = 0; q < 20; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
                 }
                 else if (t.loadedGen.load() < 0) notify();
+                if (tsAlgo) t.verb.set (X);
             }
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
@@ -245,8 +246,17 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             t.duck.setAmount (v (s.type, i, 7)); t.duck.setRelease (v (s.type, i, 8));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
             float* dk = duckBuf.getWritePointer (0);
-            for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); s0[k] = t.wet.process (l, r); s1[k] = s0[k]; }
-            juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
+            if (tsAlgo)
+            {   // motor nuevo: envío mono (mismo de-esser, EQ y pre-delay) → reverb algorítmica estéreo
+                float* snd = duckBuf.getWritePointer (1);
+                for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); snd[k] = t.wet.process (l, r); }
+                t.verb.process (snd, s0, s1, n);
+            }
+            else
+            {
+                for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); s0[k] = t.wet.process (l, r); s1[k] = s0[k]; }
+                juce::dsp::AudioBlock<float> blk (tsBuf.getArrayOfWritePointers(), 2, (size_t) n); t.conv->process (juce::dsp::ProcessContextReplacing<float> (blk));
+            }
             if (const float wd = v (s.type, i, 17); wd != 100.f) { const float sw = wd / 100.f; for (int k = 0; k < n; ++k) { const float m = 0.5f * (s0[k] + s1[k]), d = 0.5f * (s0[k] - s1[k]) * sw; s0[k] = m + d; s1[k] = m - d; } }   // WIDTH (solo la húmeda)
             for (int k = 0; k < n; ++k) { const float g = t.gain.getNextValue() * dk[k]; L[k] += s0[k] * g; if (R) R[k] += s1[k] * g; }   // DUCK solo sobre la húmeda
             duckGR[i] = (float) -dn::gainToDb (t.duck.gain());
@@ -286,7 +296,7 @@ void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c) buffer.copyFrom (c, 0, buffer, 0, 0, total);
     if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) if (auto b = pos->getBpm()) hostBpm = *b;
     const double bpm = hostBpm.load();
-    if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); duckBuf.setSize (1, total, false, false, true); }
+    if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); duckBuf.setSize (2, total, false, false, true); }
 
     for (int off = 0; off < total; off += blockSize)
     {

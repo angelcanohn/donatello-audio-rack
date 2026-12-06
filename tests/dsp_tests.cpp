@@ -15,6 +15,7 @@
 #include "../Source/dsp/Smooth.h"
 #include "../Source/dsp/Glass.h"
 #include "../Source/dsp/Smack.h"
+#include "../Source/dsp/SpaceVerb.h"
 #include "../Source/dsp/Limiter.h"
 #include "../Source/dsp/AnalogDoubler.h"
 #include <atomic>
@@ -609,6 +610,31 @@ int main()
               const double cr = (20 * std::log10 (pm) - 10 * std::log10 (em)) - (20 * std::log10 (px) - 10 * std::log10 (ex)); CHECK (cr < -0.8 && 10 * std::log10 (em / ex) > 3, "SMACK %s SMASH: más denso (cresta %+.1f dB, nivel %+.1f dB)", nm, cr, 10 * std::log10 (em / ex)); }
             { const auto Y = runS (x, sn, 100, 100, 100, 100, 100); bool fin = true; float pk = 0; for (auto v : Y) { fin &= std::isfinite (v); pk = std::max (pk, std::fabs (v)); } CHECK (fin && pk < 8, "SMACK %s estable con todo al máximo (pico %.2f)", nm, pk); }
         }
+    }
+    // ---------- SPACE: motor algorítmico nuevo
+    {
+        auto ir = [&] (const TSShape& X, double secs, std::vector<float>& L, std::vector<float>& R) { const size_t T = (size_t) (FS * secs); SpaceVerb v; v.prepare (FS, 512); v.set (X); std::vector<float> in (T, 0.f); in[0] = 1; L.assign (T, 0.f); R.assign (T, 0.f);
+            for (size_t o = 0; o < T; o += 512) v.process (in.data() + o, L.data() + o, R.data() + o, (int) std::min<size_t> (512, T - o)); };
+        auto rt60 = [&] (std::vector<float> x, double f0, double f1) { Biquad a, b, c, d; a.c = makeBiquad (BqType::HighPass, f0, FS, 0.7071, 0); b.c = a.c; c.c = makeBiquad (BqType::LowPass, f1, FS, 0.7071, 0); d.c = c.c; for (auto& v : x) v = d.process (c.process (b.process (a.process (v))));
+            std::vector<double> e (x.size()); double s2 = 0; for (size_t i = x.size(); i-- > 0;) { s2 += (double) x[i] * x[i]; e[i] = s2; } size_t i5 = 0, i25 = 0; for (size_t i = 0; i < e.size(); ++i) { const double db = 10 * std::log10 (e[i] / e[0] + 1e-30); if (! i5 && db < -5) i5 = i; if (db < -25) { i25 = i; break; } } return 3.0 * (double) (i25 - i5) / FS; };
+        const char* nm[3] = { "ROOM", "PLATE", "HALL" };
+        for (int s = 0; s < 3; ++s)
+        {
+            TSShape X; for (int q = 0; q < 3; ++q) X.w[q] = q == s ? 1 : 0; std::vector<float> L, R, oL, oR; ir (X, s == 2 ? 9 : 5, L, R); tsImpulse (FS, X, oL, oR);
+            double e = 0; for (size_t i = 0; i < L.size(); ++i) e += (double) L[i] * L[i] + (double) R[i] * R[i];
+            const double rN = rt60 (L, 700, 1400), rO = rt60 (oL, 700, 1400), hN = rt60 (L, 4000, 8000);
+            CHECK (std::fabs (10 * std::log10 (e / 2)) < 0.7 && std::fabs (rN / rO - 1) < 0.1 && hN < rN * 0.95, "SPACE nuevo %s: nivel %+.2f dB vs el anterior · decay medios %.2f s (anterior %.2f) · agudos %.2f s (mueren antes)", nm[s], 10 * std::log10 (e / 2), rN, rO, hN);
+            double c = 0, a2 = 0, b2 = 0; for (size_t i = (size_t) (0.08 * FS); i < (size_t) (0.6 * tsSpaces()[s].rt * FS + 0.1 * FS); ++i) { c += (double) L[i] * R[i]; a2 += (double) L[i] * L[i]; b2 += (double) R[i] * R[i]; }
+            CHECK (std::fabs (c / std::sqrt (a2 * b2)) < 0.25, "SPACE nuevo %s: estéreo decorrelado (correlación L/R %+.2f)", nm[s], c / std::sqrt (a2 * b2));
+        }
+        for (double k : { 0.4, 2.2 }) for (double sz : { 0.6, 1.8 }) { TSShape X; X.k = k; X.size = sz; std::vector<float> L, R; ir (X, 14, L, R); double e = 0; for (size_t i = 0; i < L.size(); ++i) e += (double) L[i] * L[i] + (double) R[i] * R[i];
+            CHECK (std::fabs (10 * std::log10 (e / 2)) < 1.0, "SPACE nuevo: mismo nivel con DECAY %.1f / SIZE %.0f%% (%+.2f dB)", k, sz * 100, 10 * std::log10 (e / 2)); }
+        { TSShape X; X.k = 2.5; X.size = 2; for (int q = 0; q < 3; ++q) { X.dk[q] = 4; X.sz[q] = 2; X.pre[q] = 0.2; } X.lo = 4; X.hi = 4; X.er = 2; X.dist = 1; const size_t T = (size_t) FS * 8; SpaceVerb v; v.prepare (FS, 512); v.set (X);
+          std::mt19937 r (3); std::uniform_real_distribution<float> u (-1, 1); std::vector<float> in (T), L (T), R (T); for (auto& q : in) q = u (r) * 0.5f; for (size_t o = 0; o < T; o += 512) v.process (in.data() + o, L.data() + o, R.data() + o, 512);
+          bool fin = true; float pk = 0; for (size_t i = 0; i < T; ++i) { fin &= std::isfinite (L[i]) && std::isfinite (R[i]); pk = std::max ({ pk, std::fabs (L[i]), std::fabs (R[i]) }); }
+          CHECK (fin && pk < 4, "SPACE nuevo estable con todo al extremo (pico %.2f)", pk);
+          std::vector<float> z (T, 0.f), zl (T), zr (T); SpaceVerb v2; v2.prepare (FS, 512); v2.set (X); for (size_t o = 0; o < T; o += 512) v2.process (z.data() + o, zl.data() + o, zr.data() + o, 512); float m = 0; for (size_t i = 0; i < T; ++i) m = std::max (m, std::fabs (zl[i]));
+          CHECK (m < 1e-12f, "SPACE nuevo: silencio entra, silencio sale (%.1e)", m); }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;
