@@ -237,7 +237,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                                                            (float) X.dk[0], (float) X.dk[1], (float) X.dk[2], (float) X.sz[0], (float) X.sz[1], (float) X.sz[2], (float) X.pre[0], (float) X.pre[1], (float) X.pre[2], 0 }; for (int q = 0; q < 20; ++q) t.want[q] = w[q]; ++t.gen; notify(); }
                 }
                 else if (t.loadedGen.load() < 0) notify();
-                if (tsAlgo) t.verb.set (X);
+                if (tsAlgo || v (s.type, i, 50) > 0.5f) t.verb.set (X);
             }
             const float wet = on() ? dn::TripleSpaceWetEQ::wetGain (v (s.type, i, 1)) : 0.f; t.gain.setTargetValue (wet);
             if (wet <= 0 && ! t.gain.isSmoothing() && t.gain.getCurrentValue() < 1e-6f) break;
@@ -246,7 +246,9 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             t.duck.setAmount (v (s.type, i, 7)); t.duck.setRelease (v (s.type, i, 8));
             float* s0 = tsBuf.getWritePointer (0); float* s1 = tsBuf.getWritePointer (1);
             float* dk = duckBuf.getWritePointer (0);
-            if (tsAlgo)
+            const bool algo = tsAlgo || v (s.type, i, 50) > 0.5f;   // selector CLASSIC / NEW
+            if (algo != t.wasAlgo) { t.wasAlgo = algo; if (algo) t.verb.reset(); else t.conv->reset(); }   // al cambiar, el motor que entra arranca limpio
+            if (algo)
             {   // motor nuevo: envío mono (mismo de-esser, EQ y pre-delay) → reverb algorítmica estéreo
                 float* snd = duckBuf.getWritePointer (1);
                 for (int k = 0; k < n; ++k) { const float l = L[k], r = R ? R[k] : L[k]; dk[k] = t.duck.next (0.5f * (std::abs (l) + std::abs (r))); snd[k] = t.wet.process (l, r); }

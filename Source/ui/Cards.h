@@ -671,15 +671,27 @@ public:
         for (auto* k : knobs) k->onValueChange = [this] { repaint(); };
         knobs[6]->setTooltip (juce::String::fromUTF8 ("DUCK: lowers the reverb while you sing and brings it back in the gaps (wet signal only)"));
         knobs[7]->setTooltip (juce::String::fromUTF8 ("RELEASE: how smoothly the reverb comes back after the phrase"));
+        engP = proc.param (s.type, s.inst, "eng");
+        const char* en[2] = { "CLASSIC", "NEW" };
+        for (int i = 0; i < 2; ++i)
+        {
+            auto* b = engB.add (new juce::TextButton (en[i])); addAndMakeVisible (b); b->getProperties().set ("col", (juce::int64) col.getARGB());
+            b->setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.85f)); b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff111214)); b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.8f));
+            b->onClick = [this, i] { engP->beginChangeGesture(); engP->setValueNotifyingHost ((float) i); engP->endChangeGesture(); syncEng(); };
+            b->setTooltip (i ? juce::String::fromUTF8 ("NEW: algorithmic engine (modulated tail, natural high decay, early reflections)") : juce::String::fromUTF8 ("CLASSIC: the original convolution engine"));
+        }
+        syncEng();
     }
+    void syncEng() { const bool n = engP->getValue() > 0.5f; engB[0]->setToggleState (! n, juce::dontSendNotification); engB[1]->setToggleState (n, juce::dontSendNotification); }
     void layout() override
     {
         knobs[0]->setBounds (getWidth() / 2 - 78, 108, 156, 156);
         knobs[4]->setBounds (14, 106, 50, 50); knobs[5]->setBounds (getWidth() - 64, 106, 50, 50);
         knobs[6]->setBounds (14, 200, 50, 50); knobs[7]->setBounds (getWidth() - 64, 200, 50, 50);
         const int w = getWidth() / 3; for (int i = 0; i < 3; ++i) knobs[i + 1]->setBounds (i * w + w / 2 - 34, 324, 68, 68);
+        engB[0]->setBounds (getWidth() / 2 - 66, 300, 64, 18); engB[1]->setBounds (getWidth() / 2 + 2, 300, 64, 18);
     }
-    void tick() override { const float d = proc.duckGR[slot.inst].load(); if (std::abs (d - shownDuck) > 0.2f) { shownDuck = d; repaint (0, 190, 80, 110); } }
+    void tick() override { const float d = proc.duckGR[slot.inst].load(); if (std::abs (d - shownDuck) > 0.2f) { shownDuck = d; repaint (0, 190, 80, 110); } if ((engP->getValue() > 0.5f) != engB[1]->getToggleState()) syncEng(); }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g); label (g, "DECAY", { 0, 278, getWidth(), 24 }, 17);
@@ -697,7 +709,7 @@ public:
         }
     }
 private:
-    float shownDuck = 0;
+    float shownDuck = 0; juce::RangedAudioParameter* engP = nullptr; juce::OwnedArray<juce::TextButton> engB;
 };
 
 // ---------------------------------------------------------------- ECHOLOGY
