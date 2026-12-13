@@ -31,9 +31,9 @@ inline void glowStroke (juce::Graphics& g, const juce::Path& p, juce::Colour c, 
 }
 
 // tarjeta de módulo: grafito translúcido con borde fino (o panel de cobre cepillado para el PREAMP 1073)
-// skin global de la interfaz (0 clásico · 1 kawaii · 2 rock · 3 épico): tiñe el fondo y el borde de las tarjetas
+// skin global de la interfaz (0 clásico · 1 kawaii · 2 rock · 3 épico · 4 medieval rock): tiñe el fondo y el borde de las tarjetas
 inline int& uiSkin() { static int s = 0; return s; }
-inline const char* skinName (int sk) { return sk == 1 ? "kawaii" : sk == 2 ? "rock" : sk == 3 ? "epic" : ""; }
+inline const char* skinName (int sk) { return sk == 1 ? "kawaii" : sk == 2 ? "rock" : sk == 3 ? "epic" : sk == 4 ? "medieval" : ""; }
 // arte de los skins (stickers y textura de tarjeta), cargado una vez desde BinaryData
 inline juce::Image skinArt (const juce::String& resource)
 {
@@ -59,8 +59,8 @@ inline void skinTitle (juce::Graphics& g, const juce::String& s, juce::Rectangle
     if (sk == 2)   // brochazo rojo detrás
     { juce::Path b; const float y = r.getCentreY() + f.getAscent() * 0.32f, x0 = r.getCentreX() - fw / 2 - 6, x1 = r.getCentreX() + fw / 2 + 4;
       b.startNewSubPath (x0, y); b.quadraticTo ((x0 + x1) / 2, y - 3, x1, y + 2); g.setColour (juce::Colour (0xffd8231c)); g.strokePath (b, juce::PathStrokeType (5.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
-    g.setColour (juce::Colours::black.withAlpha (sk == 3 ? 0.6f : 0.85f)); g.strokePath (p, juce::PathStrokeType (sk == 1 ? 4.f : 3.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    if (sk == 3) { juce::ColourGradient gg (juce::Colour (0xfff3e0b0), 0, r.getY(), juce::Colour (0xffb98a4a), 0, r.getBottom(), false); g.setGradientFill (gg); }
+    g.setColour (juce::Colours::black.withAlpha ((sk == 3 || sk == 4) ? 0.65f : 0.85f)); g.strokePath (p, juce::PathStrokeType (sk == 1 ? 4.f : 3.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (sk == 3 || sk == 4) { juce::ColourGradient gg (juce::Colour (sk == 4 ? 0xfff5d89e : 0xfff3e0b0), 0, r.getY(), juce::Colour (sk == 4 ? 0xffc97a32 : 0xffb98a4a), 0, r.getBottom(), false); g.setGradientFill (gg); }
     else g.setColour (juce::Colours::white);
     g.fillPath (p);
 }
@@ -109,64 +109,98 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
         if (! on) { g.setColour (juce::Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r, rad); }
         return;
     }
-    const int sk = uiSkin();
-    const juce::Colour top[4] = { juce::Colour (0xff1c1e24), juce::Colour (0xff463c6a), juce::Colour (0xff272229), juce::Colour (0xff2e241a) },
-                       bot[4] = { juce::Colour (0xff0c0d11), juce::Colour (0xff27223f), juce::Colour (0xff121013), juce::Colour (0xff15100b) },
-                       edge[4] = { juce::Colours::white, juce::Colour (0xfff29ad0), juce::Colour (0xffc65cf2), juce::Colour (0xffd2a05a) };
+    const int sk = juce::jlimit (0, 3, uiSkin());
+    const juce::Colour top[4]  = { juce::Colour (0xff171c25), juce::Colour (0xff352059), juce::Colour (0xff2b1223), juce::Colour (0xff2f2216) },
+                       mid[4]  = { juce::Colour (0xff0e1118), juce::Colour (0xff21143b), juce::Colour (0xff190b15), juce::Colour (0xff1b130c) },
+                       bot[4]  = { juce::Colour (0xff090b10), juce::Colour (0xff140c26), juce::Colour (0xff0e060c), juce::Colour (0xff100b07) },
+                       edge[4] = { juce::Colours::white,      juce::Colour (0xffff74cb), juce::Colour (0xffff2e7a), juce::Colour (0xffe2aa58) };
     juce::ColourGradient gr (top[sk], r.getCentreX(), r.getY(), bot[sk], r.getCentreX(), r.getBottom(), false);
-    gr.addColour (0.38, sk == 0 ? juce::Colour (0xff121419) : bot[sk].interpolatedWith (top[sk], 0.4f));
+    gr.addColour (0.38, mid[sk]);
     g.setGradientFill (gr); g.fillRoundedRectangle (r, rad);
-    if (sk) if (auto tex = skinArt (juce::String ("tex_") + skinName (sk) + "_jpg"); tex.isValid())
-    { juce::FillType ft (tex, juce::AffineTransform::translation (r.getX(), r.getY())); ft.setOpacity (sk == 1 ? 0.22f : 0.30f); g.setFillType (ft); g.fillRoundedRectangle (r, rad); }
+    if (sk >= 1 && sk <= 3) if (auto tex = skinArt (juce::String ("tex_") + skinName (sk) + "_jpg"); tex.isValid())
+    { juce::FillType ft (tex, juce::AffineTransform::translation (r.getX(), r.getY())); ft.setOpacity (sk == 1 ? 0.16f : 0.24f); g.setFillType (ft); g.fillRoundedRectangle (r, rad); }
 
-    // Iluminación de cristal retroiluminado (1 a 1 con el mockup Photoshop: halo vivo arriba + power + base luminosa)
+    // Iluminación de cristal retroiluminado (empatada a la referencia Classic y a los tonos neón de Kawaii/Rock/Epic)
     {
         juce::Graphics::ScopedSaveState ss (g);
         juce::Path clip; clip.addRoundedRectangle (r, rad); g.reduceClipRegion (clip);
-        const auto hiCol = on ? c.interpolatedWith (juce::Colours::white, 0.62f) : juce::Colours::white;
+        const auto accentCol = (sk == 0) ? c : (sk == 1 ? edge[1].interpolatedWith (c, 0.35f) : sk == 2 ? edge[2].interpolatedWith (c, 0.35f) : edge[3].interpolatedWith (c, 0.25f));
+        const auto hiCol = on ? accentCol.interpolatedWith (juce::Colours::white, 0.58f) : juce::Colours::white;
         if (on)
         {
-            // Halo radial intenso en la zona superior
-            juce::ColourGradient bloom (c.withAlpha (sk ? 0.22f : 0.42f), r.getCentreX(), r.getY() - 10.f,
-                                        c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.38f, true);
-            bloom.addColour (0.42, c.withAlpha (sk ? 0.08f : 0.16f));
-            g.setGradientFill (bloom); g.fillRect (r.withHeight (r.getHeight() * 0.42f));
+            // Halo radial vivo en la zona superior
+            juce::ColourGradient bloom (accentCol.withAlpha (sk == 0 ? 0.44f : 0.32f), r.getCentreX(), r.getY() - 10.f,
+                                        accentCol.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.40f, true);
+            bloom.addColour (0.42, accentCol.withAlpha (sk == 0 ? 0.17f : 0.12f));
+            g.setGradientFill (bloom); g.fillRect (r.withHeight (r.getHeight() * 0.44f));
 
             // Foco intenso alrededor del botón de encendido arriba a la izquierda
-            juce::ColourGradient pGlow (c.withAlpha (0.40f), r.getX() + 26.f, r.getY() + 24.f,
+            juce::ColourGradient pGlow (c.withAlpha (0.42f), r.getX() + 26.f, r.getY() + 24.f,
                                         c.withAlpha (0.0f), r.getX() + 126.f, r.getY() + 124.f, true);
             pGlow.addColour (0.40, c.withAlpha (0.14f));
             g.setGradientFill (pGlow); g.fillRect (r.withHeight (140.f));
+
+            // Suave baño ambiental en el borde inferior (cristal flotante como la referencia)
+            juce::ColourGradient botWash (accentCol.withAlpha (sk == 0 ? 0.16f : 0.12f), r.getCentreX(), r.getBottom() + 6.f,
+                                          accentCol.withAlpha (0.0f), r.getCentreX(), r.getBottom() - 46.f, true);
+            g.setGradientFill (botWash); g.fillRect (r.withTop (r.getBottom() - 50.f));
         }
 
         // Filo especular superior brillante (vidrio biselado iluminado)
         juce::ColourGradient topSpec (hiCol.withAlpha (0.0f), r.getX() + 6.f, r.getY() + 1.f,
                                       hiCol.withAlpha (0.0f), r.getRight() - 6.f, r.getY() + 1.f, false);
-        topSpec.addColour (0.15, hiCol.withAlpha (on ? 0.64f : 0.12f));
-        topSpec.addColour (0.50, hiCol.withAlpha (on ? 0.86f : 0.16f));
-        topSpec.addColour (0.85, hiCol.withAlpha (on ? 0.64f : 0.12f));
+        topSpec.addColour (0.15, hiCol.withAlpha (on ? 0.68f : 0.12f));
+        topSpec.addColour (0.50, hiCol.withAlpha (on ? 0.90f : 0.16f));
+        topSpec.addColour (0.85, hiCol.withAlpha (on ? 0.68f : 0.12f));
         g.setGradientFill (topSpec);
-        g.fillRect (r.getX() + rad * 0.35f, r.getY() + 0.4f, r.getWidth() - rad * 0.7f, 1.7f);
+        g.fillRect (r.getX() + rad * 0.32f, r.getY() + 0.4f, r.getWidth() - rad * 0.64f, 1.7f);
+
+        // Detalles sutiles de esquina tech-neón para Kawaii (matching marco neón sakura)
+        if (sk == 1)
+        {
+            g.setColour (edge[1].interpolatedWith (juce::Colours::white, 0.55f).withAlpha (on ? 0.72f : 0.25f));
+            const float L = 12.f;
+            g.drawLine (r.getX() + 4, r.getY() + 4, r.getX() + 4 + L, r.getY() + 4, 1.6f);
+            g.drawLine (r.getRight() - 4 - L, r.getY() + 4, r.getRight() - 4, r.getY() + 4, 1.6f);
+            g.drawLine (r.getX() + 4, r.getBottom() - 4, r.getX() + 4 + L, r.getBottom() - 4, 1.6f);
+            g.drawLine (r.getRight() - 4 - L, r.getBottom() - 4, r.getRight() - 4, r.getBottom() - 4, 1.6f);
+        }
     }
 
-    // Borde degradado luminoso arriba, grafito limpio y discreto abajo (Opción B)
+    // Borde perimetral de cristal iluminado (igual a la referencia en Classic, y empatado a cada skin en Kawaii/Rock/Epic)
     if (hot)
     {
-        g.setColour (c.withAlpha (0.90f));
-        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.8f);
+        const auto hCol = sk == 0 ? c : edge[sk];
+        g.setColour (hCol.withAlpha (0.95f));
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.9f);
         juce::Path p; p.addRoundedRectangle (r, rad);
-        for (int i = 1; i <= 3; ++i) { g.setColour (c.withAlpha (0.08f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); }
+        for (int i = 1; i <= 3; ++i) { g.setColour (hCol.withAlpha (0.09f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); }
+    }
+    else if (sk == 0 && on)
+    {
+        juce::ColourGradient bGrad (c.interpolatedWith (juce::Colours::white, 0.52f).withAlpha (0.86f), r.getCentreX(), r.getY(),
+                                    c.interpolatedWith (juce::Colours::white, 0.28f).withAlpha (0.72f), r.getCentreX(), r.getBottom(), false);
+        bGrad.addColour (0.45, c.withAlpha (0.48f));
+        g.setGradientFill (bGrad);
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.35f);
+    }
+    else if (sk == 2 && on)
+    {
+        // Rock: degradado eléctrico carmesí -> violeta cómic
+        juce::ColourGradient bGrad (edge[2].interpolatedWith (juce::Colours::white, 0.25f).withAlpha (0.82f), r.getCentreX(), r.getY(),
+                                    juce::Colour (0xffa83cff).withAlpha (0.68f), r.getCentreX(), r.getBottom(), false);
+        g.setGradientFill (bGrad);
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.45f);
     }
     else
     {
-        juce::ColourGradient bGrad ((on && ! sk ? c.interpolatedWith (juce::Colours::white, 0.45f).withAlpha (0.72f) : edge[sk].withAlpha (sk ? 0.45f : 0.14f)),
+        juce::ColourGradient bGrad (edge[sk].interpolatedWith (juce::Colours::white, 0.30f).withAlpha (sk ? 0.72f : 0.16f),
                                     r.getCentreX(), r.getY(),
-                                    edge[sk].withAlpha (sk ? 0.22f : 0.11f),
+                                    edge[sk].withAlpha (sk ? 0.45f : 0.12f),
                                     r.getCentreX(), r.getBottom(), false);
-        bGrad.addColour (0.34, edge[sk].withAlpha (sk ? 0.25f : 0.14f));
-        bGrad.addColour (0.82, edge[sk].withAlpha (sk ? 0.20f : 0.11f));
+        bGrad.addColour (0.48, edge[sk].withAlpha (sk ? 0.34f : 0.12f));
         g.setGradientFill (bGrad);
-        g.drawRoundedRectangle (r.reduced (0.5f), rad, sk ? 1.4f : 1.15f);
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, sk ? 1.45f : 1.15f);
     }
     if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, rad); }
 }

@@ -70,4 +70,3 @@ XML
 }
 
 hacer_pkg "Donatello Audio Rack" "com.donatello.audiorack"
-hacer_pkg "AC Delay"             "com.donatello.acdelay"

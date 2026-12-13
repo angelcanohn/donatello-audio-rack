@@ -190,7 +190,7 @@ public:
     }
     void paintStickers (juce::Graphics& g)
     {
-        const int sk = ui::uiSkin(); if (! sk) return;
+        const int sk = ui::uiSkin(); if (sk < 1 || sk > 3) return;
         const auto slots = stickerSlots(); const auto names = stickerNames (sk);
         for (size_t i = 0; i < slots.size() && i < names.size(); ++i)
         {

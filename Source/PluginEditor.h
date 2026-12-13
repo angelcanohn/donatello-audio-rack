@@ -44,22 +44,32 @@ private:
     void goTo (int pos);
     void mouseMove (const juce::MouseEvent&) override; void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void loadCustomBgFromDisk();
+    void chooseCustomBg();
+    void clearCustomBg();
+    void saveBgOpacity();
+    juce::File configDir() const { return proc.presetFolder().getParentDirectory(); }
+    juce::File customBgFile() const { return configDir().getChildFile ("custom_bg.img"); }
     bool inWheel = false;   // protección contra reentrada de la rueda
     int lastVX = -1;
     int animTarget = -1, downView = 0, dragMode = 0; bool dragged = false;
+    std::unique_ptr<juce::FileChooser> bgChooser;
 
     DonatelloRackProcessor& proc; ui::Look look;
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker; std::unique_ptr<juce::Component> eqWin;
     juce::ComboBox presets; juce::TextButton prev { "<" }, next { ">" }, ab { "A / B" }, more { "..." };
     juce::String toastText; juce::uint32 toastUntil = 0;
 public:
-    int selected = -2; juce::Image logo, statue;
+    int selected = -2; juce::Image logo;
     // skins: 0 clásico · 1 kawaii · 2 rock · 3 épico (preferencia global, se guarda en disco)
-    int skin = 0; juce::Image skHdr[4], skHdr2[4], skFlow[4], skDeco[4];
+    int skin = 0;
+    juce::Image skinBg[4], skinBgFade[4], skinLeft[4], skinRight[4], kawaiiMid, kawaiiBadge, customBg, customBgFade;
+    float bgOpacity = 0.88f;
     void setSkin (int s, bool save);
-    juce::Colour accent() const { return skin == 1 ? juce::Colour (0xfff29ad0) : skin == 2 ? juce::Colour (0xffc65cf2) : skin == 3 ? juce::Colour (0xffd2a05a) : juce::Colour (0xff8b5cf6); }
-    juce::Rectangle<float> logoArea() const { return { 14, 10, juce::jmin (440.f, (float) getWidth() * 0.3f), 70 }; }
+    juce::Colour accent() const { return skin == 1 ? juce::Colour (0xffff74cb) : skin == 2 ? juce::Colour (0xffff2e7a) : skin == 3 ? juce::Colour (0xffe2aa58) : juce::Colour (0xff8b5cf6); }
+    juce::Rectangle<float> logoArea() const { return { 14, 10, juce::jmin (440.f, (float) getWidth() * 0.32f), 64 }; }
     void logoMenu();
     void paintHeader (juce::Graphics&);
     void paintOverChildren (juce::Graphics&) override;
@@ -67,11 +77,11 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RackRoot)
 };
 
-// Ventana del plugin: todo el rack se dibuja a tamaño de diseño (alto 700) y se escala al tamaño de la ventana
+// Ventana del plugin: reescalado automático suave (alto base 726) con esquinas fijas y fondo sin recortes verticales
 class DonatelloRackEditor : public juce::AudioProcessorEditor
 {
 public:
-    static constexpr int kBaseH = 626;
+    static constexpr int kBaseH = 726;
     explicit DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p), root (p)
     {
         addAndMakeVisible (root);
@@ -81,7 +91,7 @@ public:
             {
                 if (savedW == 0) savedW = getWidth();
                 if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
-                setResizeLimits (640, 320, 4000, 1600);
+                setResizeLimits (640, 360, 4000, 1800);
                 const int want = juce::roundToInt ((float) w * scale);
                 if (getWidth() < want) applySize (want, getHeight());
             }
@@ -94,7 +104,13 @@ public:
                 if (root.fitOn) fit (true);
             }
         };
-        root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); if (root.fitOn && ideal > 0) fit (true); else applySize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
+        root.onScale = [this] (float s)
+        {
+            s = juce::jlimit (0.5f, 1.8f, s);
+            proc.apvts.state.setProperty ("uiScale", s, nullptr);
+            if (root.fitOn && ideal > 0) fit (true);
+            else applySize (juce::roundToInt ((float) getWidth() / scale * s), juce::roundToInt ((float) kBaseH * s));
+        };
         root.fitOn = (bool) proc.apvts.state.getProperty ("uiFit", true);
         root.onFitToggle = [this] { root.fitOn = ! root.fitOn; proc.apvts.state.setProperty ("uiFit", root.fitOn, nullptr); updateAspectLock(); if (root.fitOn) fit (true); };
         root.onIdealWidth = [this] (int w)
@@ -104,14 +120,13 @@ public:
             if (savedW > 0 || ! root.fitOn) { updateAspectLock(); return; }
             const int curDesignW = juce::roundToInt ((float) getWidth() / juce::jmax (0.4f, scale));
             if (! changed && std::abs (curDesignW - ideal) <= 4) { updateAspectLock(); return; }
-            // Desbloquea la proporción antes de ajustar el tamaño para evitar el salto grande→pequeño al quitar un módulo
             if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
             juce::Component::SafePointer<DonatelloRackEditor> sp (this);
             juce::MessageManager::callAsync ([sp] { if (sp != nullptr && sp->root.fitOn) sp->fit (false); });
         };
-        setResizable (true, true); setResizeLimits (540, 317, 4000, 1600);
-        const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72); scale = s;
-        setSize (juce::roundToInt (1080 * s), juce::roundToInt (kBaseH * s));
+        setResizable (true, true); setResizeLimits (580, 360, 4000, 1800);
+        const float s = juce::jlimit (0.5f, 1.8f, (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72)); scale = s;
+        setSize (juce::roundToInt (1180.f * s), juce::roundToInt ((float) kBaseH * s));
     }
     void updateAspectLock()
     {
@@ -120,33 +135,30 @@ public:
         juce::Rectangle<int> scr;
         if (auto* d = isShowing() ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) scr = d->userArea;
         const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 80;
-        const int maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 100;
+        const int maxH = scr.isEmpty() ? 1500 : scr.getHeight() - 100;
         const int minH = juce::roundToInt ((float) kBaseH * 0.5f);
-        // Si la cadena entera cabe al menos al 50% en el monitor, bloquea zoom proporcional; si supera el monitor, permite scroll sin sacar OUTPUT de la pantalla
         if (root.fitOn && (float) ideal * 0.5f <= (float) maxW)
         {
             const int minW = juce::roundToInt ((float) ideal * 0.5f);
             c->setFixedAspectRatio ((double) ideal / (double) kBaseH);
-            setResizeLimits (juce::jmax (540, minW), minH, juce::jmin (4000, maxW), juce::jmin (1600, maxH));
+            setResizeLimits (juce::jmax (580, minW), minH, juce::jmin (4000, maxW), juce::jmin (1800, maxH));
         }
         else
         {
             c->setFixedAspectRatio (0.0);
-            setResizeLimits (juce::jmax (540, juce::roundToInt (1080.f * 0.5f)), minH, juce::jmin (4000, maxW), juce::jmin (1600, maxH));
+            setResizeLimits (580, minH, juce::jmin (4000, maxW), juce::jmin (1800, maxH));
         }
     }
-    // Ajuste automático: la ventana se ensancha para mostrar todos los módulos al tamaño elegido; si no cabe en la pantalla,
-    // toda la interfaz se achica (hasta 50 %) para que quepa. Nunca más grande que la pantalla.
     void fit (bool force)
     {
-        if (savedW > 0 || ideal <= 0) return;   // con el EQ / ventana avanzada abiertos no se toca
+        if (savedW > 0 || ideal <= 0) return;
         juce::Rectangle<int> scr;
         if (auto* d = isShowing() ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) scr = d->userArea;
-        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 80, maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 100;
+        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 80, maxH = scr.isEmpty() ? 1500 : scr.getHeight() - 100;
         const float pref = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72);
         float s = std::min ({ pref, (float) maxW / (float) ideal, (float) maxH / (float) kBaseH });
-        s = juce::jlimit (0.5f, 2.5f, s);
-        const int w = std::min (maxW, juce::roundToInt ((float) ideal * s)), h = juce::roundToInt (kBaseH * s);
+        s = juce::jlimit (0.5f, 1.8f, s);
+        const int w = std::min (maxW, juce::roundToInt ((float) ideal * s)), h = juce::roundToInt ((float) kBaseH * s);
         if (force || std::abs (w - getWidth()) > 2 || std::abs (h - getHeight()) > 2) applySize (w, h);
         else updateAspectLock();
     }
@@ -162,8 +174,9 @@ public:
     void resized() override
     {
         scale = juce::jlimit (0.4f, 2.5f, (float) getHeight() / (float) kBaseH);
-        if (! applying && savedW == 0 && isShowing() && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.apvts.state.setProperty ("uiScale", scale, nullptr);   // la esquina arrastrada a mano = nuevo tamaño preferido
-        root.setTransform (juce::AffineTransform::scale (scale)); root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / scale), kBaseH);
+        if (! applying && savedW == 0 && isShowing() && juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.apvts.state.setProperty ("uiScale", scale, nullptr);
+        root.setTransform (juce::AffineTransform::scale (scale));
+        root.setBounds (0, 0, juce::roundToInt ((float) getWidth() / scale), kBaseH);
     }
 private:
     DonatelloRackProcessor& proc; RackRoot root; float scale = 1; int savedW = 0, ideal = 0; bool applying = false;
