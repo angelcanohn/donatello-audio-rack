@@ -591,10 +591,7 @@ private:
     bool  uOn   (int u) const { return uval (u, "on") > 0.5f; }
     double globalBpm (int u) const
     {
-        const int tb = uTb (u);
-        const bool syncDaw = val ("tbase") > 0.5f;
-        if (tb == 1 || ! syncDaw) return (double) val ("bpm");
-        return proc.hostBpm.load();
+        return (uTb (u) == 1) ? (double) val ("bpm") : proc.hostBpm.load();
     }
     double unitMs (int u, int side) const
     {
@@ -861,15 +858,9 @@ private:
     juce::Rectangle<float> routeSegRect (int k) const   // 0 PARALLEL, 1 SERIAL
     {
         const auto b = botBar();
-        const float w = 64.f, h = juce::jmin (28.f, b.getHeight() * 0.68f);
-        const float x0 = b.getRight() - 344.f;
+        const float w = 68.f, h = juce::jmin (28.f, b.getHeight() * 0.68f);
+        const float x0 = b.getRight() - 252.f;
         return { x0 + (float) k * w, b.getCentreY() - h * 0.5f, w, h };
-    }
-    juce::Rectangle<float> syncDawRect() const
-    {
-        const auto b = botBar();
-        const float h = juce::jmin (28.f, b.getHeight() * 0.68f);
-        return { b.getRight() - 204.f, b.getCentreY() - h * 0.5f, 102.f, h };
     }
 
     void layoutCustom() override
@@ -1476,15 +1467,13 @@ private:
             g.drawText (k == 0 ? "PARALLEL" : "SERIAL", seg, juce::Justification::centred);
         }
 
-        // Botón SYNC DAW + lectura BPM
-        const bool syncDaw = val ("tbase") > 0.5f;
-        drawHwButton (g, syncDawRect(), "SYNC DAW", syncDaw, false, juce::Colour (0xff2aa8f5), 11.f);
+        // Lectura BPM limpia (HOST sigue siempre a Cubase; sin botón duplicado SYNC DAW)
         g.setColour (juce::Colours::white.withAlpha (0.20f));
-        g.drawVerticalLine ((int) syncDawRect().getRight() + 12, bb.getY() + 10.f, bb.getBottom() - 10.f);
-        const double shownBpm = syncDaw ? proc.hostBpm.load() : (double) val ("bpm");
+        g.drawVerticalLine ((int) rs1.getRight() + 14, bb.getY() + 10.f, bb.getBottom() - 10.f);
+        const double shownBpm = globalBpm (u);
         g.setColour (juce::Colours::white); g.setFont (font (13.5f, true));
         g.drawText (juce::String (shownBpm, 1) + " BPM",
-                    juce::Rectangle<float> (syncDawRect().getRight() + 20.f, bb.getY(), 86.f, bb.getHeight()), juce::Justification::centredLeft);
+                    juce::Rectangle<float> (rs1.getRight() + 24.f, bb.getY(), 86.f, bb.getHeight()), juce::Justification::centredLeft);
     }
 
     // ---------------- Interacción con ratón (clics en pestañas, LEDs, botones, pantalla DUAL L/R, clip LED)
@@ -1557,11 +1546,10 @@ private:
         if (linkBtnRect().contains (pos))    { uset (u, "flk", uval (u, "flk") > 0.5f ? 0.f : 1.f); repaint(); return; }
         if (panSyncBtnRect().contains (pos)) { uset (u, "ps",  uval (u, "ps")  > 0.5f ? 0.f : 1.f); rebindPanRateKnob(); repaint(); return; }
 
-        // Barra inferior: DUCKING LED, PARALLEL/SERIAL, SYNC DAW
+        // Barra inferior: DUCKING LED, PARALLEL/SERIAL
         if (duckLedRect().expanded (6.f).contains (pos)) { begin ("dkOn"); setVal ("dkOn", val ("dkOn") > 0.5f ? 0.f : 1.f); end ("dkOn"); repaint(); return; }
         if (routeSegRect (0).contains (pos)) { begin ("ser"); setVal ("ser", 0.f); end ("ser"); repaint(); return; }
         if (routeSegRect (1).contains (pos)) { begin ("ser"); setVal ("ser", 1.f); end ("ser"); repaint(); return; }
-        if (syncDawRect().contains (pos))    { begin ("tbase"); setVal ("tbase", val ("tbase") > 0.5f ? 0.f : 1.f); end ("tbase"); repaint(); return; }
     }
 
     void mouseUp (const juce::MouseEvent&) override

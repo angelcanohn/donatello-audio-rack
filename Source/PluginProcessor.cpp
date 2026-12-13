@@ -249,9 +249,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                  3 iL · 4 iR · 5 dL · 6 dR · 7 msL · 8 msR · 9 fb · 10 an · 11 lo
                  12 flOn · 13 hp · 14 lp · 15 flk · 16 mdOn · 17 md · 18 mr
                  19 blOn · 20 bl · 21 pnOn · 22 pd · 23 pr · 24 ps · 25 pdiv · 26 dk · 27 mx */
-            const bool syncDaw = v (s.type, i, 89) > 0.5f;
             const double tapBpm = (double) v (s.type, i, 90);
-            const double hostOrTap = syncDaw ? bpm : tapBpm;
             for (int u = 0; u < 3; ++u)
             {
                 const int o = 1 + u * 28;
@@ -269,7 +267,8 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                 }
                 else
                 {
-                    const double ubpm = (tb == 0) ? hostOrTap : tapBpm;
+                    // HOST (tb == 0) sigue SIEMPRE al tempo del DAW; BPM (tb == 1) usa el BPM manual
+                    const double ubpm = (tb == 0) ? bpm : tapBpm;
                     P.timeL = (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 5)), ubpm);
                     P.timeR = (md == 2) ? (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 6)), ubpm) : P.timeL;
                 }
@@ -289,7 +288,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                 const bool panSync = v (s.type, i, o + 24) > 0.5f;
                 if (panSync)
                 {
-                    const double psec = ac::divSeconds (juce::roundToInt (v (s.type, i, o + 25)), (tb == 1) ? tapBpm : hostOrTap);
+                    const double psec = ac::divSeconds (juce::roundToInt (v (s.type, i, o + 25)), (tb == 1) ? tapBpm : bpm);
                     P.panRate = psec > 0.01 ? (float) (1.0 / psec) : 12.f;
                 }
                 else
