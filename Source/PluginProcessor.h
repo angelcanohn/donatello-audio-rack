@@ -23,7 +23,7 @@
 #include "dsp/Limiter.h"
 
 // Donatello Audio Rack — cadena modular: INPUT + los módulos que el usuario añade, en el orden visual
-class DonatelloRackProcessor : public juce::AudioProcessor, private juce::Thread, private juce::ValueTree::Listener
+class DonatelloRackProcessor : public juce::AudioProcessor, private juce::ValueTree::Listener
 {
 public:
     DonatelloRackProcessor();
@@ -89,7 +89,6 @@ public:
     std::atomic<int> silkWatch { -1 };   // instancia de Silk cuyo espectro se está mostrando
 
 private:
-    void run() override;
     void valueTreeChildAdded (juce::ValueTree&, juce::ValueTree&) override { publishChain(); }
     void valueTreeChildRemoved (juce::ValueTree&, juce::ValueTree&, int) override { publishChain(); }
     void valueTreeChildOrderChanged (juce::ValueTree&, int, int) override { publishChain(); }
@@ -98,7 +97,7 @@ private:
     juce::ValueTree captureState();
     void restoreState (const juce::ValueTree&);
 
-    static constexpr int kMaxP = 64;
+    static constexpr int kMaxP = 128;
     std::atomic<float>* P[rack::kTypes][rack::kInstances][kMaxP] {};
     float v (rack::Type t, int i, int p) const { auto* a = P[(int) t][i][p]; return a ? a->load() : 0.f; }
     void processSlot (const rack::Slot&, float* L, float* R, int n, double bpm);
@@ -116,6 +115,7 @@ public:
     std::atomic<float> smGR[rack::kInstances] {}, smSpec[rack::kInstances][dn::ResoSmooth::NV] {}, smRed[rack::kInstances][dn::ResoSmooth::NV] {};   // SMOOTH: pantalla
     std::atomic<float> outGR { 0 }, clipL { 0 }, clipR { 0 };   // clipL/R: nivel en el clipper (antes del GAIN de OUTPUT)   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)
     std::atomic<float> duckGR[rack::kInstances] {};   // TRIPLE SPACE: reducción actual de la reverb por DUCK (dB)
+    std::atomic<float> acdPkL[rack::kInstances] {}, acdPkR[rack::kInstances] {};   // DIMENSION X: picos L/R para el medidor LED
 private:
     dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances]; dn::AcDelay3 acd[rack::kInstances];
     std::atomic<float> acdTime[rack::kInstances][3][2] {};   // tiempo vivo de cada lado, para dibujar la linea de tiempo

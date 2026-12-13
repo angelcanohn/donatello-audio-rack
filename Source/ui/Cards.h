@@ -749,86 +749,114 @@ private:
 };
 
 
-// ---------------------------------------------------------------- DELAY (H-Delay, 3 unidades)
+// ---------------------------------------------------------------- DIMENSION X (Triple H-Delay)
 class DelayCard : public ModuleCard
 {
 public:
-    // Las tres unidades a la vista: MIX, division y en que modo esta cada una. El resto, en el avanzado.
     DelayCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
     {
         static const char* mixId[3] = { "a_mx", "b_mx", "c_mx" };
         static const char* divId[3] = { "a_dL", "b_dL", "c_dL" };
+        static const char* onId[3]  = { "a_on", "b_on", "c_on" };
         for (int u = 0; u < 3; ++u)
         {
             knob (knobs, atts, mixId[u], unitCol (u), pctFmt);
             auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c);
             c->addItemList (echoTimes (10), 1);
             cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, divId[u]), *c));
+            uPw[u] = std::make_unique<PowerButton> (unitCol (u));
+            addAndMakeVisible (*uPw[u]);
+            uPwAtt[u] = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, onId[u]), *uPw[u]);
+            uPw[u]->onStateChange = [this] { repaint(); };
         }
+        openB.setButtonText ("OPEN DIMENSION X");
+        openB.setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1a3b78));
+        openB.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+        openB.getProperties().set ("col", (juce::int64) 0xff2b6de0);
+        openB.onClick = [this] { if (auto* h = findParentComponentOfClass<OverlayHost>()) h->openAdvanced (slot.type, slot.inst); };
+        addAndMakeVisible (openB);
+
         tap.setButtonText ("TAP TEMPO"); addAndMakeVisible (tap);
-        tap.setColour (juce::TextButton::textColourOffId, col);
-        tap.setColour (juce::TextButton::buttonColourId, col.withAlpha (0.08f));
-        tap.getProperties().set ("col", (juce::int64) col.getARGB());
+        tap.setColour (juce::TextButton::textColourOffId, juce::Colour (0xfff5b528));
+        tap.setColour (juce::TextButton::buttonColourId, juce::Colour (0xfff5b528).withAlpha (0.10f));
+        tap.getProperties().set ("col", (juce::int64) 0xfff5b528);
         tap.onClick = [this] { tapNow(); };
+
         sync.setButtonText ("SYNC"); sync.setClickingTogglesState (true); addAndMakeVisible (sync);
         syncAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "tbase"), sync);
-        sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.25f));
-        sync.setColour (juce::TextButton::textColourOnId, col);
+        sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.30f));
+        sync.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
         sync.onStateChange = [this] { repaint(); };
-        knobs[0]->setTooltip (juce::String::fromUTF8 ("Unit A: how much of this delay you hear"));
-        knobs[1]->setTooltip (juce::String::fromUTF8 ("Unit B: how much of this delay you hear"));
-        knobs[2]->setTooltip (juce::String::fromUTF8 ("Unit C: how much of this delay you hear"));
-        tap.setTooltip (juce::String::fromUTF8 ("TAP: tap the beat. It snaps to the nearest BPM, not to the nearest millisecond"));
+
+        knobs[0]->setTooltip ("SLAPBACK (Blue): dry/wet level");
+        knobs[1]->setTooltip ("STEREO (Purple): dry/wet level");
+        knobs[2]->setTooltip ("LONG (Gold): dry/wet level");
+        tap.setTooltip ("TAP: tap the beat. Snaps to the nearest musical BPM");
     }
     void layout() override
     {
         const int w = (getWidth() - 20) / 3;
         for (int i = 0; i < 3; ++i)
         {
-            knobs[i]->setBounds (10 + i * w + w / 2 - 54, 120, 108, 108);
-            combos[i]->setBounds (10 + i * w + 8, 272, w - 16, 30);
+            const int x0 = 10 + i * w;
+            uPw[i]->setBounds (x0 + w / 2 - 11, 96, 22, 22);
+            knobs[i]->setBounds (x0 + w / 2 - 50, 122, 100, 100);
+            combos[i]->setBounds (x0 + 6, 266, w - 12, 28);
         }
-        tap.setBounds (24, 404, 130, 38);
-        sync.setBounds (getWidth() - 72, 410, 56, 26);
+        openB.setBounds (20, 314, getWidth() - 40, 34);
+        tap.setBounds (20, 396, 126, 36);
+        sync.setBounds (getWidth() - 72, 401, 52, 26);
     }
     double bpm() const
     {
         return sync.getToggleState() ? proc.hostBpm.load()
              : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue());
     }
-    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 398, 150, 50); } }
+    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (150, 390, 160, 50); } }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
         const int w = (getWidth() - 20) / 3;
-        static const char* nm[3] = { "A", "B", "C" };
-        static const char* onId[3]  = { "a_on", "b_on", "c_on" };
-        static const char* mdId[3]  = { "a_mode", "b_mode", "c_mode" };
-        static const char* modeNm[3] = { "MONO", "PING PONG", "DUAL" };
+        static const char* nm[3]     = { "SLAPBACK", "STEREO", "LONG" };
+        static const char* mdId[3]   = { "a_mode", "b_mode", "c_mode" };
+        static const char* modeNm[3] = { "STEREO", "PING PONG", "DUAL L/R" };
+        // 3 barritas de color icónicas (azul · morado · oro)
         for (int i = 0; i < 3; ++i)
         {
-            const bool uOn = proc.param (slot.type, slot.inst, onId[i])->getValue() > 0.5f;
+            g.setColour (unitCol (i).withAlpha (uPw[i]->getToggleState() ? 0.92f : 0.25f));
+            g.fillRoundedRectangle ((float) (10 + i * w + 14), 88.f, (float) (w - 28), 3.f, 1.5f);
+        }
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool uOn = uPw[i]->getToggleState();
             const int md = juce::jlimit (0, 2, (int) std::lround (proc.param (slot.type, slot.inst, mdId[i])->convertFrom0to1 (proc.param (slot.type, slot.inst, mdId[i])->getValue())));
-            const juce::Rectangle<int> r (10 + i * w, 238, w, 22);
+            const juce::Rectangle<int> r (10 + i * w, 224, w, 20);
             g.setColour (uOn ? unitCol (i) : ui::dim().withAlpha (0.45f));
-            g.setFont (font (15, true)); g.drawText (nm[i], r, juce::Justification::centred);
+            g.setFont (font (12.5f, true)); g.drawText (nm[i], r, juce::Justification::centred);
             g.setColour (uOn ? ui::text().withAlpha (0.65f) : ui::dim().withAlpha (0.35f));
-            g.setFont (font (10.5f)); g.drawText (modeNm[md], r.translated (0, 17), juce::Justification::centred);
+            g.setFont (font (9.5f, true)); g.drawText (modeNm[md], r.translated (0, 16), juce::Justification::centred);
         }
         g.setColour (juce::Colours::white.withAlpha (0.1f));
-        g.drawHorizontalLine (330, 24, (float) getWidth() - 24);
-        g.drawHorizontalLine (394, 24, (float) getWidth() - 24);
-        g.drawVerticalLine (168, 406, 440);
-        g.setColour (ui::text()); g.setFont (font (26, true));
-        g.drawText (juce::String (shown, 1), 182, 404, 90, 38, juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (13, true));
-        g.drawText (sync.getToggleState() ? "HOST" : "BPM", 262, 410, 60, 30, juce::Justification::centredLeft);
-        g.setColour (ui::dim().withAlpha (0.8f)); g.setFont (font (10.5f));
-        g.drawText (juce::String::fromUTF8 ("snaps to the nearest BPM"), 24, 440, 260, 14, juce::Justification::centredLeft);
+        g.drawHorizontalLine (304, 20, (float) getWidth() - 20);
+        g.drawHorizontalLine (362, 20, (float) getWidth() - 20);
+        g.drawVerticalLine (156, 398, 432);
+        // Ducking resumen
+        const bool dkOn = proc.param (slot.type, slot.inst, "dkOn")->getValue() > 0.5f;
+        const int dkPct = juce::roundToInt (proc.param (slot.type, slot.inst, "dk")->convertFrom0to1 (proc.param (slot.type, slot.inst, "dk")->getValue()));
+        const bool ser  = proc.param (slot.type, slot.inst, "ser")->getValue() > 0.5f;
+        g.setColour (ui::dim()); g.setFont (font (10.5f, true));
+        g.drawText (juce::String (ser ? "SERIAL" : "PARALLEL") + "  ·  DUCK " + (dkOn ? juce::String (dkPct) + "%" : "OFF"),
+                    20, 368, getWidth() - 40, 18, juce::Justification::centred);
+        g.setColour (ui::text()); g.setFont (font (24, true));
+        g.drawText (juce::String (shown, 1), 166, 396, 86, 36, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (12, true));
+        g.drawText (sync.getToggleState() ? "HOST" : "BPM", 242, 401, 46, 26, juce::Justification::centredLeft);
+        g.setColour (ui::dim().withAlpha (0.75f)); g.setFont (font (10.f));
+        g.drawText ("3x H-Delay Stereo · Blur · Auto Pan", 20, 436, getWidth() - 40, 14, juce::Justification::centred);
     }
 private:
     static juce::Colour unitCol (int u)
-    { static const juce::uint32 c[3] = { 0xff49c3d6, 0xffc06ce6, 0xffffb21e }; return juce::Colour (c[u]); }
+    { static const juce::uint32 c[3] = { 0xff2aa8f5, 0xff9b5cf6, 0xfff5b528 }; return juce::Colour (c[u]); }
     void tapNow()
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
@@ -841,8 +869,9 @@ private:
         b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv));
         sync.setToggleState (false, juce::sendNotification);
     }
+    std::unique_ptr<PowerButton> uPw[3]; std::unique_ptr<BA> uPwAtt[3];
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt;
-    juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt;
+    juce::TextButton openB, tap, sync; std::unique_ptr<BA> syncAtt;
     std::vector<double> taps; double shown = 0;
 };
 

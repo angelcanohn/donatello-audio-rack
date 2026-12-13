@@ -20,7 +20,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DonatelloRackProcessor::crea
 
 DonatelloRackProcessor::DonatelloRackProcessor()
     : AudioProcessor (BusesProperties().withInput ("Input", juce::AudioChannelSet::stereo(), true).withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
-      juce::Thread ("Donatello TripleSpace IR"), apvts (*this, nullptr, "RACK", createLayout())
+      apvts (*this, nullptr, "RACK", createLayout())
 {
     for (const auto& T : catalog())
         for (int i = 0; i < (T.unique ? 1 : kInstances); ++i)
@@ -28,9 +28,8 @@ DonatelloRackProcessor::DonatelloRackProcessor()
     chainTree(); ensureOutput();
     apvts.state.addListener (this);
     publishChain();
-    startThread (juce::Thread::Priority::low);
 }
-DonatelloRackProcessor::~DonatelloRackProcessor() { apvts.state.removeListener (this); stopThread (3000); }
+DonatelloRackProcessor::~DonatelloRackProcessor() { apvts.state.removeListener (this); }
 
 bool DonatelloRackProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
@@ -104,7 +103,7 @@ void DonatelloRackProcessor::publishChain()
     auto ch = getChain();
     for (auto& t : triple) t.used = false;
     for (auto& x : ch) if (s.n < kMaxChain && info (x.type).available) { s.s[s.n++] = x; if (x.type == Type::Triple) triple[x.inst].used = true; }
-    published.store (w); notify();
+    published.store (w);
     int lat = 0; for (int k = 0; k < s.n; ++k) lat += s.s[k].type == Type::NoiseRed ? dn::NoiseReduction::latency() : s.s[k].type == Type::Smooth ? dn::ResoSmooth::latency() : s.s[k].type == Type::Glass ? dn::Glass::latencyFor (sr) : s.s[k].type == Type::PitchFix || s.s[k].type == Type::HardTune ? dn::PitchFix::latency() : s.s[k].type == Type::Limiter ? dn::Limiter::latency() : s.s[k].type == Type::Quad ? dn::QuadBlend::latency() : s.s[k].type == Type::Exciter ? dn::Exciter::latency() : 0;
     if (lat != getLatencySamples()) setLatencySamples (lat);   // el DAW compensa la latencia de PITCH FIX / NOISE REDUCTION / QUAD BLEND
 }
@@ -112,23 +111,18 @@ void DonatelloRackProcessor::publishChain()
 // ---------------------------------------------------------------- audio
 void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    sr = sampleRate; blockSize = samplesPerBlock;
+    sr = sampleRate; blockSize = std::max (1, samplesPerBlock);
     input.prepare (sr); output.prepare (sr);
     for (int i = 0; i < kInstances; ++i)
     {
         pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); smack[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
-        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr); acd[i].prepare (sr, samplesPerBlock);
-        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].verb.prepare (sr, samplesPerBlock); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0);
+        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr); acd[i].prepare (sr, blockSize);
+        triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].verb.prepare (sr, blockSize); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0);
     }
-    tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (2, samplesPerBlock);
+    tsBuf.setSize (2, blockSize); dryBuf.setSize (2, blockSize); duckBuf.setSize (2, blockSize);
     for (auto& t : outS) for (auto& o : t) { o.reset (sr, 0.03); o.setCurrentAndTargetValue (1); }
-    xfStep = (float) (1.0 / (0.012 * sr)); notify();
+    xfStep = (float) (1.0 / (0.012 * sr));
     publishChain();   // la latencia de GLASS depende de la frecuencia de muestreo
-}
-
-void DonatelloRackProcessor::run()
-{
-    while (! threadShouldExit()) wait (500);   // (antes generaba las IR de la convolución de SPACE; el motor nuevo no las necesita)
 }
 
 double DonatelloRackProcessor::echoSeconds (int inst, int e, double bpm) const
@@ -170,7 +164,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
     struct OutGain { DonatelloRackProcessor& p; const Slot& s; float* L; float* R; int n; bool active;
         ~OutGain()
         {
-            const auto& I = info (s.type); if (I.unique || juce::String (I.params.back().id) != "out") return;
+            const auto& I = info (s.type); if (I.unique || std::strcmp (I.params.back().id, "out") != 0) return;
             auto& sm = p.outS[(int) s.type][s.inst]; sm.setTargetValue (active ? juce::Decibels::decibelsToGain (p.v (s.type, s.inst, (int) I.params.size() - 1)) : 1.f);
             if (! sm.isSmoothing() && std::abs (sm.getCurrentValue() - 1.f) < 1e-6f) return;
             for (int k = 0; k < n; ++k) { const float g = sm.getNextValue(); L[k] *= g; if (R) R[k] *= g; }
@@ -249,38 +243,70 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
         }
         case Type::Delay:
         {
-            /* DELAY: tres unidades del motor de AC Delay. Indices por unidad: 0 on · 1 mode · 2 iL · 3 iR
-               · 4 dL · 5 dR · 6 fb · 7 an · 8 lo · 9 hp · 10 lp · 11 md · 12 mr · 13 pd · 14 pr · 15 dk · 16 mx */
-            const bool hostBase = v (s.type, i, 51 + 4) > 0.5f;                 /* tbase: 0 BPM propio · 1 HOST */
-            const double b = hostBase ? bpm : (double) v (s.type, i, 51 + 5);
+            /* DIMENSION X: índice 0 = module on · luego 3 unidades x 28 parámetros (1..84) · globales (85..92).
+               Por unidad (o = 1 + u * 28):
+                 0 on · 1 mode (0 Stereo, 1 PingPong, 2 Dual) · 2 tb (0 HOST, 1 BPM, 2 MS)
+                 3 iL · 4 iR · 5 dL · 6 dR · 7 msL · 8 msR · 9 fb · 10 an · 11 lo
+                 12 flOn · 13 hp · 14 lp · 15 flk · 16 mdOn · 17 md · 18 mr
+                 19 blOn · 20 bl · 21 pnOn · 22 pd · 23 pr · 24 ps · 25 pdiv · 26 dk · 27 mx */
+            const bool syncDaw = v (s.type, i, 89) > 0.5f;
+            const double tapBpm = (double) v (s.type, i, 90);
+            const double hostOrTap = syncDaw ? bpm : tapBpm;
             for (int u = 0; u < 3; ++u)
             {
-                const int o = u * 17;
+                const int o = 1 + u * 28;
                 ac::UnitParams P;
-                P.on       = v (s.type, i, o + 0) > 0.5f;
-                P.mode     = (ac::Mode) juce::roundToInt (v (s.type, i, o + 1));
-                P.invL     = v (s.type, i, o + 2) > 0.5f;
-                P.invR     = v (s.type, i, o + 3) > 0.5f;
-                P.timeL    = (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 4)), b);
-                P.timeR    = P.mode == ac::Mode::Dual ? (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 5)), b) : P.timeL;
-                P.feedback = v (s.type, i, o + 6);
-                P.analog   = juce::roundToInt (v (s.type, i, o + 7));
-                P.lofi     = v (s.type, i, o + 8) > 0.5f;
-                P.hpf      = v (s.type, i, o + 9);
-                P.lpf      = v (s.type, i, o + 10);
-                P.modDepth = v (s.type, i, o + 11);
-                P.modRate  = v (s.type, i, o + 12);
-                P.panDepth = v (s.type, i, o + 13);
-                P.panRate  = v (s.type, i, o + 14);
+                P.on = v (s.type, i, o + 0) > 0.5f;
+                const int md = juce::jlimit (0, 2, juce::roundToInt (v (s.type, i, o + 1)));
+                P.mode = md == 0 ? ac::Mode::Stereo : (md == 1 ? ac::Mode::PingPong : ac::Mode::Dual);
+                const int tb = juce::jlimit (0, 2, juce::roundToInt (v (s.type, i, o + 2)));
+                P.invL = v (s.type, i, o + 3) > 0.5f;
+                P.invR = v (s.type, i, o + 4) > 0.5f;
+                if (tb == 2)
+                {
+                    P.timeL = v (s.type, i, o + 7) * 0.001f;
+                    P.timeR = (md == 2) ? (v (s.type, i, o + 8) * 0.001f) : P.timeL;
+                }
+                else
+                {
+                    const double ubpm = (tb == 0) ? hostOrTap : tapBpm;
+                    P.timeL = (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 5)), ubpm);
+                    P.timeR = (md == 2) ? (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 6)), ubpm) : P.timeL;
+                }
+                P.feedback = v (s.type, i, o + 9);
+                P.analog   = juce::roundToInt (v (s.type, i, o + 10));
+                P.lofi     = v (s.type, i, o + 11) > 0.5f;
+                P.fltOn    = v (s.type, i, o + 12) > 0.5f;
+                P.hpf      = v (s.type, i, o + 13);
+                P.lpf      = v (s.type, i, o + 14);
+                P.modOn    = v (s.type, i, o + 16) > 0.5f;
+                P.modDepth = v (s.type, i, o + 17);
+                P.modRate  = v (s.type, i, o + 18);
+                P.blurOn   = v (s.type, i, o + 19) > 0.5f;
+                P.blur     = v (s.type, i, o + 20);
+                P.panOn    = v (s.type, i, o + 21) > 0.5f;
+                P.panDepth = v (s.type, i, o + 22);
+                const bool panSync = v (s.type, i, o + 24) > 0.5f;
+                if (panSync)
+                {
+                    const double psec = ac::divSeconds (juce::roundToInt (v (s.type, i, o + 25)), (tb == 1) ? tapBpm : hostOrTap);
+                    P.panRate = psec > 0.01 ? (float) (1.0 / psec) : 12.f;
+                }
+                else
+                    P.panRate = v (s.type, i, o + 23);
                 P.panWave  = ac::PanWave::Sine;
-                P.duck     = v (s.type, i, o + 15);
-                P.send     = 0.f;                                               /* en el rack el reverb es SPACE */
-                P.mix      = v (s.type, i, o + 16);
+                P.duck     = v (s.type, i, o + 26);
+                P.send     = 0.f;
+                P.mix      = v (s.type, i, o + 27);
                 acd[i].setUnit (u, P);
                 acdTime[i][u][0] = P.timeL; acdTime[i][u][1] = P.timeR;
             }
-            acd[i].setGlobal (v (s.type, i, 51) > 0.5f, v (s.type, i, 52) > 0.5f, v (s.type, i, 53), v (s.type, i, 54), on());
+            acd[i].setGlobal (v (s.type, i, 85) > 0.5f, v (s.type, i, 86) > 0.5f, v (s.type, i, 87), v (s.type, i, 88), on());
             acd[i].process (L, R, n);
+            const float outG = on() ? juce::Decibels::decibelsToGain (v (s.type, i, 92)) : 1.f;
+            const float pkL = acd[i].lastPeakL() * outG, pkR = acd[i].lastPeakR() * outG;
+            if (pkL > acdPkL[i].load()) acdPkL[i] = pkL;
+            if (pkR > acdPkR[i].load()) acdPkR[i] = pkR;
             break;
         }
         case Type::Quad:

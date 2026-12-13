@@ -1,7 +1,11 @@
-// AC DELAY — tres unidades de delay idénticas (SLAPBACK · STEREO · LONG), cada una completa al estilo H-Delay.
-// Cada unidad: tiempos L y R independientes, modos MONO / PING PONG / DUAL, inversión de fase por lado,
-// feedback, ANALOG 0..4, LO-FI, filtros en el lazo, modulación, AUTO PAN, ducking, envío a reverb y mezcla.
-// Compartido entre las tres: un solo reverb (ROOM / PLATE / HALL), DRY, WET y OUTPUT.
+// AC DELAY / DIMENSION X — tres unidades de delay idénticas (SLAPBACK · STEREO · LONG),
+// cada una modelada 1 a 1 al estilo H-Delay Stereo:
+//   · Estéreo verdadero (STEREO), PING PONG y DUAL L/R (tiempos L/R independientes), más MONO por compatibilidad.
+//   · Inversión de fase independiente por canal (Ø L / Ø R).
+//   · Hasta 3500 ms con interpolación cúbica Hermite y deslizamiento suave tipo cinta (pitch-glide) al mover DELAY.
+//   · Feedback 0..200 % con saturación musical segura en auto-oscilación.
+//   · ANALOG 0..4 (OFF + 4 curvas analógicas con piso de ruido auténtico), LO-FI, filtros HP/LP en el lazo.
+//   · MODULATION con LFO triangular suave, BLUR (difusión estéreo allpass de 4 etapas), AUTO PAN y ducking.
 // Sin dependencias de JUCE: se prueba fuera del plugin.
 #pragma once
 #include "Common.h"
@@ -14,9 +18,9 @@ namespace ac {
 using dn::clampf; using dn::Biquad; using dn::BqType; using dn::makeBiquad;
 using dn::onePoleCoef; using dn::kPi;
 
-constexpr int   kUnits   = 3;
-constexpr double kMaxTime = 2.2;     // segundos: 2 compases a 60 BPM entran de sobra
-constexpr double kModMaxMs = 6.0;    // desplazamiento máximo del cabezal
+constexpr int    kUnits    = 3;
+constexpr double kMaxTime  = 3.6;     // segundos: cubre los 3500 ms del H-Delay + margen para modulación
+constexpr double kModMaxMs = 6.0;     // desplazamiento máximo del cabezal
 
 // ---------------------------------------------------------------- divisiones
 // El menú de tiempos, de más corto a más largo. El valor es en negras (1 = una negra).
@@ -48,7 +52,7 @@ inline double tapToBpm (double intervalSeconds)
 }
 
 // ---------------------------------------------------------------- ANALOG 0..4
-// Cada modo cierra más la banda y satura más, como las cabezas de cinta de una BBD.
+// Cada modo cierra más la banda, satura un poco más y añade el carácter/piso analógico del H-Delay.
 // `comp` devuelve el nivel: subir ANALOG no debe cambiar el volumen.
 struct AnalogMode { double lpf, hpf, drive, comp, wowHz, wowMs, noise; };
 inline const std::array<AnalogMode, 5>& analogModes()
@@ -62,21 +66,45 @@ inline const std::array<AnalogMode, 5>& analogModes()
     return A;
 }
 
-enum class Mode { Mono = 0, PingPong = 1, Dual = 2 };
+enum class Mode { Mono = 0, PingPong = 1, Dual = 2, Stereo = 3 };
 enum class PanWave { Sine = 0, Tri = 1, Square = 2 };
+
+// ---------------------------------------------------------------- difusor estéreo para BLUR (DISTANCE)
+// 4 filtros allpass en cascada por canal con longitudes primas decorrelacionadas (suaviza transientes
+// de consonantes y empuja el eco hacia atrás en el espacio sin añadir color metálico).
+struct AllpassStage
+{
+    std::vector<float> b;
+    int idx = 0, len = 1;
+    void prepare (int samples) { len = std::max (1, samples); b.assign ((size_t) len, 0.f); idx = 0; }
+    void reset() { std::fill (b.begin(), b.end(), 0.f); idx = 0; }
+    inline float process (float x, float g)
+    {
+        const float d = b[(size_t) idx];
+        const float v = x + g * d;
+        b[(size_t) idx] = v;
+        if (++idx >= len) idx = 0;
+        return d - g * v;
+    }
+};
 
 // ---------------------------------------------------------------- una unidad
 struct UnitParams
 {
     bool  on       = true;
-    Mode  mode     = Mode::PingPong;
+    Mode  mode     = Mode::Stereo;
     bool  invL     = false, invR = false;
     float timeL    = 0.25f, timeR = 0.25f;   // segundos (ya resueltos de división o ms)
     float feedback = 34.f;                   // 0..200 %
     int   analog   = 0;                      // 0..4
     bool  lofi     = false;
+    bool  fltOn    = true;                   // bypass del bloque FILTERS
     float hpf      = 20.f, lpf = 20000.f;
+    bool  modOn    = true;                   // bypass del bloque MODULATION
     float modDepth = 0.f,  modRate = 0.8f;   // % y Hz
+    bool  blurOn   = true;                   // bypass del bloque BLUR
+    float blur     = 0.f;                    // 0..100 % (DISTANCE / difusión de ecos)
+    bool  panOn    = true;                   // bypass del bloque AUTO PAN
     float panDepth = 0.f,  panRate = 0.5f;   // % y Hz
     PanWave panWave = PanWave::Sine;
     float duck     = 0.f;                    // 0..100 %
@@ -90,12 +118,21 @@ public:
     void prepare (double sampleRate)
     {
         fs = sampleRate;
-        N  = (int) std::ceil (fs * (kMaxTime + 0.02)) + 8;
+        N  = (int) std::ceil (fs * (kMaxTime + 0.03)) + 16;
         for (auto& b : buf) b.assign ((size_t) N, 0.f);
-        xfStep = 1.f / (float) std::max (1.0, std::round (fs * 0.04));   // fundido de 40 ms al cambiar el tiempo
-        atk = onePoleCoef (0.012, fs); rel = onePoleCoef (0.180, fs);
-        envA = onePoleCoef (0.006, fs); envR = onePoleCoef (0.060, fs);
-        mixK = onePoleCoef (0.020, fs);
+        glideK = onePoleCoef (0.065, fs);         // deslizamiento suave tipo cinta al mover DELAY
+        atk    = onePoleCoef (0.012, fs); rel  = onePoleCoef (0.180, fs);
+        envA   = onePoleCoef (0.006, fs); envR = onePoleCoef (0.060, fs);
+        mixK   = onePoleCoef (0.018, fs);
+        blurK  = onePoleCoef (0.025, fs);
+        // longitudes primas decorrelacionadas L / R para difusión sedosa sin resonancias metálicas
+        static constexpr double kApMsL[4] = { 3.73, 6.17, 9.71, 14.33 };
+        static constexpr double kApMsR[4] = { 4.19, 6.83, 10.39, 15.23 };
+        for (int k = 0; k < 4; ++k)
+        {
+            ap[0][k].prepare ((int) std::lround (kApMsL[k] * 0.001 * fs));
+            ap[1][k].prepare ((int) std::lround (kApMsR[k] * 0.001 * fs));
+        }
         rng = 2463534242u;
         reset();
         applyFilters (true);
@@ -104,105 +141,165 @@ public:
     {
         for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f);
         for (auto& c : hp) c.reset(); for (auto& c : lp) c.reset(); for (auto& c : tapeHp) c.reset();
+        for (int ch = 0; ch < 2; ++ch) { for (int k = 0; k < 4; ++k) ap[ch][k].reset(); blurLp[ch] = 0.f; }
         w = 0; env = 0; duckG = 1; modPh = 0; panPh = 0; wowPh = 0;
         for (auto& h : lofiHold) h = 0; for (auto& c : lofiCnt) c = 0;
-        for (int s = 0; s < 2; ++s) { D[s] = std::max (1, (int) std::lround (0.25 * fs)); ND[s] = D[s]; xf[s] = 1.f; }
-        mixS = -1.f;
+        for (int s = 0; s < 2; ++s) { curD[s] = tarD[s] = std::max (2.f, (float) (0.25 * fs)); }
+        delayInit = false;
+        mixS = -1.f; blurS = 0.f;
     }
     void set (const UnitParams& p)
     {
-        const bool reFilter = (p.hpf != P.hpf) || (p.lpf != P.lpf) || (p.analog != P.analog) || (p.lofi != P.lofi);
+        const bool reFilter = (p.hpf != P.hpf) || (p.lpf != P.lpf) || (p.analog != P.analog)
+                           || (p.lofi != P.lofi) || (p.fltOn != P.fltOn);
         P = p;
         if (reFilter) applyFilters (false);
-        modInc = (float) (2 * kPi * clampf (P.modRate, 0.01f, 12.f) / fs);
-        panInc = (float) (2 * kPi * clampf (P.panRate, 0.01f, 12.f) / fs);
+        modInc = (float) (clampf (P.modRate, 0.01f, 12.f) / fs);             // ciclos/muestra para LFO triangular 0..1
+        panInc = (float) (2.0 * kPi * clampf (P.panRate, 0.01f, 12.f) / fs);
         const auto& A = analogModes()[(size_t) std::min (4, std::max (0, P.analog))];
-        wowInc = (float) (2 * kPi * A.wowHz / fs);
-        // tiempos: si cambian, fundido cruzado de 40 ms en vez de un salto
-        const float tt[2] = { clampf (P.timeL, 0.002f, (float) kMaxTime), clampf (P.timeR, 0.002f, (float) kMaxTime) };
+        wowInc = (float) (2.0 * kPi * A.wowHz / fs);
+        // tiempos: al inicializar engancha exacto; en marcha desliza el cabezal suavemente (pitch-glide tipo H-Delay)
+        const float tt[2] = { clampf (P.timeL, 0.001f, (float) kMaxTime), clampf (P.timeR, 0.001f, (float) kMaxTime) };
         for (int s = 0; s < 2; ++s)
         {
-            const int d = std::max (1, std::min (N - 8, (int) std::lround (tt[s] * fs)));
-            if (xf[s] >= 1.f && d != D[s]) { ND[s] = d; xf[s] = 0.f; }
+            tarD[s] = clampf ((float) (tt[s] * fs), 2.f, (float) (N - 10));
+            if (! delayInit) curD[s] = tarD[s];
         }
-        if (mixS < 0) mixS = P.mix * 0.01f;
+        delayInit = true;
+        if (mixS < 0.f) mixS = P.on ? (P.mix * 0.01f) : 0.f;
     }
     const UnitParams& params() const { return P; }
 
-    // in: estéreo seco · outL/outR: se SUMA el húmedo ya mezclado · sendOut: se SUMA el envío mono al reverb
+    // in: estéreo seco (inR puede ser nullptr en pistas mono) · outL/outR: se SUMA el húmedo ya mezclado
     void process (const float* inL, const float* inR, float* outL, float* outR, float* sendOut, int n)
     {
-        if (! P.on) { // soltar la cola suavemente y salir
-            if (mixS > 0.0001f) { for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f); mixS = 0.f; }
+        const float mixT = P.on ? (clampf (P.mix, 0.f, 100.f) * 0.01f) : 0.f;
+        if (! P.on && mixS < 1e-5f)
+        {
+            if (hasAudio)
+            {
+                for (auto& b : buf) std::fill (b.begin(), b.end(), 0.f);
+                for (int ch = 0; ch < 2; ++ch) { for (int k = 0; k < 4; ++k) ap[ch][k].reset(); blurLp[ch] = 0.f; }
+                hasAudio = false;
+            }
             return;
         }
-        const auto& A = analogModes()[(size_t) std::min (4, std::max (0, P.analog))];
+        hasAudio = true;
+
+        const auto& A      = analogModes()[(size_t) std::min (4, std::max (0, P.analog))];
         const float fb     = clampf (P.feedback, 0.f, 200.f) * 0.01f;
         const float drive  = (float) A.drive, comp = (float) A.comp;
         const float wowAmt = (float) (A.wowMs * 0.001 * fs);
         const float noise  = (float) A.noise;
         const float duckD  = clampf (P.duck, 0.f, 100.f) * 0.20f;     // hasta −20 dB
         const float sendG  = clampf (P.send, 0.f, 100.f) * 0.01f;
-        const float panD   = clampf (P.panDepth, 0.f, 100.f) * 0.01f;
-        const float mixT   = clampf (P.mix, 0.f, 100.f) * 0.01f;
+        const float modD   = P.modOn  ? (clampf (P.modDepth, 0.f, 100.f) * 0.01f) : 0.f;
+        const float panD   = P.panOn  ? (clampf (P.panDepth, 0.f, 100.f) * 0.01f) : 0.f;
+        const float blurT  = P.blurOn ? (clampf (P.blur,     0.f, 100.f) * 0.01f) : 0.f;
         const float sgnL   = P.invL ? -1.f : 1.f, sgnR = P.invR ? -1.f : 1.f;
+        const float modMax = (float) (kModMaxMs * 0.001 * fs);
+        const bool  needDuck = (duckD > 0.f) || (duckG < 0.9999f);
+        const bool  needGlide = (std::fabs (tarD[0] - curD[0]) > 0.001f) || (std::fabs (tarD[1] - curD[1]) > 0.001f);
 
         for (int i = 0; i < n; ++i)
         {
-            const float xl = inL[i], xr = inR[i], m = 0.5f * (xl + xr);
+            const float xl = inL[i], xr = inR ? inR[i] : xl, m = 0.5f * (xl + xr);
 
-            // --- detector para el ducking (sobre la señal seca) -------------
-            const float a = std::max (std::fabs (xl), std::fabs (xr));
-            env += (a - env) * (a > env ? envA : envR);
-            const float lv = 20.f * std::log10 (env + 1e-9f);
-            const float act = lv <= -50.f ? 0.f : (lv >= -24.f ? 1.f : (lv + 50.f) / 26.f);
-            const float dTar = duckD > 0.f ? std::pow (10.f, -duckD * act / 20.f) : 1.f;
-            duckG += (dTar - duckG) * (dTar < duckG ? atk : rel);
+            // --- detector para el ducking (solo se calcula si está activo) ---
+            if (needDuck)
+            {
+                const float a = std::max (std::fabs (xl), std::fabs (xr));
+                env += (a - env) * (a > env ? envA : envR);
+                const float lv  = 20.f * std::log10 (env + 1e-9f);
+                const float act = lv <= -50.f ? 0.f : (lv >= -24.f ? 1.f : (lv + 50.f) / 26.f);
+                const float dTar = duckD > 0.f ? std::pow (10.f, -duckD * act / 20.f) : 1.f;
+                duckG += (dTar - duckG) * (dTar < duckG ? atk : rel);
+            }
 
-            // --- desplazamiento del cabezal: modulación + wow del modo analog
+            // --- deslizamiento suave del cabezal (pitch-glide tipo H-Delay) ---
+            if (needGlide)
+            {
+                curD[0] += (tarD[0] - curD[0]) * glideK;
+                curD[1] += (tarD[1] - curD[1]) * glideK;
+            }
+            else
+            {
+                curD[0] = tarD[0];
+                curD[1] = tarD[1];
+            }
+
+            // --- modulación con LFO triangular (como H-Delay) + wow analógico ---
             float off = 0.f;
-            if (P.modDepth > 0.f) { modPh += modInc; if (modPh > 6.2831853f) modPh -= 6.2831853f;
-                off += (1.f + std::sin (modPh)) * 0.5f * (P.modDepth * 0.01f) * (float) (kModMaxMs * 0.001 * fs); }
-            if (wowAmt > 0.f) { wowPh += wowInc; if (wowPh > 6.2831853f) wowPh -= 6.2831853f;
-                off += (1.f + std::sin (wowPh * 1.0f) * 0.6f + std::sin (wowPh * 2.7f) * 0.4f) * 0.5f * wowAmt; }
+            if (modD > 0.f)
+            {
+                modPh += modInc; if (modPh >= 1.f) modPh -= 1.f;
+                // onda triangular en [0, 1]
+                const float tri = modPh < 0.5f ? (modPh * 2.f) : (2.f - modPh * 2.f);
+                off += tri * modD * modMax;
+            }
+            if (wowAmt > 0.f)
+            {
+                wowPh += wowInc; if (wowPh > 6.2831853f) wowPh -= 6.2831853f;
+                off += (1.f + std::sin (wowPh) * 0.6f + std::sin (wowPh * 2.7f) * 0.4f) * 0.5f * wowAmt;
+            }
 
-            const float dl = read (0, off), dr = read (1, off);
+            const float dl = readHermite (0, curD[0] + off);
+            const float dr = readHermite (1, curD[1] + off);
 
-            // --- escritura en las líneas según el modo ----------------------
+            // --- escritura en las líneas según el modo -----------------------
             float wl, wr;
             switch (P.mode)
             {
-                case Mode::PingPong:  wl = m  + fb * dr; wr = fb * dl;      break;   // la repetición rebota
-                case Mode::Dual:      wl = xl + fb * dl; wr = xr + fb * dr; break;   // dos delays independientes
+                case Mode::PingPong:  wl = m  + fb * dr; wr = fb * dl;      break;   // rebote L ↔ R
+                case Mode::Dual:
+                case Mode::Stereo:    wl = xl + fb * dl; wr = xr + fb * dr; break;   // estéreo verdadero (L→L, R→R)
                 case Mode::Mono:
-                default:              wl = m  + fb * dl; wr = m  + fb * dr; break;
+                default:              wl = m  + fb * dl; wr = m  + fb * dr; break;   // compatibilidad AC Delay
             }
             if (noise > 0.f) { wl += nz() * noise; wr += nz() * noise; }
             buf[0][(size_t) w] = loopFx (0, wl, drive, comp, A);
             buf[1][(size_t) w] = loopFx (1, wr, drive, comp, A);
-            w = (w + 1 == N) ? 0 : w + 1;
-            for (int s = 0; s < 2; ++s) if (xf[s] < 1.f) { xf[s] += xfStep; if (xf[s] >= 1.f) { xf[s] = 1.f; D[s] = ND[s]; } }
+            if (++w >= N) w = 0;
 
-            // --- salida ------------------------------------------------------
-            float yl = sgnL * dl, yr = sgnR * dr;
-            if (panD > 0.f)   // AUTO PAN: paneo de los ecos, no del directo
+            // --- BLUR (DISTANCE): difusión estéreo allpass de 4 etapas -------
+            float yl = dl, yr = dr;
+            blurS += (blurT - blurS) * blurK;
+            if (blurS > 0.001f)
+            {
+                const float gAp = 0.60f * blurS;
+                float bl = yl, br = yr;
+                for (int k = 0; k < 4; ++k) { bl = ap[0][k].process (bl, gAp); br = ap[1][k].process (br, gAp); }
+                // ligera absorción de aire en distancia alta para empujar el eco hacia atrás
+                const float damp = 0.16f + 0.84f * (1.f - blurS * 0.62f);
+                blurLp[0] += (bl - blurLp[0]) * damp;
+                blurLp[1] += (br - blurLp[1]) * damp;
+                yl += (blurLp[0] - yl) * blurS;
+                yr += (blurLp[1] - yr) * blurS;
+            }
+
+            // --- AUTO PAN (potencia constante, antes de Ø L / Ø R para no cancelar fase)
+            if (panD > 0.f)
             {
                 panPh += panInc; if (panPh > 6.2831853f) panPh -= 6.2831853f;
                 float s0;
-                switch (P.panWave) {
+                switch (P.panWave)
+                {
                     case PanWave::Tri:    s0 = (float) (2.0 / kPi) * std::asin (std::sin (panPh)); break;
-                    case PanWave::Square: s0 = std::sin (panPh) >= 0 ? 1.f : -1.f;                 break;
+                    case PanWave::Square: s0 = std::sin (panPh) >= 0.f ? 1.f : -1.f;               break;
                     case PanWave::Sine:
                     default:              s0 = std::sin (panPh);                                   break;
                 }
-                // ley de paneo de potencia constante: el nivel total no se mueve
                 const float th = (float) (kPi * 0.25 * (1.0 + panD * s0));
                 yl *= (float) (std::cos (th) * 1.41421356f);
                 yr *= (float) (std::sin (th) * 1.41421356f);
             }
+
+            // --- inversión de fase por canal (Ø L / Ø R) y mezcla ------------
+            yl *= sgnL; yr *= sgnR;
             mixS += (mixT - mixS) * mixK;
             const float g = mixS * duckG;
-            outL[i] += yl * g; outR[i] += yr * g;
+            outL[i] += yl * g;
+            if (outR) outR[i] += yr * g;
             if (sendOut && sendG > 0.f) sendOut[i] += 0.5f * (yl + yr) * g * sendG;
         }
     }
@@ -210,21 +307,31 @@ public:
 private:
     inline float nz() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (float) ((int32_t) rng) * 4.6566128e-10f; }
 
-    // lectura con interpolación lineal + fundido cruzado cuando cambia el tiempo
-    inline float tap (int s, int d, float off) const
+    // interpolación cúbica de Hermite de 4 puntos: conserva los agudos al modular o deslizar el tiempo
+    inline float readHermite (int s, float d) const
     {
         const auto& b = buf[(size_t) s];
-        if (off <= 0.f) return b[(size_t) ((w - d + N) % N)];
-        const float p = (float) d + off; const int i0 = (int) p; const float fr = p - (float) i0;
-        const float a0 = b[(size_t) ((w - i0 + 2 * N) % N)], a1 = b[(size_t) ((w - i0 - 1 + 2 * N) % N)];
-        return a0 + (a1 - a0) * fr;
+        const int i0 = (int) d;
+        const float t = d - (float) i0;
+        if (t < 1e-6f)
+        {
+            int p = w - i0; if (p < 0) p += N;
+            return b[(size_t) p];
+        }
+        auto at = [&] (int idx) -> float { int p = idx; while (p < 0) p += N; while (p >= N) p -= N; return b[(size_t) p]; };
+        const int base = w - i0;
+        const float ym1 = at (base + 1);
+        const float y0  = at (base);
+        const float y1  = at (base - 1);
+        const float y2  = at (base - 2);
+        const float c0 = y0;
+        const float c1 = 0.5f * (y1 - ym1);
+        const float c2 = ym1 - 2.5f * y0 + 2.f * y1 - 0.5f * y2;
+        const float c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+        return ((c3 * t + c2) * t + c1) * t + c0;
     }
-    inline float read (int s, float off) const
-    {
-        const float x = tap (s, D[s], off);
-        return xf[s] >= 1.f ? x : x + (tap (s, ND[s], off) - x) * xf[s];
-    }
-    // efectos dentro del lazo: cada repetición los acumula
+
+    // efectos dentro del lazo de feedback: cada repetición los acumula como en H-Delay
     inline float loopFx (int ch, float x, float drive, float comp, const AnalogMode& A)
     {
         if (useHp) x = hp[(size_t) ch].process (x);
@@ -233,24 +340,27 @@ private:
         if (drive > 1.0001f) { x = std::tanh (x * drive) / drive / comp; }
         if (P.lofi)
         {
-            const float q = 1024.f;                                   // 10 bits
+            const float q = 1024.f;                                   // 10–12 bits + bajada de sample rate estilo digital vintage
             if (lofiCnt[(size_t) ch]-- <= 0) { lofiHold[(size_t) ch] = std::round (x * q) / q; lofiCnt[(size_t) ch] = 2; }
             x = lofiHold[(size_t) ch];
         }
-        // red de seguridad: con feedback por encima del 100 % la cola crece, pero nunca revienta
+        // red de seguridad musical: con feedback > 100 % auto-oscila sin reventar nunca
         const float ab = std::fabs (x);
-        if (ab > 0.9f) x = (x < 0 ? -1.f : 1.f) * (0.9f + 0.1f * std::tanh ((ab - 0.9f) / 0.1f));
+        if (ab > 0.9f) x = (x < 0.f ? -1.f : 1.f) * (0.9f + 0.1f * std::tanh ((ab - 0.9f) / 0.1f));
         return x;
     }
+
     void applyFilters (bool force)
     {
         const auto& A = analogModes()[(size_t) std::min (4, std::max (0, P.analog))];
-        useHp = P.hpf > 20.5f;
-        double lo = std::min ((double) P.lpf, fs * 0.45);
+        const float effHp = P.fltOn ? P.hpf : 20.f;
+        const float effLp = P.fltOn ? P.lpf : 20000.f;
+        useHp = effHp > 20.5f;
+        double lo = std::min ((double) effLp, fs * 0.45);
         lo = std::min (lo, A.lpf);
         if (P.lofi) lo = std::min (lo, 7000.0);
         useLp = lo < fs * 0.449 && lo < 19900.0;
-        if (useHp || force) { const auto c = makeBiquad (BqType::HighPass, std::max (20.f, P.hpf), fs, 0.7071, 0); hp[0].c = hp[1].c = c; }
+        if (useHp || force) { const auto c = makeBiquad (BqType::HighPass, std::max (20.f, effHp), fs, 0.7071, 0); hp[0].c = hp[1].c = c; }
         if (useLp || force) { const auto c = makeBiquad (BqType::LowPass, std::max (200.0, lo), fs, 0.7071, 0); lp[0].c = lp[1].c = c; }
         if (A.hpf > 25.0 || force) { const auto c = makeBiquad (BqType::HighPass, A.hpf, fs, 0.7071, 0); tapeHp[0].c = tapeHp[1].c = c; }
     }
@@ -258,8 +368,10 @@ private:
     UnitParams P;
     double fs = 48000; int N = 0, w = 0;
     std::array<std::vector<float>, 2> buf;
-    int D[2] { 1, 1 }, ND[2] { 1, 1 }; float xf[2] { 1.f, 1.f }, xfStep = 0.001f;
+    float curD[2] { 12000.f, 12000.f }, tarD[2] { 12000.f, 12000.f }, glideK = 0.001f;
+    bool delayInit = false, hasAudio = false;
     Biquad hp[2], lp[2], tapeHp[2]; bool useHp = false, useLp = false;
+    AllpassStage ap[2][4]; float blurLp[2] { 0.f, 0.f }, blurS = 0.f, blurK = 0.02f;
     float env = 0, duckG = 1, atk = 0.01f, rel = 0.01f, envA = 0.01f, envR = 0.01f;
     float modPh = 0, modInc = 0, panPh = 0, panInc = 0, wowPh = 0, wowInc = 0;
     float mixS = -1.f, mixK = 0.02f;

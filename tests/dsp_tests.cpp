@@ -7,6 +7,7 @@
 #include "../Source/dsp/QuadBlend.h"
 #include "../Source/dsp/InputOutput.h"
 #include "../Source/dsp/Echology.h"
+#include "../Source/dsp/AcDelay3.h"
 #include "../Source/dsp/SweetAir.h"
 #include "../Source/dsp/TripleSpace.h"
 #include "../Source/dsp/Preamp1073.h"
@@ -635,6 +636,85 @@ int main()
           CHECK (fin && pk < 4, "SPACE nuevo estable con todo al extremo (pico %.2f)", pk);
           std::vector<float> z (T, 0.f), zl (T), zr (T); SpaceVerb v2; v2.prepare (FS, 512); v2.set (X); for (size_t o = 0; o < T; o += 512) v2.process (z.data() + o, zl.data() + o, zr.data() + o, 512); float m = 0; for (size_t i = 0; i < T; ++i) m = std::max (m, std::fabs (zl[i]));
           CHECK (m < 1e-12f, "SPACE nuevo: silencio entra, silencio sale (%.1e)", m); }
+    }
+    // ---------- DIMENSION X (AcDelay3 + ACEngine 1 a 1 H-Delay Stereo)
+    {
+        // 1) Estéreo verdadero: impulso solo en L NO se filtra a R
+        {
+            AcDelay3 d; d.prepare (FS, 256);
+            ac::UnitParams u; u.on = true; u.mode = ac::Mode::Stereo; u.timeL = u.timeR = 0.2f; u.feedback = 0.f; u.mix = 100.f;
+            ac::UnitParams off; off.on = false;
+            d.setUnit (0, u); d.setUnit (1, off); d.setUnit (2, off);
+            d.setGlobal (false, false, 0.f, 100.f, true);
+            std::vector<float> L ((size_t) (FS * 0.5), 0.f), R ((size_t) (FS * 0.5), 0.f);
+            L[10] = 1.f;
+            runBlocks (d, L, R, 256);
+            const size_t at = 10 + (size_t) (FS * 0.2);
+            float pL = 0, pR = 0; for (size_t i = at - 50; i < at + 50; ++i) { pL = std::max (pL, std::fabs (L[i])); pR = std::max (pR, std::fabs (R[i])); }
+            CHECK (pL > 0.5f && pR < 1e-6f, "DIMENSION X STEREO verdadero: L→L (%.3f), R limpio (%.1e)", pL, pR);
+        }
+        // 2) Seguridad en pistas mono (R == nullptr): cero crash y eco exacto
+        {
+            AcDelay3 d; d.prepare (FS, 256);
+            ac::UnitParams u; u.on = true; u.mode = ac::Mode::Stereo; u.timeL = u.timeR = 0.15f; u.feedback = 30.f; u.mix = 100.f;
+            ac::UnitParams off; off.on = false;
+            d.setUnit (0, u); d.setUnit (1, off); d.setUnit (2, off);
+            d.setGlobal (false, true, 50.f, 100.f, true);
+            std::vector<float> L ((size_t) (FS * 0.5), 0.f); L[10] = 0.8f;
+            for (size_t o = 0; o < L.size(); o += 256) d.process (L.data() + o, nullptr, (int) std::min<size_t> (256, L.size() - o));
+            const size_t at = 10 + (size_t) (FS * 0.15);
+            float pk = 0; for (size_t i = at - 50; i < at + 50; ++i) pk = std::max (pk, std::fabs (L[i]));
+            CHECK (pk > 0.25f, "DIMENSION X pista mono (R == nullptr) segura y con eco (%.3f)", pk);
+        }
+        // 3) Rango H-Delay hasta 3500 ms (prueba a 3,2 s)
+        {
+            AcDelay3 d; d.prepare (FS, 256);
+            ac::UnitParams u; u.on = true; u.mode = ac::Mode::Stereo; u.timeL = u.timeR = 3.2f; u.feedback = 0.f; u.mix = 100.f;
+            ac::UnitParams off; off.on = false;
+            d.setUnit (0, u); d.setUnit (1, off); d.setUnit (2, off);
+            d.setGlobal (false, false, 0.f, 100.f, true);
+            std::vector<float> L ((size_t) (FS * 3.5), 0.f), R ((size_t) (FS * 3.5), 0.f);
+            L[10] = R[10] = 0.8f;
+            runBlocks (d, L, R, 256);
+            const size_t at = 10 + (size_t) (FS * 3.2);
+            float pk = 0; for (size_t i = at - 50; i < at + 50; ++i) pk = std::max (pk, std::fabs (L[i]));
+            CHECK (pk > 0.5f, "DIMENSION X tiempo largo 3200 ms llega exacto (%.3f)", pk);
+        }
+        // 4) BLUR (DISTANCE): difumina el impulso en el tiempo y su bypass (blurOn=false) lo deja seco
+        {
+            auto runBlur = [&] (float blurPct, bool blurOn)
+            {
+                AcDelay3 d; d.prepare (FS, 256);
+                ac::UnitParams u; u.on = true; u.mode = ac::Mode::Stereo; u.timeL = u.timeR = 0.1f; u.feedback = 0.f; u.mix = 100.f;
+                u.blur = blurPct; u.blurOn = blurOn;
+                ac::UnitParams off; off.on = false;
+                d.setUnit (0, u); d.setUnit (1, off); d.setUnit (2, off);
+                d.setGlobal (false, false, 0.f, 100.f, true);
+                std::vector<float> L ((size_t) (FS * 0.4), 0.f), R ((size_t) (FS * 0.4), 0.f);
+                L[10] = R[10] = 1.f;
+                runBlocks (d, L, R, 256);
+                // energía en la cola difuminada 10..60 ms después del pico del eco
+                const size_t a0 = 10 + (size_t) (FS * 0.110), a1 = 10 + (size_t) (FS * 0.160);
+                double e = 0; for (size_t i = a0; i < a1; ++i) e += (double) L[i] * L[i];
+                return std::sqrt (e / (double) (a1 - a0));
+            };
+            const double b0 = runBlur (0.f, true), b80 = runBlur (80.f, true), bOff = runBlur (80.f, false);
+            CHECK (b80 > b0 * 20.0 && b80 > 0.005 && bOff < 1e-6, "DIMENSION X BLUR difumina el eco (0%% %.1e · 80%% %.4f · OFF %.1e)", b0, b80, bOff);
+        }
+        // 5) Ø L + AUTO PAN nunca se cancelan entre sí
+        {
+            AcDelay3 d; d.prepare (FS, 256);
+            ac::UnitParams u; u.on = true; u.mode = ac::Mode::Stereo; u.timeL = u.timeR = 0.08f; u.feedback = 40.f; u.mix = 100.f;
+            u.invL = true; u.panOn = true; u.panDepth = 100.f; u.panRate = 2.5f;
+            ac::UnitParams off; off.on = false;
+            d.setUnit (0, u); d.setUnit (1, off); d.setUnit (2, off);
+            d.setGlobal (false, false, 0.f, 100.f, true);
+            std::vector<float> L ((size_t) (FS * 1.0), 0.f), R ((size_t) (FS * 1.0), 0.f);
+            for (size_t i = 0; i < (size_t) (FS * 0.25); ++i) L[i] = R[i] = 0.3f * std::sin (2.f * (float) kPi * 300.f * (float) i / (float) FS);
+            runBlocks (d, L, R, 256);
+            double eL = 0, eR = 0; for (size_t i = (size_t) (FS * 0.3); i < L.size(); ++i) { eL += (double) L[i] * L[i]; eR += (double) R[i] * R[i]; }
+            CHECK (eL > 0.1 && eR > 0.1, "DIMENSION X Ø L + AUTO PAN sin cancelación (E_L %.2f, E_R %.2f)", eL, eR);
+        }
     }
     std::printf (fails ? "\n%d PRUEBAS FALLARON\n" : "\nTODAS LAS PRUEBAS OK\n", fails);
     return fails ? 1 : 0;

@@ -16,6 +16,7 @@ public:
         : proc (p), T (t), inst (instance), title (std::move (ttl)), col (juce::Colour (info (t).colour)), onClose (std::move (close))
     {
         setWantsKeyboardFocus (true);
+        closeB.setComponentID ("close");
         closeB.setButtonText ("X"); closeB.onClick = [this] { if (onClose) onClose(); }; addAndMakeVisible (closeB);
         startTimerHz (30);
     }
@@ -401,261 +402,1138 @@ private:
     int drag = -1, hover = -1; bool ends = false;
 };
 
-// ================================================================ DELAY (H-Delay, tres unidades)
+// ================================================================ DIMENSION X (Triple H-Delay Stereo · Hardware Rack UI)
+// Tres unidades idénticas (SLAPBACK azul · STEREO morado · LONG amarillo/oro), modeladas 1 a 1 sobre H-Delay Stereo
+// + BLUR (difusión), AUTO PAN, DUCKING (TOTAL), PARALLEL/SERIAL y medidor estéreo L/R.
 class DelayAdv : public AdvWin
 {
 public:
     DelayAdv (DonatelloRackProcessor& p, int i, std::function<void()> c)
-        : AdvWin (p, Type::Delay, i, juce::String::fromUTF8 ("DELAY  ·  HYBRID"), std::move (c))
+        : AdvWin (p, Type::Delay, i, {}, std::move (c))
     {
         custom = true;
-        static const char* P[3] = { "a_", "b_", "c_" };
-        for (int u = 0; u < 3; ++u)
+        setLookAndFeel (&dimLnf);
+
+        // Perillas principales (4: DELAY · FEEDBACK · DRY/WET rojas + OUT crema)
+        auto mkK = [&] (int capKind, juce::Colour ptrCol)
         {
-            const auto uc = uCol (u);
-            /* OJO: el id tiene que seguir vivo durante la llamada. Devolver .toRawUTF8() de un
-               juce::String temporal deja un puntero colgando y el plugin se cae al abrir la ventana. */
-            const juce::String pre (P[u]);
-            const juce::String iOn = pre + "on", iFb = pre + "fb", iMx = pre + "mx", iAn = pre + "an";
-            const juce::String iHp = pre + "hp", iLp = pre + "lp", iDk = pre + "dk";
-            const juce::String iMd = pre + "md", iMr = pre + "mr", iPd = pre + "pd", iPr = pre + "pr";
-            const juce::String iLo = pre + "lo", iIL = pre + "iL", iIR = pre + "iR";
-            pw[u] = std::make_unique<PowerButton> (uc); addAndMakeVisible (*pw[u]);
-            pwA[u] = std::make_unique<BA> (proc.apvts, pid (T, inst, iOn.toRawUTF8()), *pw[u]);
-            pw[u]->onStateChange = [this] { repaint(); };
-            fbK[u] = &mk (iFb.toRawUTF8(), uc, pct0, true);
-            mxK[u] = &mk (iMx.toRawUTF8(), uc, pct0, true);
-            anK[u] = &mk (iAn.toRawUTF8(), uc, [] (double v) { return v < 0.5 ? juce::String ("OFF") : juce::String (juce::roundToInt (v)); });
-            hpK[u] = &mk (iHp.toRawUTF8(), uc, [] (double v) { return v <= 20.5 ? juce::String ("OFF") : hzS (v) + " Hz"; });
-            lpK[u] = &mk (iLp.toRawUTF8(), uc, [] (double v) { return v >= 19900 ? juce::String ("OFF") : hzS (v) + " Hz"; });
-            dkK[u] = &mk (iDk.toRawUTF8(), uc, [] (double v) { return v < 0.5 ? juce::String ("OFF") : pct0 (v); });
-            mdK[u] = &mk (iMd.toRawUTF8(), uc, pct0);
-            mrK[u] = &mk (iMr.toRawUTF8(), uc, [] (double v) { return juce::String (v, 2) + " Hz"; });
-            pdK[u] = &mk (iPd.toRawUTF8(), uc, [] (double v) { return v < 0.5 ? juce::String ("OFF") : pct0 (v); });
-            prK[u] = &mk (iPr.toRawUTF8(), uc, [] (double v) { return juce::String (v, 2) + " Hz"; });
-            loB[u] = &mkBtn (iLo.toRawUTF8(), "LOFI", uc);
-            ilB[u] = &mkBtn (iIL.toRawUTF8(), juce::String::fromUTF8 ("\xc3\x98 L"), uc);
-            irB[u] = &mkBtn (iIR.toRawUTF8(), juce::String::fromUTF8 ("\xc3\x98 R"), uc);
-            for (int side = 0; side < 2; ++side)
-                for (int d = 0; d < 2; ++d)
-                {
-                    auto* b = arrows.add (new juce::TextButton (d ? juce::String::fromUTF8 ("▶") : juce::String::fromUTF8 ("◀")));
-                    addAndMakeVisible (b); b->onClick = [this, u, side, d] { stepDiv (u, side, d ? 1 : -1); };
-                }
-            static const char* mn[3] = { "MONO", "PING PONG", "DUAL" };
-            for (int m = 0; m < 3; ++m)
-            {
-                auto* b = modeB.add (new juce::TextButton (mn[m])); addAndMakeVisible (b); b->setClickingTogglesState (false);
-                b->getProperties().set ("col", (juce::int64) uc.getARGB());
-                b->setColour (juce::TextButton::buttonOnColourId, uc.withAlpha (0.28f));
-                b->setColour (juce::TextButton::textColourOnId, uc.brighter (0.4f));
-                b->setColour (juce::TextButton::textColourOffId, ui::text().withAlpha (0.5f));
-                b->onClick = [this, u, m] { const auto k = uid (u, "mode"); begin (k.toRawUTF8()); setVal (k.toRawUTF8(), (float) m); end (k.toRawUTF8()); sync(); };
-            }
-        }
-        for (int m = 0; m < 2; ++m)
-        {
-            auto* b = routeB.add (new juce::TextButton (m ? "PARALLEL" : "SERIAL")); addAndMakeVisible (b); b->setClickingTogglesState (false);
-            b->getProperties().set ("col", (juce::int64) 0xffff8a1f);
-            b->setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffff8a1f).withAlpha (0.25f));
-            b->setColour (juce::TextButton::textColourOnId, juce::Colour (0xffffb45e));
-            b->onClick = [this, m] { begin ("ser"); setVal ("ser", m ? 0.f : 1.f); end ("ser"); sync(); };
-        }
-        wetK = &mk ("wet", juce::Colour (0xffff8a1f), pct0, true);
-        outK = &mk ("out", juce::Colours::white, [] (double v) { return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB"; }, true, true);
-        dkPw = std::make_unique<PowerButton> (juce::Colour (0xffff8a1f)); addAndMakeVisible (*dkPw);
-        dkA = std::make_unique<BA> (proc.apvts, pid (T, inst, "dkOn"), *dkPw);
-        dkS.setSliderStyle (juce::Slider::LinearHorizontal); dkS.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        addAndMakeVisible (dkS); dkSA = std::make_unique<SA> (proc.apvts, pid (T, inst, "dk"), dkS);
+            auto* s = new juce::Slider();
+            s->setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            s->setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            s->setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+            s->setVelocityBasedMode (false);
+            s->setMouseDragSensitivity (210);
+            s->getProperties().set ("dimCap", capKind);
+            s->getProperties().set ("dimPtr", (juce::int64) ptrCol.getARGB());
+            s->onValueChange = [this] { repaint(); };
+            addAndMakeVisible (s);
+            return s;
+        };
+
+        delayK.reset (mkK (1, juce::Colours::white));
+        fbK.reset    (mkK (1, juce::Colours::white));
+        mixK.reset   (mkK (1, juce::Colours::white));
+        outK.reset   (mkK (2, juce::Colour (0xff191a1d)));
+
+        // Perillas FX inferiores (negras moleteadas con puntero de color por bloque)
+        modDepK.reset  (mkK (0, juce::Colour (0xffa855f7)));
+        modRateK.reset (mkK (0, juce::Colour (0xffa855f7)));
+        hpK.reset      (mkK (0, juce::Colour (0xff38bdf8)));
+        lpK.reset      (mkK (0, juce::Colour (0xff38bdf8)));
+        blurK.reset    (mkK (0, juce::Colour (0xffe5e7eb)));
+        panAmtK.reset  (mkK (0, juce::Colour (0xfff59e0b)));
+        panRateK.reset (mkK (0, juce::Colour (0xfff59e0b)));
+
+        // OUT global
+        outA = std::make_unique<SA> (proc.apvts, pid (T, inst, "out"), *outK);
+        if (auto* q = proc.param (T, inst, "out")) outK->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+
+        // Filter LINK: al arrastrar HP o LP con LINK encendido, el otro se mueve manteniendo la relación de octavas
+        hpK->onValueChange = [this] { onFilterMoved (true);  repaint(); };
+        lpK->onValueChange = [this] { onFilterMoved (false); repaint(); };
+
+        // Fader horizontal de DUCKING (TOTAL)
+        dkS.setSliderStyle (juce::Slider::LinearHorizontal);
+        dkS.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        dkS.getProperties().set ("dimFader", true);
+        addAndMakeVisible (dkS);
+        dkSA = std::make_unique<SA> (proc.apvts, pid (T, inst, "dk"), dkS);
         dkS.onValueChange = [this] { repaint(); };
-        syncB = &mkBtn ("tbase", "SYNC DAW", juce::Colour (0xffff8a1f));
-        sync();
+
+        // Inicializa pestaña guardada
+        activeTab = juce::jlimit (0, 2, juce::roundToInt (val ("tab")));
+        rebindUnit();
+    }
+
+    ~DelayAdv() override
+    {
+        setLookAndFeel (nullptr);
     }
 
 private:
-    static juce::Colour uCol (int u) { static const juce::uint32 c[3] = { 0xff49c3d6, 0xffc06ce6, 0xffffb21e }; return juce::Colour (c[u]); }
-    /* OJO: juce::String de un char lo trata como numero ("97"), no como letra. Prefijo de texto. */
-    static const char* uPre (int u) { static const char* p[3] = { "a_", "b_", "c_" }; return p[u < 0 ? 0 : (u > 2 ? 2 : u)]; }
-    juce::String uid (int u, const char* x) const { return juce::String (uPre (u)) + x; }
-    float uval (int u, const char* x) const { return val (uid (u, x).toRawUTF8()); }
-    int  modeOf (int u) const { return juce::jlimit (0, 2, juce::roundToInt (uval (u, "mode"))); }
-    bool unitOn (int u) const { return uval (u, "on") > 0.5f; }
-    double bpm() const { return val ("tbase") > 0.5f ? proc.hostBpm.load() : (double) val ("bpm"); }
-    double tSec (int u, int side) const
-    { return ac::divSeconds (juce::roundToInt (uval (u, side ? "dR" : "dL")), bpm()); }
-    void stepDiv (int u, int side, int d)
+    // ---------------- LookAndFeel exclusivo para perillas moleteadas y fader metálico de DIMENSION X
+    struct DimLnf : public juce::LookAndFeel_V4
     {
-        const auto k = uid (u, side ? "dR" : "dL"); const int n = (int) ac::divs().size();
-        const int cur = juce::roundToInt (val (k.toRawUTF8()));
-        begin (k.toRawUTF8()); setVal (k.toRawUTF8(), (float) ((cur + d + n) % n)); end (k.toRawUTF8()); repaint();
-    }
-    void sync()
-    {
-        const bool ser = val ("ser") > 0.5f;
-        routeB[0]->setToggleState (ser, juce::dontSendNotification);
-        routeB[1]->setToggleState (! ser, juce::dontSendNotification);
-        for (int u = 0; u < 3; ++u)
+        bool darkInk = false;   // true en la placa amarilla/oro
+
+        void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                               float a0, float a1, juce::Slider& s) override
         {
-            const int m = modeOf (u);
-            for (int k = 0; k < 3; ++k) modeB[u * 3 + k]->setToggleState (k == m, juce::dontSendNotification);
-            for (int d = 0; d < 2; ++d) arrows[u * 4 + 2 + d]->setEnabled (m == 2);
-            irB[u]->setEnabled (m != 0);
+            const auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+            const auto c = b.getCentre();
+            const float R = juce::jmin (b.getWidth(), b.getHeight()) * 0.5f;
+            const float rKnob = R * 0.78f;
+            const float rTickIn = R * 0.86f, rTickOut = R * 0.99f;
+            const int capKind = (int) s.getProperties().getWithDefault ("dimCap", 0);
+            const juce::Colour ptrCol ((juce::uint32) (juce::int64) s.getProperties().getWithDefault ("dimPtr", (juce::int64) 0xffffffff));
+            const juce::Colour tickCol = darkInk ? juce::Colour (0xff1a1712).withAlpha (0.85f) : juce::Colours::white.withAlpha (0.85f);
+
+            // Escala serigrafiada alrededor (11 marcas radiales)
+            for (int k = 0; k <= 10; ++k)
+            {
+                const float a = a0 + (a1 - a0) * (float) k / 10.f;
+                const bool major = (k == 0 || k == 5 || k == 10);
+                const float r0 = major ? rTickIn - 1.f : rTickIn + 1.2f;
+                const float r1 = major ? rTickOut : rTickOut - 1.5f;
+                g.setColour (major ? tickCol : tickCol.withAlpha (0.55f));
+                g.drawLine (c.x + r0 * std::sin (a), c.y - r0 * std::cos (a),
+                            c.x + r1 * std::sin (a), c.y - r1 * std::cos (a), major ? 1.6f : 1.1f);
+            }
+
+            // Sombra de contacto realista
+            g.setColour (juce::Colours::black.withAlpha (0.52f));
+            g.fillEllipse (c.x - rKnob + 1.5f, c.y - rKnob + 4.f, rKnob * 2.f, rKnob * 2.f);
+
+            // Falda negra moleteada (knurled fluted aluminum/bakelite)
+            const int flutes = 20;
+            juce::Path skirt;
+            for (int k = 0; k < flutes * 2; ++k)
+            {
+                const float a = (float) k * juce::MathConstants<float>::pi / (float) flutes;
+                const float rr = (k % 2 == 0) ? rKnob : rKnob * 0.91f;
+                const float px = c.x + rr * std::cos (a), py = c.y + rr * std::sin (a);
+                if (k == 0) skirt.startNewSubPath (px, py); else skirt.lineTo (px, py);
+            }
+            skirt.closeSubPath();
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff35383e), c.x - rKnob * 0.5f, c.y - rKnob * 0.6f,
+                                                     juce::Colour (0xff0e0f12), c.x + rKnob * 0.5f, c.y + rKnob * 0.8f, false));
+            g.fillPath (skirt);
+            g.setColour (juce::Colours::black.withAlpha (0.85f));
+            g.strokePath (skirt, juce::PathStrokeType (1.f));
+
+            // Tapa superior satinada mate (cero plástico brillante)
+            const float rCap = rKnob * (capKind == 0 ? 0.76f : 0.79f);
+            juce::Colour topC, botC;
+            if (capKind == 1)      { topC = juce::Colour (0xffdd2e26); botC = juce::Colour (0xffa81a15); }   // rojo mate H-Delay
+            else if (capKind == 2) { topC = juce::Colour (0xffebe3cd); botC = juce::Colour (0xffc9bea0); }   // crema vintage OUT
+            else                   { topC = juce::Colour (0xff2c2f36); botC = juce::Colour (0xff15171b); }   // negro satinado FX
+
+            g.setGradientFill (juce::ColourGradient (topC, c.x - rCap * 0.35f, c.y - rCap * 0.6f,
+                                                     botC, c.x + rCap * 0.45f, c.y + rCap * 0.7f, false));
+            g.fillEllipse (c.x - rCap, c.y - rCap, rCap * 2.f, rCap * 2.f);
+
+            // Bisel mate sutil de la tapa
+            g.setColour (juce::Colours::white.withAlpha (capKind == 2 ? 0.45f : 0.16f));
+            g.drawEllipse (c.x - rCap + 0.8f, c.y - rCap + 0.8f, rCap * 2.f - 1.6f, rCap * 2.f - 1.6f, 0.9f);
+            g.setColour (juce::Colours::black.withAlpha (0.65f));
+            g.drawEllipse (c.x - rCap, c.y - rCap, rCap * 2.f, rCap * 2.f, 1.1f);
+
+            // Línea puntero nítida
+            const float ang = a0 + (a1 - a0) * pos;
+            const float rP0 = rCap * 0.18f, rP1 = rCap * 0.92f;
+            g.setColour (ptrCol);
+            g.drawLine (c.x + rP0 * std::sin (ang), c.y - rP0 * std::cos (ang),
+                        c.x + rP1 * std::sin (ang), c.y - rP1 * std::cos (ang), capKind == 0 ? 2.2f : 2.6f);
+        }
+
+        void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                               float, float, const juce::Slider::SliderStyle, juce::Slider&) override
+        {
+            const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+            const float cy = r.getCentreY() - 3.f;
+            const float x0 = r.getX() + 10.f, x1 = r.getRight() - 10.f;
+            // Ranura metálica empotrada
+            g.setColour (juce::Colour (0xff07080a));
+            g.fillRoundedRectangle (x0, cy - 3.f, x1 - x0, 6.f, 3.f);
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawHorizontalLine ((int) (cy + 3.5f), x0 + 2.f, x1 - 2.f);
+            // Marcas de escala debajo
+            for (int k = 0; k <= 10; ++k)
+            {
+                const float tx = x0 + (x1 - x0) * (float) k / 10.f;
+                g.setColour (juce::Colours::white.withAlpha (k % 5 == 0 ? 0.55f : 0.25f));
+                g.drawVerticalLine ((int) tx, cy + 7.f, cy + (k % 5 == 0 ? 12.f : 10.5f));
+            }
+            // Cabezal del fader en aluminio cepillado
+            const float kx = juce::jlimit (x0, x1, pos);
+            const juce::Rectangle<float> cap (kx - 7.5f, cy - 10.f, 15.f, 20.f);
+            g.setColour (juce::Colours::black.withAlpha (0.65f));
+            g.fillRoundedRectangle (cap.translated (1.5f, 2.f), 2.5f);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe0e2e6), cap.getX(), cap.getY(),
+                                                     juce::Colour (0xff8a8e96), cap.getRight(), cap.getBottom(), false));
+            g.fillRoundedRectangle (cap, 2.5f);
+            g.setColour (juce::Colours::black.withAlpha (0.75f));
+            g.drawRoundedRectangle (cap, 2.5f, 1.f);
+            g.setColour (juce::Colour (0xff1c1e22));
+            g.drawVerticalLine ((int) cap.getCentreX(), cap.getY() + 3.f, cap.getBottom() - 3.f);
+        }
+    } dimLnf;
+
+    // ---------------- Helpers de parámetros y estado
+    static const char* uPre (int u) { static const char* p[3] = { "a_", "b_", "c_" }; return p[juce::jlimit (0, 2, u)]; }
+    static const char* uName (int u) { static const char* n[3] = { "SLAPBACK", "STEREO", "LONG" }; return n[juce::jlimit (0, 2, u)]; }
+    static juce::Colour uLed (int u) { static const juce::uint32 c[3] = { 0xff38bdf8, 0xffa855f7, 0xfff5b528 }; return juce::Colour (c[juce::jlimit (0, 2, u)]); }
+    juce::String uid (int u, const char* k) const { return juce::String (uPre (u)) + k; }
+    float uval (int u, const char* k) const { const auto s = uid (u, k); return val (s.toRawUTF8()); }
+    void  uset (int u, const char* k, float v) { const auto s = uid (u, k); begin (s.toRawUTF8()); setVal (s.toRawUTF8(), v); end (s.toRawUTF8()); }
+    int   uMode (int u) const { return juce::jlimit (0, 2, juce::roundToInt (uval (u, "mode"))); }
+    int   uTb   (int u) const { return juce::jlimit (0, 2, juce::roundToInt (uval (u, "tb"))); }
+    bool  uOn   (int u) const { return uval (u, "on") > 0.5f; }
+    double globalBpm (int u) const
+    {
+        const int tb = uTb (u);
+        const bool syncDaw = val ("tbase") > 0.5f;
+        if (tb == 1 || ! syncDaw) return (double) val ("bpm");
+        return proc.hostBpm.load();
+    }
+    double unitMs (int u, int side) const
+    {
+        if (uTb (u) == 2) return (double) uval (u, side ? "msR" : "msL");
+        const int div = juce::jlimit (0, 16, juce::roundToInt (uval (u, side ? "dR" : "dL")));
+        return ac::divSeconds (div, globalBpm (u)) * 1000.0;
+    }
+
+    void rebindUnit()
+    {
+        const int u = activeTab;
+        dimLnf.darkInk = (u == 2);
+        auto bindK = [&] (std::unique_ptr<SA>& att, juce::Slider& sl, const char* suffix)
+        {
+            att.reset();
+            const auto id = pid (T, inst, uid (u, suffix).toRawUTF8());
+            att = std::make_unique<SA> (proc.apvts, id, sl);
+            if (auto* q = proc.apvts.getParameter (id)) sl.setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+        };
+        bindK (fbA,      *fbK,      "fb");
+        bindK (mixA,     *mixK,     "mx");
+        bindK (modDepA,  *modDepK,  "md");
+        bindK (modRateA, *modRateK, "mr");
+        bindK (hpA,      *hpK,      "hp");
+        bindK (lpA,      *lpK,      "lp");
+        bindK (blurA,    *blurK,    "bl");
+        bindK (panAmtA,  *panAmtK,  "pd");
+
+        lastHp = (float) hpK->getValue();
+        lastLp = (float) lpK->getValue();
+        if (uMode (u) != 2) editSide = 0;
+        rebindDelayKnob();
+        rebindPanRateKnob();
+        repaint();
+    }
+
+    void rebindDelayKnob()
+    {
+        const int u = activeTab;
+        const bool isMs = (uTb (u) == 2);
+        const bool rightSide = (uMode (u) == 2) && (editSide == 1);
+        const char* suf = isMs ? (rightSide ? "msR" : "msL") : (rightSide ? "dR" : "dL");
+        delayA.reset();
+        const auto id = pid (T, inst, uid (u, suf).toRawUTF8());
+        delayA = std::make_unique<SA> (proc.apvts, id, *delayK);
+        if (auto* q = proc.apvts.getParameter (id)) delayK->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+        boundTb = uTb (u); boundSide = rightSide ? 1 : 0; boundTab = u;
+    }
+
+    void rebindPanRateKnob()
+    {
+        const int u = activeTab;
+        const bool pSync = uval (u, "ps") > 0.5f;
+        panRateA.reset();
+        const auto id = pid (T, inst, uid (u, pSync ? "pdiv" : "pr").toRawUTF8());
+        panRateA = std::make_unique<SA> (proc.apvts, id, *panRateK);
+        if (auto* q = proc.apvts.getParameter (id)) panRateK->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
+        boundPanSync = pSync;
+    }
+
+    void onFilterMoved (bool movedHp)
+    {
+        if (linking) return;
+        const float curHp = (float) hpK->getValue(), curLp = (float) lpK->getValue();
+        if (uval (activeTab, "flk") > 0.5f)
+        {
+            linking = true;
+            if (movedHp && lastHp > 1.f && std::abs (curHp - lastHp) > 0.01f)
+            {
+                const float ratio = curHp / lastHp;
+                const float nextLp = juce::jlimit (20.f, 20000.f, lastLp * ratio);
+                lpK->setValue (nextLp, juce::sendNotificationSync);
+            }
+            else if (! movedHp && lastLp > 1.f && std::abs (curLp - lastLp) > 0.01f)
+            {
+                const float ratio = curLp / lastLp;
+                const float nextHp = juce::jlimit (20.f, 20000.f, lastHp * ratio);
+                hpK->setValue (nextHp, juce::sendNotificationSync);
+            }
+            linking = false;
+        }
+        lastHp = (float) hpK->getValue();
+        lastLp = (float) lpK->getValue();
+    }
+
+    void tapNow()
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (! taps.empty() && now - taps.back() > 2200.0) taps.clear();
+        taps.push_back (now); if (taps.size() > 6) taps.erase (taps.begin());
+        tapFlash = 1.f;
+        if (taps.size() < 2) { repaint(); return; }
+        double sum = 0; for (size_t k = 1; k < taps.size(); ++k) sum += taps[k] - taps[k - 1];
+        const double bpmv = ac::tapToBpm (sum / (double) (taps.size() - 1) * 0.001);
+        begin ("bpm"); setVal ("bpm", (float) bpmv); end ("bpm");
+        begin ("tbase"); setVal ("tbase", 0.f); end ("tbase");
+        if (uTb (activeTab) == 0) uset (activeTab, "tb", 1.f);   // pasa la unidad activa a BPM para oír el tap
+        repaint();
+    }
+
+    void stepDelay (int delta, bool fine)
+    {
+        const int u = activeTab;
+        const bool rightSide = (uMode (u) == 2) && (editSide == 1);
+        if (uTb (u) == 2)
+        {
+            const char* k = rightSide ? "msR" : "msL";
+            const float step = fine ? 1.f : 10.f;
+            uset (u, k, juce::jlimit (1.f, 3500.f, std::round (uval (u, k)) + (float) delta * step));
+        }
+        else
+        {
+            const char* k = rightSide ? "dR" : "dL";
+            const int cur = juce::roundToInt (uval (u, k));
+            const int n = (int) ac::divs().size();
+            uset (u, k, (float) ((cur + delta + n) % n));
         }
         repaint();
     }
-    juce::Rectangle<float> graph() const override
-    { const auto p = panel(); const int h = juce::jlimit (96, 170, p.getHeight() - 60 - 16 - 76 - 400);
-      return juce::Rectangle<int> (p.getX() + 20, p.getY() + 64, p.getWidth() - 40, h).toFloat(); }
-    juce::Rectangle<int> card (int u) const
-    { const auto p = panel(); const int y = (int) graph().getBottom() + 14, h = p.getBottom() - 76 - y, w = (p.getWidth() - 40 - 28) / 3;
-      return { p.getX() + 20 + u * (w + 14), y, w, h }; }
-    juce::Rectangle<int> bar() const { const auto p = panel(); return { p.getX() + 20, p.getBottom() - 64, p.getWidth() - 40, 50 }; }
+
+    // ---------------- Geometría del chasis 19" DIMENSION X
+    juce::Rectangle<float> rackBox() const
+    {
+        const auto b = getLocalBounds().toFloat().reduced (16.f, 16.f);
+        const float targetRatio = 1280.f / 700.f;
+        float w = juce::jmin (b.getWidth(), 1340.f);
+        float h = w / targetRatio;
+        if (h > b.getHeight()) { h = b.getHeight(); w = h * targetRatio; }
+        return b.withSizeKeepingCentre (w, h);
+    }
+    float earW() const { return rackBox().getWidth() * 0.044f; }
+    juce::Rectangle<float> innerBox() const { return rackBox().reduced (earW(), 0.f); }
+    juce::Rectangle<float> hdrRect()  const { const auto r = innerBox(); return r.withHeight (r.getHeight() * 0.100f); }
+    juce::Rectangle<float> tabsRect() const { const auto r = innerBox(); return juce::Rectangle<float> (r.getX() + 14.f, hdrRect().getBottom() + 9.f, r.getWidth() - 28.f, r.getHeight() * 0.118f); }
+    juce::Rectangle<float> tabRect (int u) const
+    {
+        const auto tr = tabsRect(); const float gap = 8.f, w = (tr.getWidth() - gap * 2.f) / 3.f;
+        return { tr.getX() + (float) u * (w + gap), tr.getY(), w, tr.getHeight() };
+    }
+    juce::Rectangle<float> tabLedRect (int u) const
+    {
+        const auto t = tabRect (u); const float s = juce::jmin (18.f, t.getHeight() * 0.34f);
+        return { t.getX() + 14.f, t.getCentreY() - s * 0.5f, s, s };
+    }
+    juce::Rectangle<float> upperPlate() const
+    {
+        const auto r = innerBox(); const float y = tabsRect().getBottom() + 12.f;
+        return { r.getX() + 14.f, y, r.getWidth() - 28.f, r.getHeight() * 0.370f };
+    }
+    juce::Rectangle<float> lowerPlate() const
+    {
+        const auto r = innerBox(); const float y = upperPlate().getBottom() + 12.f;
+        return { r.getX() + 14.f, y, r.getWidth() - 28.f, r.getHeight() * 0.272f };
+    }
+    juce::Rectangle<float> botBar() const
+    {
+        const auto r = innerBox(); const float y = lowerPlate().getBottom() + 10.f;
+        return { r.getX() + 14.f, y, r.getWidth() - 28.f, r.getBottom() - y - 10.f };
+    }
+
+    // Sub-rectángulos del panel superior
+    juce::Rectangle<float> tapBtnRect() const { const auto u = upperPlate(); return { u.getX() + u.getWidth() * 0.025f, u.getY() + u.getHeight() * 0.36f, u.getWidth() * 0.068f, u.getHeight() * 0.27f }; }
+    juce::Rectangle<float> tbBtnRect (int k) const
+    {
+        const auto u = upperPlate(); const float x = u.getX() + u.getWidth() * 0.118f, w = u.getWidth() * 0.048f;
+        const float y0 = u.getY() + u.getHeight() * 0.26f, h = u.getHeight() * 0.145f, g = u.getHeight() * 0.045f;
+        return { x, y0 + (float) k * (h + g), w, h };
+    }
+    juce::Rectangle<float> ledScreenRect() const
+    {
+        const auto u = upperPlate();
+        return { u.getX() + u.getWidth() * 0.175f, u.getY() + u.getHeight() * 0.26f, u.getWidth() * 0.148f, u.getHeight() * 0.525f };
+    }
+    juce::Rectangle<float> stepBtnRect (int k) const   // 0 up, 1 down
+    {
+        const auto sc = ledScreenRect(); const float w = upperPlate().getWidth() * 0.032f, h = sc.getHeight() * 0.45f;
+        return { sc.getRight() + 8.f, k == 0 ? sc.getY() : sc.getBottom() - h, w, h };
+    }
+    juce::Rectangle<float> modeBtnRect (int idx) const  // 0 STEREO, 1 DUAL, 2 ØL, 3 PING PONG, 4 LoFi, 5 ØR
+    {
+        const auto u = upperPlate();
+        const float x0 = u.getX() + u.getWidth() * 0.395f, y0 = u.getY() + u.getHeight() * 0.24f;
+        const float w = u.getWidth() * 0.056f, h = u.getHeight() * 0.21f, gx = 6.f, gy = 7.f;
+        const int colI = idx % 3, rowI = idx / 3;
+        return { x0 + (float) colI * (w + gx), y0 + (float) rowI * (h + gy), w, h };
+    }
+    juce::Rectangle<float> analogSegRect (int k) const  // 0=OFF, 1..4
+    {
+        const auto m3 = modeBtnRect (3), m5 = modeBtnRect (5);
+        const float x0 = m3.getX() + 56.f, x1 = m5.getRight();
+        const float y = m3.getBottom() + 12.f, h = upperPlate().getHeight() * 0.135f;
+        const float sw = (x1 - x0) / 5.f;
+        return { x0 + (float) k * sw, y, sw, h };
+    }
+    juce::Rectangle<float> meterRect() const
+    {
+        const auto u = upperPlate();
+        return { u.getRight() - u.getWidth() * 0.058f, u.getY() + u.getHeight() * 0.22f, u.getWidth() * 0.036f, u.getHeight() * 0.62f };
+    }
+    juce::Rectangle<float> clipLedRect() const
+    {
+        const auto m = meterRect();
+        return { m.getCentreX() - 7.f, upperPlate().getY() + upperPlate().getHeight() * 0.12f, 14.f, 9.f };
+    }
+
+    // Sub-rectángulos del panel inferior (4 secciones: MOD 24% · FILTERS 26% · BLUR 22% · AUTO PAN 28%)
+    juce::Rectangle<float> fxSecRect (int k) const
+    {
+        const auto lo = lowerPlate();
+        static constexpr float xFrac[5] = { 0.00f, 0.24f, 0.51f, 0.72f, 1.00f };
+        return { lo.getX() + lo.getWidth() * xFrac[k], lo.getY(), lo.getWidth() * (xFrac[k + 1] - xFrac[k]), lo.getHeight() };
+    }
+    juce::Rectangle<float> fxLedRect (int k) const
+    {
+        const auto s = fxSecRect (k);
+        return { s.getX() + 16.f, s.getY() + 13.f, 15.f, 15.f };
+    }
+    juce::Rectangle<float> linkBtnRect() const
+    {
+        const auto s = fxSecRect (1);
+        return { s.getCentreX() - 25.f, s.getCentreY() - 2.f, 50.f, 24.f };
+    }
+    juce::Rectangle<float> panSyncBtnRect() const
+    {
+        const auto s = fxSecRect (3);
+        return { s.getRight() - 74.f, s.getCentreY() - 2.f, 56.f, 24.f };
+    }
+
+    // Sub-rectángulos de la barra inferior
+    juce::Rectangle<float> duckLedRect() const
+    {
+        const auto b = botBar();
+        return { b.getX() + 148.f, b.getCentreY() - 7.5f, 15.f, 15.f };
+    }
+    juce::Rectangle<float> routeSegRect (int k) const   // 0 PARALLEL, 1 SERIAL
+    {
+        const auto b = botBar();
+        const float w = 64.f, h = juce::jmin (28.f, b.getHeight() * 0.68f);
+        const float x0 = b.getRight() - 344.f;
+        return { x0 + (float) k * w, b.getCentreY() - h * 0.5f, w, h };
+    }
+    juce::Rectangle<float> syncDawRect() const
+    {
+        const auto b = botBar();
+        const float h = juce::jmin (28.f, b.getHeight() * 0.68f);
+        return { b.getRight() - 204.f, b.getCentreY() - h * 0.5f, 102.f, h };
+    }
 
     void layoutCustom() override
     {
-        const auto p = panel(); const int hx = p.getX() + 360;
-        routeB[0]->setBounds (hx, p.getY() + 14, 92, 30);
-        routeB[1]->setBounds (hx + 94, p.getY() + 14, 92, 30);
-        wetK->setBounds (p.getRight() - 360, p.getY() + 6, 46, 46);
-        outK->setBounds (p.getRight() - 190, p.getY() + 6, 46, 46);
-        for (int u = 0; u < 3; ++u)
-        {
-            const auto c = card (u);
-            pw[u]->setBounds (c.getX() + 14, c.getY() + 13, 30, 30);
-            const int mw = (c.getWidth() - 66) / 3;
-            for (int k = 0; k < 3; ++k) modeB[u * 3 + k]->setBounds (c.getX() + 52 + k * (mw + 3), c.getY() + 14, mw, 28);
-            int y = c.getY() + 52;
-            for (int side = 0; side < 2; ++side)
-            {
-                arrows[u * 4 + side * 2]->setBounds (c.getX() + 16, y, 30, 30);
-                arrows[u * 4 + side * 2 + 1]->setBounds (c.getRight() - 46, y, 30, 30);
-                y += 36;
-            }
-            const int big = juce::jlimit (56, 78, c.getHeight() - 300);
-            const int yb = y + 6;
-            fbK[u]->setBounds (c.getX() + c.getWidth() / 4 - big / 2 + 6, yb, big, big);
-            mxK[u]->setBounds (c.getX() + c.getWidth() * 3 / 4 - big / 2 - 6, yb, big, big);
-            const int sm = 42, cw = (c.getWidth() - 16) / 4;
-            juce::Slider* r1[4] = { anK[u], hpK[u], lpK[u], dkK[u] };
-            juce::Slider* r2[4] = { mdK[u], mrK[u], pdK[u], prK[u] };
-            const int y1 = yb + big + 26, y2 = y1 + 64;
-            for (int k = 0; k < 4; ++k) r1[k]->setBounds (c.getX() + 8 + k * cw + cw / 2 - sm / 2, y1, sm, sm);
-            for (int k = 0; k < 4; ++k) r2[k]->setBounds (c.getX() + 8 + k * cw + cw / 2 - sm / 2, y2, sm, sm);
-            const int yt = c.getBottom() - 36, bw = (c.getWidth() - 36) / 3;
-            loB[u]->setBounds (c.getX() + 12, yt, bw, 26);
-            ilB[u]->setBounds (c.getX() + 12 + bw + 6, yt, bw, 26);
-            irB[u]->setBounds (c.getX() + 12 + (bw + 6) * 2, yt, bw, 26);
+        const auto rb = rackBox();
+        const auto hd = hdrRect();
+        // Coloca el botón X de AdvWin justo al borde derecho del encabezado
+        if (auto* cl = findChildWithID ("close")) cl->setBounds ((int) hd.getRight() - 32, (int) hd.getCentreY() - 13, 26, 26);
+
+        // 4 Perillas principales en el panel superior
+        const auto u = upperPlate();
+        const float kx0 = u.getX() + u.getWidth() * 0.598f;
+        const float kx1 = meterRect().getX() - 14.f;
+        const float cell = (kx1 - kx0) / 4.f;
+        const int big = juce::jlimit (56, 86, (int) juce::jmin (cell * 0.88f, u.getHeight() * 0.44f));
+        const int ky = (int) (u.getY() + u.getHeight() * 0.30f);
+        juce::Slider* topK[4] = { delayK.get(), fbK.get(), mixK.get(), outK.get() };
+        for (int k = 0; k < 4; ++k)
+            topK[k]->setBounds ((int) (kx0 + cell * ((float) k + 0.5f)) - big / 2, ky, big, big);
+
+        // Perillas FX en el panel inferior
+        const auto lo = lowerPlate();
+        const int sm = juce::jlimit (48, 72, (int) (lo.getHeight() * 0.44f));
+        const int ly = (int) (lo.getY() + lo.getHeight() * 0.24f);
+        {   // MODULATION
+            const auto s = fxSecRect (0);
+            modDepK->setBounds  ((int) (s.getX() + s.getWidth() * 0.32f) - sm / 2, ly, sm, sm);
+            modRateK->setBounds ((int) (s.getX() + s.getWidth() * 0.72f) - sm / 2, ly, sm, sm);
         }
-        const auto b = bar();
-        dkPw->setBounds (b.getX() + 150, b.getY() + 10, 30, 30);
-        dkS.setBounds (b.getX() + 190, b.getY() + 8, 240, 34);
-        syncB->setBounds (b.getRight() - 240, b.getY() + 10, 100, 30);
+        {   // FILTERS
+            const auto s = fxSecRect (1);
+            hpK->setBounds ((int) (s.getX() + s.getWidth() * 0.22f) - sm / 2, ly, sm, sm);
+            lpK->setBounds ((int) (s.getX() + s.getWidth() * 0.78f) - sm / 2, ly, sm, sm);
+        }
+        {   // BLUR
+            const auto s = fxSecRect (2);
+            blurK->setBounds ((int) s.getCentreX() - sm / 2, ly, sm, sm);
+        }
+        {   // AUTO PAN
+            const auto s = fxSecRect (3);
+            panAmtK->setBounds  ((int) (s.getX() + s.getWidth() * 0.24f) - sm / 2, ly, sm, sm);
+            panRateK->setBounds ((int) (s.getX() + s.getWidth() * 0.56f) - sm / 2, ly, sm, sm);
+        }
+
+        // Fader DUCKING (TOTAL)
+        const auto b = botBar();
+        const float fx0 = duckLedRect().getRight() + 16.f;
+        const float fx1 = juce::jmin (routeSegRect (0).getX() - 78.f, fx0 + 270.f);
+        dkS.setBounds ((int) fx0, (int) b.getY() + 4, (int) juce::jmax (100.f, fx1 - fx0), (int) b.getHeight() - 8);
+        (void) rb;
+    }
+
+    // ---------------- Helpers de pintado hardware (cero plástico)
+    static void drawRackScrew (juce::Graphics& g, juce::Point<float> c, float r)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.8f));
+        g.fillEllipse (c.x - r - 1.f, c.y - r - 1.f, (r + 1.f) * 2.f, (r + 1.f) * 2.f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff9fa4ad), c.x - r, c.y - r,
+                                                 juce::Colour (0xff2b2e33), c.x + r, c.y + r, false));
+        g.fillEllipse (c.x - r, c.y - r, r * 2.f, r * 2.f);
+        g.setColour (juce::Colour (0xff121316));
+        g.drawLine (c.x - r * 0.55f, c.y, c.x + r * 0.55f, c.y, 1.3f);
+        g.drawLine (c.x, c.y - r * 0.55f, c.x, c.y + r * 0.55f, 1.3f);
+    }
+
+    static void drawSquareLed (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool lit)
+    {
+        g.setColour (juce::Colour (0xff0b0c0e));
+        g.fillRoundedRectangle (r.expanded (1.5f), 3.f);
+        if (lit)
+        {
+            g.setColour (c.withAlpha (0.28f));
+            g.fillRoundedRectangle (r.expanded (3.5f), 4.5f);
+            g.setGradientFill (juce::ColourGradient (c.brighter (0.55f), r.getX(), r.getY(), c.darker (0.2f), r.getRight(), r.getBottom(), false));
+            g.fillRoundedRectangle (r, 2.2f);
+            g.setColour (juce::Colours::white.withAlpha (0.45f));
+            g.fillRoundedRectangle (r.reduced (2.5f).withHeight (r.getHeight() * 0.32f), 1.f);
+        }
+        else
+        {
+            g.setColour (c.darker (2.6f).withAlpha (0.65f));
+            g.fillRoundedRectangle (r, 2.2f);
+        }
+        g.setColour (juce::Colours::black.withAlpha (0.75f));
+        g.drawRoundedRectangle (r, 2.2f, 1.f);
+    }
+
+    static void drawMattePlate (juce::Graphics& g, juce::Rectangle<float> r, int unitIdx)
+    {
+        // 0 = azul cobalto · 1 = morado anodizado · 2 = amarillo/oro anodizado vintage
+        static constexpr juce::uint32 topHex[3] = { 0xff1e519d, 0xff4f3088, 0xffd5ae44 };
+        static constexpr juce::uint32 botHex[3] = { 0xff133873, 0xff331c5e, 0xffae8828 };
+        g.setColour (juce::Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (r.translated (0.f, 2.f), 10.f);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (topHex[unitIdx]), r.getCentreX(), r.getY(),
+                                                 juce::Colour (botHex[unitIdx]), r.getCentreX(), r.getBottom(), false));
+        g.fillRoundedRectangle (r, 10.f);
+        // Grano fino metálico anodizado horizontal (acabado mate industrial)
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            juce::Path clip; clip.addRoundedRectangle (r, 10.f); g.reduceClipRegion (clip);
+            juce::Random rnd (31 + unitIdx * 7);
+            for (float y = r.getY(); y < r.getBottom(); y += 2.f)
+            {
+                g.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.015f + 0.018f * rnd.nextFloat()));
+                g.drawHorizontalLine ((int) y, r.getX(), r.getRight());
+            }
+        }
+        g.setColour (juce::Colours::white.withAlpha (unitIdx == 2 ? 0.28f : 0.16f));
+        g.drawLine (r.getX() + 12.f, r.getY() + 1.f, r.getRight() - 12.f, r.getY() + 1.f, 1.f);
+        g.setColour (juce::Colours::black.withAlpha (0.75f));
+        g.drawRoundedRectangle (r, 10.f, 1.4f);
+    }
+
+    static void drawHwButton (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& txt,
+                              bool lit, bool hasLed, juce::Colour litCol = juce::Colour (0xfff59e0b), float fontSize = 11.f)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.65f));
+        g.fillRoundedRectangle (r.translated (0.f, 1.5f), 4.f);
+        if (lit && ! hasLed)
+        {
+            g.setGradientFill (juce::ColourGradient (litCol.withAlpha (0.34f).overlaidWith (juce::Colour (0xff261d0c)), r.getX(), r.getY(),
+                                                     litCol.withAlpha (0.16f).overlaidWith (juce::Colour (0xff15120c)), r.getX(), r.getBottom(), false));
+        }
+        else
+        {
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff272a30), r.getX(), r.getY(),
+                                                     juce::Colour (0xff15171b), r.getX(), r.getBottom(), false));
+        }
+        g.fillRoundedRectangle (r, 4.f);
+        g.setColour (lit ? litCol.withAlpha (0.85f) : juce::Colours::black.withAlpha (0.85f));
+        g.drawRoundedRectangle (r, 4.f, lit ? 1.3f : 1.1f);
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
+        g.drawLine (r.getX() + 3.f, r.getY() + 1.f, r.getRight() - 3.f, r.getY() + 1.f, 1.f);
+
+        if (hasLed)
+        {
+            const float ls = 8.5f;
+            drawSquareLed (g, { r.getCentreX() - ls * 0.5f, r.getY() + 5.f, ls, ls }, litCol, lit);
+            g.setColour (lit ? juce::Colours::white : juce::Colour (0xffc9cdd4));
+            g.setFont (font (fontSize, true));
+            g.drawFittedText (txt, r.withTrimmedTop (14.f).reduced (2.f, 1.f).toNearestInt(), juce::Justification::centred, 2, 0.85f);
+        }
+        else
+        {
+            g.setColour (lit ? litCol.brighter (0.45f) : juce::Colour (0xffd5d8de));
+            g.setFont (font (fontSize, true));
+            g.drawFittedText (txt, r.reduced (2.f, 1.f).toNearestInt(), juce::Justification::centred, 1, 0.85f);
+        }
+    }
+
+    // Logo industrial "DIMENSION X" (X roja con rayas horizontales)
+    static void drawLogo (juce::Graphics& g, juce::Rectangle<float> hd)
+    {
+        const float fh = juce::jlimit (18.f, 27.f, hd.getHeight() * 0.56f);
+        const auto f = font (fh, true).italicised();
+        g.setFont (f);
+        const float x0 = hd.getX() + 16.f;
+        const float dimW = f.getStringWidthFloat ("DIMENSION");
+        g.setColour (juce::Colour (0xfff0f2f5));
+        g.drawText ("DIMENSION", juce::Rectangle<float> (x0, hd.getY(), dimW + 10.f, hd.getHeight()), juce::Justification::centredLeft);
+
+        // X roja estilizada con rayas horizontales
+        const float xx = x0 + dimW + 5.f, xw = fh * 0.92f, xh = fh * 0.88f, xy = hd.getCentreY() - xh * 0.5f;
+        juce::Path xp;
+        const float sl = xw * 0.22f, th = xw * 0.28f;
+        // diagonal 1 (\)
+        xp.startNewSubPath (xx + sl * 0.4f, xy);
+        xp.lineTo (xx + sl * 0.4f + th, xy);
+        xp.lineTo (xx + xw, xy + xh);
+        xp.lineTo (xx + xw - th, xy + xh);
+        xp.closeSubPath();
+        // diagonal 2 (/)
+        xp.startNewSubPath (xx + xw + sl * 0.3f, xy);
+        xp.lineTo (xx + xw + sl * 0.3f - th, xy);
+        xp.lineTo (xx - sl * 0.2f, xy + xh);
+        xp.lineTo (xx - sl * 0.2f + th, xy + xh);
+        xp.closeSubPath();
+
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffe8342a), xx, xy, juce::Colour (0xffa81812), xx, xy + xh, false));
+        g.fillPath (xp);
+        // Rayas horizontales oscuras sobre la X (estética hardware 80s)
+        g.setColour (juce::Colour (0xff15171a));
+        for (int k = 1; k < 6; ++k)
+            g.fillRect (xx - 6.f, xy + xh * (float) k / 6.f - 0.6f, xw + 16.f, 1.3f);
+
+        // Subtítulo espaciado en cursiva
+        const float subX = xx + xw + 18.f;
+        spacedText (g, "TRIPLE DELAY ENGINE", juce::Rectangle<float> (subX, hd.getY(), 260.f, hd.getHeight()),
+                    juce::jlimit (10.f, 13.f, hd.getHeight() * 0.26f), 2.4f, juce::Colour (0xffcfd4dc), false);
+
+        // 3 barritas inclinadas azul · morado · amarillo arriba a la derecha
+        static constexpr juce::uint32 bars[3] = { 0xff2aa8f5, 0xff9b5cf6, 0xfff5b528 };
+        const float bw = 28.f, bh = 7.f, gap = 7.f;
+        const float bx0 = hd.getRight() - 156.f, by = hd.getCentreY() - bh * 0.5f;
+        for (int k = 0; k < 3; ++k)
+        {
+            const float bx = bx0 + (float) k * (bw + gap);
+            juce::Path bp;
+            bp.startNewSubPath (bx + 5.f, by); bp.lineTo (bx + bw + 5.f, by);
+            bp.lineTo (bx + bw, by + bh); bp.lineTo (bx, by + bh); bp.closeSubPath();
+            g.setColour (juce::Colour (bars[k]));
+            g.fillPath (bp);
+        }
     }
 
     void paintCustom (juce::Graphics& g) override
     {
-        /* linea de tiempo de los ecos */
-        const auto gr = graph();
-        g.setColour (juce::Colour (0xff0a0b0e)); g.fillRoundedRectangle (gr, 10.f);
-        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (gr, 10.f, 1.f);
-        const float L = gr.getX() + 34, R = gr.getRight() - 14, mid = gr.getCentreY();
-        const float T = 3.f; auto X = [&] (float t) { return L + (R - L) * (t / T); };
-        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawLine (L, mid, R, mid, 1.f);
-        g.setColour (ui::dim().withAlpha (0.7f)); g.setFont (font (9.5f));
-        g.drawText ("L", juce::Rectangle<float> (gr.getX() + 10, gr.getY() + 8, 16, 14), juce::Justification::centredLeft);
-        g.drawText ("R", juce::Rectangle<float> (gr.getX() + 10, gr.getBottom() - 24, 16, 14), juce::Justification::centredLeft);
-        for (float t = 0; t <= 3.001f; t += 0.5f)
+        const auto rb = rackBox();
+        const auto in = innerBox();
+        const int u = activeTab;
+        const bool darkInk = (u == 2);
+        const juce::Colour ink    = darkInk ? juce::Colour (0xff171510) : juce::Colour (0xfff4f6fa);
+        const juce::Colour inkDim = darkInk ? juce::Colour (0xff2c271d) : juce::Colour (0xffd2def0);
+        const juce::Colour divCol = darkInk ? juce::Colour (0xff171510).withAlpha (0.38f) : juce::Colours::white.withAlpha (0.30f);
+
+        // Limpia fondo alrededor con un velo oscuro elegante
+        g.fillAll (juce::Colours::black.withAlpha (0.76f));
+
+        // 1) Chasis 19" de acero negro mate envejecido + orejas de rack reales
         {
-            g.setColour (juce::Colours::white.withAlpha (0.045f)); g.drawLine (X (t), gr.getY() + 8, X (t), gr.getBottom() - 18, 1.f);
-            g.setColour (ui::dim().withAlpha (0.65f)); g.setFont (font (8.5f));
-            g.drawText (juce::String (t, 1) + " s", juce::Rectangle<float> (X (t) - 22, gr.getBottom() - 17, 44, 13), juce::Justification::centred);
+            juce::Path sh; sh.addRoundedRectangle (rb, 6.f);
+            juce::DropShadow (juce::Colours::black.withAlpha (0.85f), 28, { 0, 10 }).drawForPath (g, sh);
         }
-        g.setColour (juce::Colours::white.withAlpha (0.4f)); g.drawLine (X (0), gr.getY() + 10, X (0), gr.getBottom() - 20, 2.f);
-        const float hMax = (gr.getHeight() - 40) * 0.5f;
-        const float wet = val ("wet") / 100.f;
-        for (int u = 0; u < 3; ++u)
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff1d1f23), rb.getX(), rb.getY(),
+                                                 juce::Colour (0xff111215), rb.getX(), rb.getBottom(), false));
+        g.fillRoundedRectangle (rb, 6.f);
+        // Sutil cepillado de acero
         {
-            if (! unitOn (u)) continue;
-            const float mix = juce::jlimit (0.f, 1.f, uval (u, "mx") / 100.f) * wet;
-            if (mix <= 0.002f) continue;
-            const float fb = juce::jlimit (0.f, 0.985f, uval (u, "fb") / 100.f);
-            const int m = modeOf (u); const auto cc = uCol (u);
-            for (int side = 0; side < (m == 2 ? 2 : 1); ++side)
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (rb.toNearestInt());
+            juce::Random rnd (9);
+            for (float y = rb.getY(); y < rb.getBottom(); y += 2.f)
             {
-                float lvl = mix; const double ts = tSec (u, m == 2 ? side : 0);
-                for (int k = 1; k <= 20; ++k)
-                {
-                    lvl *= (k == 1 ? 1.f : fb); if (lvl < 0.012f) break;
-                    const float tt = (float) (ts * k); if (tt > T) break;
-                    const float h = 4.f + hMax * 0.85f * lvl, x = X (tt);
-                    const bool up = (m == 1) ? (k % 2 == 1) : (m == 2 ? side == 0 : true);
-                    g.setColour (cc.withAlpha (juce::jlimit (0.25f, 1.f, 0.3f + 0.65f * lvl)));
-                    if (m == 0) { g.drawLine (x, mid - h, x, mid - 2, 3.5f); g.drawLine (x, mid + 2, x, mid + h, 3.5f); }
-                    else if (up) g.drawLine (x, mid - h, x, mid - 2, 3.5f);
-                    else         g.drawLine (x, mid + 2, x, mid + h, 3.5f);
-                    if (k == 1) g.fillEllipse (x - 3.f, (up ? mid - h : mid + h) - 3.f, 6.f, 6.f);
-                }
+                g.setColour ((rnd.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (0.014f * rnd.nextFloat()));
+                g.drawHorizontalLine ((int) y, rb.getX(), rb.getRight());
             }
         }
-        /* tarjetas */
-        static const char* un[3] = { "A", "B", "C" };
-        for (int u = 0; u < 3; ++u)
+        // Orejas izquierda y derecha con ranuras de montaje 19"
+        const float ew = earW();
+        for (int side = 0; side < 2; ++side)
         {
-            const auto c = card (u).toFloat();
-            glowCard (g, c, uCol (u), unitOn (u));
-            g.setColour (unitOn (u) ? uCol (u) : ui::dim().withAlpha (0.5f)); g.setFont (font (16, true));
-            g.drawText (un[u], juce::Rectangle<float> (c.getX() + 14, c.getY() + 48, 24, 18), juce::Justification::centredLeft);
-            const int m = modeOf (u);
-            for (int side = 0; side < 2; ++side)
+            const juce::Rectangle<float> ear (side ? rb.getRight() - ew : rb.getX(), rb.getY(), ew, rb.getHeight());
+            g.setColour (juce::Colours::black.withAlpha (0.32f));
+            g.fillRect (ear);
+            g.setColour (juce::Colour (0xff070809));
+            g.drawVerticalLine ((int) (side ? ear.getX() : ear.getRight()), rb.getY() + 2.f, rb.getBottom() - 2.f);
+            g.setColour (juce::Colour (0xff6e5a44).withAlpha (0.28f));   // ligera pátina de borde metálico
+            g.drawVerticalLine ((int) (side ? ear.getX() + 1.f : ear.getRight() - 1.f), rb.getY() + 6.f, rb.getBottom() - 6.f);
+            for (float fy : { 0.14f, 0.86f })
             {
-                const auto ar = arrows[u * 4 + side * 2]->getBounds().toFloat();
-                const juce::Rectangle<float> tr (ar.getRight() + 4, ar.getY(), c.getRight() - 46 - ar.getRight() - 8, ar.getHeight());
-                const bool en = (side == 0) || (m == 2);
-                const int d = juce::jlimit (0, 16, juce::roundToInt (uval (u, side ? "dR" : "dL")));
-                const double ms = tSec (u, side) * 1000.0;
-                g.setColour (juce::Colour (0xff0a0b0e).withAlpha (en ? 0.85f : 0.4f));
+                const juce::Rectangle<float> slot (ear.getCentreX() - 9.f, rb.getY() + rb.getHeight() * fy - 5.f, 18.f, 10.f);
+                g.setColour (juce::Colour (0xff050506)); g.fillRoundedRectangle (slot, 5.f);
+                g.setColour (juce::Colours::white.withAlpha (0.14f)); g.drawRoundedRectangle (slot, 5.f, 0.9f);
+            }
+        }
+        // Borde metálico exterior con leve pátina
+        g.setColour (juce::Colour (0xff584938).withAlpha (0.45f));
+        g.drawRoundedRectangle (rb.reduced (1.f), 6.f, 1.2f);
+        g.setColour (juce::Colours::black);
+        g.drawRoundedRectangle (rb, 6.f, 1.5f);
+
+        // 6 tornillos metálicos Phillips en el marco interior
+        for (float sy : { hdrRect().getCentreY(), lowerPlate().getY() + 14.f, botBar().getCentreY() })
+        {
+            drawRackScrew (g, { in.getX() + 7.f, sy }, 4.6f);
+            drawRackScrew (g, { in.getRight() - 7.f, sy }, 4.6f);
+        }
+
+        // 2) Encabezado DIMENSION X
+        const auto hd = hdrRect();
+        drawLogo (g, hd);
+        g.setColour (juce::Colours::black.withAlpha (0.8f));
+        g.drawHorizontalLine ((int) hd.getBottom(), in.getX() + 2.f, in.getRight() - 2.f);
+        g.setColour (juce::Colours::white.withAlpha (0.09f));
+        g.drawHorizontalLine ((int) hd.getBottom() + 1, in.getX() + 2.f, in.getRight() - 2.f);
+
+        // 3) Tres pestañas idénticas (SLAPBACK azul · STEREO morado · LONG oro)
+        static const char* modeShort[3] = { "STEREO", "PING PONG", "DUAL L/R" };
+        for (int k = 0; k < 3; ++k)
+        {
+            const auto tr = tabRect (k);
+            const bool sel = (k == u);
+            const bool onK = uOn (k);
+            if (sel)
+            {
+                static constexpr juce::uint32 tTop[3] = { 0xff225bb2, 0xff5a3899, 0xffdfb84e };
+                static constexpr juce::uint32 tBot[3] = { 0xff143975, 0xff361e64, 0xffb18b2a };
+                g.setGradientFill (juce::ColourGradient (juce::Colour (tTop[k]), tr.getX(), tr.getY(),
+                                                         juce::Colour (tBot[k]), tr.getX(), tr.getBottom(), false));
                 g.fillRoundedRectangle (tr, 6.f);
-                g.setColour (ui::text().withAlpha (en ? 0.95f : 0.3f)); g.setFont (font (13.5f, true));
-                g.drawText (juce::String (side ? "R  " : "L  ") + ac::divs()[(size_t) d].name,
-                            tr.withTrimmedRight (tr.getWidth() * 0.42f), juce::Justification::centred);
-                g.setColour (ui::dim().withAlpha (en ? 0.85f : 0.25f)); g.setFont (font (11.5f));
-                g.drawText (msS (ms), tr.withTrimmedLeft (tr.getWidth() * 0.58f), juce::Justification::centred);
+                g.setColour (k == 2 ? juce::Colour (0xffffe28a) : uLed (k).brighter (0.3f));
+                g.drawRoundedRectangle (tr, 6.f, 1.5f);
             }
-            const char* l1[4] = { "ANALOG", "HP", "LP", "DUCK" };
-            const char* l2[4] = { "MOD", "RATE", "PAN", "RATE" };
-            juce::Slider* r1[4] = { anK[u], hpK[u], lpK[u], dkK[u] };
-            juce::Slider* r2[4] = { mdK[u], mrK[u], pdK[u], prK[u] };
-            g.setFont (font (9.5f));
+            else
+            {
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff23262c), tr.getX(), tr.getY(),
+                                                         juce::Colour (0xff15171b), tr.getX(), tr.getBottom(), false));
+                g.fillRoundedRectangle (tr, 6.f);
+                g.setColour (juce::Colours::white.withAlpha (0.10f));
+                g.drawRoundedRectangle (tr, 6.f, 1.f);
+            }
+            drawSquareLed (g, tabLedRect (k), uLed (k), onK);
+            const juce::Colour tInk = (sel && k == 2) ? juce::Colour (0xff181510) : (sel ? juce::Colours::white : juce::Colour (0xffd0d5df));
+            const juce::Colour sInk = (sel && k == 2) ? juce::Colour (0xff2d2618) : (sel ? juce::Colour (0xffd5e4fa) : juce::Colour (0xff8a909d));
+            const float tx = tabLedRect (k).getRight() + 12.f;
+            g.setColour (tInk.withAlpha (onK ? 1.f : 0.45f));
+            g.setFont (font (juce::jlimit (14.f, 18.f, tr.getHeight() * 0.30f), true));
+            g.drawText (uName (k), juce::Rectangle<float> (tx, tr.getY() + tr.getHeight() * 0.14f, tr.getWidth() * 0.55f, tr.getHeight() * 0.42f), juce::Justification::centredLeft);
+
+            // Subtítulo vivo: MODO · tiempo (división o ms)
+            juce::String tmStr;
+            if (uTb (k) == 2) tmStr = juce::String (juce::roundToInt (uval (k, "msL"))) + " ms";
+            else              tmStr = ac::divs()[(size_t) juce::jlimit (0, 16, juce::roundToInt (uval (k, "dL")))].name;
+            g.setColour (sInk.withAlpha (onK ? 0.9f : 0.45f));
+            g.setFont (font (juce::jlimit (10.f, 12.f, tr.getHeight() * 0.20f), true));
+            g.drawText (juce::String (modeShort[uMode (k)]) + juce::String::fromUTF8 (" · ") + tmStr,
+                        juce::Rectangle<float> (tx, tr.getY() + tr.getHeight() * 0.54f, tr.getWidth() * 0.58f, tr.getHeight() * 0.32f), juce::Justification::centredLeft);
+
+            // MIX % a la derecha de la pestaña
+            const int mx = juce::roundToInt (uval (k, "mx"));
+            g.setColour (tInk.withAlpha (onK ? 0.95f : 0.45f));
+            g.setFont (font (juce::jlimit (14.f, 18.f, tr.getHeight() * 0.30f), true));
+            g.drawText (juce::String (mx) + "%", juce::Rectangle<float> (tr.getRight() - 74.f, tr.getY() + tr.getHeight() * 0.14f, 60.f, tr.getHeight() * 0.42f), juce::Justification::centredRight);
+            g.setColour (sInk);
+            g.setFont (font (9.5f, true));
+            g.drawText ("MIX", juce::Rectangle<float> (tr.getRight() - 74.f, tr.getY() + tr.getHeight() * 0.54f, 60.f, tr.getHeight() * 0.28f), juce::Justification::centredRight);
+        }
+
+        // 4) PANEL SUPERIOR ANODIZADO (cambia de color con la pestaña activa)
+        const auto up = upperPlate();
+        drawMattePlate (g, up, u);
+
+        // Divisores verticales serigrafiados
+        for (float fx : { 0.105f, 0.382f, 0.584f })
+        {
+            g.setColour (divCol);
+            g.drawVerticalLine ((int) (up.getX() + up.getWidth() * fx), up.getY() + 14.f, up.getBottom() - 14.f);
+        }
+
+        // Sección TAP
+        const auto tapR = tapBtnRect();
+        g.setColour (ink); g.setFont (font (12.f, true));
+        g.drawText ("TAP", juce::Rectangle<float> (tapR.getX() - 10.f, up.getY() + 14.f, tapR.getWidth() + 20.f, 18.f), juce::Justification::centred);
+        drawHwButton (g, tapR, "TAP", tapFlash > 0.05f || uTb (u) == 1, false, juce::Colour (0xfff59e0b), 15.f);
+        g.setColour (inkDim); g.setFont (font (10.f, true));
+        g.drawText ("TO BPM", juce::Rectangle<float> (tapR.getX() - 10.f, tapR.getBottom() + 8.f, tapR.getWidth() + 20.f, 16.f), juce::Justification::centred);
+
+        // Sección DELAY TIME
+        const auto sc = ledScreenRect();
+        g.setColour (ink); g.setFont (font (12.f, true));
+        g.drawText ("DELAY TIME", juce::Rectangle<float> (sc.getX() - 30.f, up.getY() + 12.f, sc.getWidth() + 60.f, 18.f), juce::Justification::centred);
+        static const char* tbN[3] = { "HOST", "BPM", "MS" };
+        const int curTb = uTb (u);
+        for (int k = 0; k < 3; ++k) drawHwButton (g, tbBtnRect (k), tbN[k], curTb == k, false, juce::Colour (0xfff59e0b), 10.5f);
+
+        // Pantalla LED roja vintage
+        g.setColour (juce::Colour (0xff050607)); g.fillRoundedRectangle (sc, 5.f);
+        g.setColour (juce::Colour (0xff260909)); g.drawRoundedRectangle (sc.reduced (1.5f), 4.f, 1.f);
+        g.setColour (juce::Colours::black);      g.drawRoundedRectangle (sc, 5.f, 1.8f);
+        {
+            const int md = uMode (u);
+            const auto redMain = juce::Colour (0xffff382c);
+            const auto redSoft = juce::Colour (0xffc92a22);
+            // Etiquetas L / R en esquinas superiores (en DUAL L/R resaltan el lado que se edita)
+            g.setFont (font (10.5f, true));
+            g.setColour (md == 2 ? (editSide == 0 ? redMain : redSoft.withAlpha (0.45f)) : redSoft.withAlpha (0.75f));
+            g.drawText ("L", sc.reduced (7.f, 5.f), juce::Justification::topLeft);
+            g.setColour (md == 2 ? (editSide == 1 ? redMain : redSoft.withAlpha (0.45f)) : redSoft.withAlpha (0.75f));
+            g.drawText ("R", sc.reduced (7.f, 5.f), juce::Justification::topRight);
+
+            auto fmtTime = [&] (int side) -> juce::String
+            {
+                if (curTb == 2) return juce::String (juce::roundToInt (uval (u, side ? "msR" : "msL"))) + " ms";
+                return ac::divs()[(size_t) juce::jlimit (0, 16, juce::roundToInt (uval (u, side ? "dR" : "dL")))].name;
+            };
+            const double msL = unitMs (u, 0), msR = unitMs (u, 1);
+
+            if (md == 2)
+            {
+                // DUAL L/R: dos tiempos visibles lado a lado, clic en L o R elige cuál edita DELAY
+                const auto lBox = sc.withWidth (sc.getWidth() * 0.5f).reduced (4.f, 18.f);
+                const auto rBox = sc.withLeft (sc.getCentreX()).reduced (4.f, 18.f);
+                g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jlimit (16.f, 22.f, sc.getHeight() * 0.24f), juce::Font::bold)));
+                g.setColour (editSide == 0 ? redMain : redSoft.withAlpha (0.65f));
+                g.drawFittedText (fmtTime (0), lBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                g.setColour (editSide == 1 ? redMain : redSoft.withAlpha (0.65f));
+                g.drawFittedText (fmtTime (1), rBox.toNearestInt(), juce::Justification::centred, 1, 0.75f);
+                // Línea guía bajo el lado activo
+                const auto actB = editSide == 0 ? lBox : rBox;
+                g.setColour (redMain.withAlpha (0.75f));
+                g.fillRect (actB.getX() + 8.f, actB.getBottom() - 2.f, actB.getWidth() - 16.f, 1.5f);
+                g.setFont (font (10.f, true)); g.setColour (redSoft);
+                g.drawText (msS (msL), sc.reduced (7.f, 5.f), juce::Justification::bottomLeft);
+                g.drawText (msS (msR), sc.reduced (7.f, 5.f), juce::Justification::bottomRight);
+            }
+            else
+            {
+                // STEREO / PING PONG: lectura principal grande centrada
+                const juce::String bigTxt = fmtTime (0);
+                g.setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), juce::jlimit (22.f, 32.f, sc.getHeight() * 0.34f), juce::Font::bold)));
+                g.setColour (redMain.withAlpha (0.20f));
+                g.drawFittedText (bigTxt, sc.reduced (8.f, 16.f).translated (0.f, 1.f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
+                g.setColour (redMain);
+                g.drawFittedText (bigTxt, sc.reduced (8.f, 16.f).toNearestInt(), juce::Justification::centred, 1, 0.8f);
+                g.setFont (font (10.5f, true)); g.setColour (redSoft);
+                g.drawText (msS (msL), sc.reduced (8.f, 5.f), juce::Justification::bottomLeft);
+                g.drawText (curTb == 2 ? "FREE" : (curTb == 0 ? "HOST" : "BPM"), sc.reduced (8.f, 5.f), juce::Justification::bottomRight);
+            }
+        }
+        drawHwButton (g, stepBtnRect (0), juce::String::fromUTF8 ("▲"), false, false, juce::Colour (0xfff59e0b), 12.f);
+        drawHwButton (g, stepBtnRect (1), juce::String::fromUTF8 ("▼"), false, false, juce::Colour (0xfff59e0b), 12.f);
+
+        // Sección MODE (sin MONO: STEREO · DUAL L/R · Ø L · PING PONG · LoFi · Ø R + ANALOG OFF|1|2|3|4)
+        const auto m0 = modeBtnRect (0), m2 = modeBtnRect (2);
+        g.setColour (ink); g.setFont (font (12.f, true));
+        g.drawText ("MODE", juce::Rectangle<float> (m0.getX(), up.getY() + 12.f, m2.getRight() - m0.getX(), 18.f), juce::Justification::centred);
+        const int curMd = uMode (u);
+        drawHwButton (g, modeBtnRect (0), "STEREO",    curMd == 0,            true, juce::Colour (0xfff59e0b), 9.5f);
+        drawHwButton (g, modeBtnRect (1), "DUAL L/R",  curMd == 2,            true, juce::Colour (0xfff59e0b), 9.5f);
+        drawHwButton (g, modeBtnRect (2), juce::String::fromUTF8 ("Ø L"), uval (u, "iL") > 0.5f, true, juce::Colour (0xfff59e0b), 10.f);
+        drawHwButton (g, modeBtnRect (3), "PING PONG", curMd == 1,            true, juce::Colour (0xfff59e0b), 9.f);
+        drawHwButton (g, modeBtnRect (4), "LoFi",      uval (u, "lo") > 0.5f, true, juce::Colour (0xfff59e0b), 10.f);
+        drawHwButton (g, modeBtnRect (5), juce::String::fromUTF8 ("Ø R"), uval (u, "iR") > 0.5f, true, juce::Colour (0xfff59e0b), 10.f);
+
+        // Selector ANALOG OFF | 1 | 2 | 3 | 4 (1 a 1 H-Delay)
+        const auto a0 = analogSegRect (0), a4 = analogSegRect (4);
+        g.setColour (ink); g.setFont (font (10.5f, true));
+        g.drawText ("ANALOG", juce::Rectangle<float> (modeBtnRect (3).getX(), a0.getY(), 54.f, a0.getHeight()), juce::Justification::centredLeft);
+        const juce::Rectangle<float> aStrip (a0.getX(), a0.getY(), a4.getRight() - a0.getX(), a0.getHeight());
+        g.setColour (juce::Colour (0xff131518)); g.fillRoundedRectangle (aStrip, 4.f);
+        g.setColour (juce::Colours::black);      g.drawRoundedRectangle (aStrip, 4.f, 1.1f);
+        const int curAn = juce::jlimit (0, 4, juce::roundToInt (uval (u, "an")));
+        static const char* anLbl[5] = { "OFF", "1", "2", "3", "4" };
+        for (int k = 0; k < 5; ++k)
+        {
+            const auto seg = analogSegRect (k);
+            if (k == curAn)
+            {
+                g.setColour (juce::Colour (0xfff59e0b).withAlpha (0.28f));
+                g.fillRoundedRectangle (seg.reduced (1.5f), 3.f);
+                g.setColour (juce::Colour (0xfff59e0b).withAlpha (0.9f));
+                g.drawRoundedRectangle (seg.reduced (1.5f), 3.f, 1.f);
+            }
+            if (k > 0) { g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawVerticalLine ((int) seg.getX(), seg.getY() + 3.f, seg.getBottom() - 3.f); }
+            g.setColour (k == curAn ? juce::Colour (0xffffd67a) : juce::Colour (0xff9aa0ab));
+            g.setFont (font (10.f, true));
+            g.drawText (anLbl[k], seg, juce::Justification::centred);
+        }
+
+        // Etiquetas y valores de las 4 perillas principales (DELAY · FEEDBACK · DRY/WET · OUT)
+        {
+            juce::Slider* topK[4] = { delayK.get(), fbK.get(), mixK.get(), outK.get() };
+            const char* topN[4]   = { "DELAY", "FEEDBACK", "DRY / WET", "OUT" };
+            juce::String topV[4]  = {
+                msS (unitMs (u, (uMode (u) == 2) ? editSide : 0)),
+                juce::String (juce::roundToInt (fbK->getValue())) + " %",
+                juce::String (juce::roundToInt (mixK->getValue())) + " %",
+                (outK->getValue() > 0.05 ? "+" : "") + juce::String (outK->getValue(), 1) + " dB"
+            };
             for (int k = 0; k < 4; ++k)
             {
-                g.setColour (ui::dim());
-                const auto a = r1[k]->getBounds().toFloat(), b2 = r2[k]->getBounds().toFloat();
-                g.drawText (l1[k], juce::Rectangle<float> (a.getCentreX() - 34, a.getBottom() + 1, 68, 13), juce::Justification::centred);
-                g.drawText (l2[k], juce::Rectangle<float> (b2.getCentreX() - 34, b2.getBottom() + 1, 68, 13), juce::Justification::centred);
+                const auto kb = topK[k]->getBounds().toFloat();
+                g.setColour (ink); g.setFont (font (11.5f, true));
+                g.drawText (topN[k], juce::Rectangle<float> (kb.getCentreX() - 48.f, kb.getY() - 22.f, 96.f, 16.f), juce::Justification::centred);
+                g.setColour (inkDim); g.setFont (font (11.5f, true));
+                g.drawText (topV[k], juce::Rectangle<float> (kb.getCentreX() - 48.f, kb.getBottom() + 8.f, 96.f, 16.f), juce::Justification::centred);
             }
-            const auto fb = fbK[u]->getBounds().toFloat(), mx = mxK[u]->getBounds().toFloat();
-            g.setColour (ui::dim()); g.setFont (font (10.5f));
-            g.drawText ("FEEDBACK", juce::Rectangle<float> (fb.getCentreX() - 50, fb.getBottom() + 2, 100, 14), juce::Justification::centred);
-            g.drawText ("MIX", juce::Rectangle<float> (mx.getCentreX() - 50, mx.getBottom() + 2, 100, 14), juce::Justification::centred);
         }
-        /* barra de abajo */
-        const auto b = bar().toFloat();
-        g.setColour (juce::Colours::white.withAlpha (0.05f)); g.drawHorizontalLine ((int) b.getY(), b.getX(), b.getRight());
-        g.setColour (ui::dim()); g.setFont (font (11.5f));
-        g.drawText ("DUCKING (TOTAL)", juce::Rectangle<float> (b.getX(), b.getY() + 14, 140, 20), juce::Justification::centredLeft);
-        g.setColour (ui::text()); g.setFont (font (13, true));
-        g.drawText (juce::String (juce::roundToInt (val ("dk"))) + "%", juce::Rectangle<float> (b.getX() + 440, b.getY() + 14, 50, 20), juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (12));
-        g.drawText ("BPM " + juce::String (bpm(), 1), juce::Rectangle<float> (b.getRight() - 128, b.getY() + 14, 130, 20), juce::Justification::centredLeft);
+
+        // Medidor estéreo L/R empotrado + LED de CLIP
+        {
+            const auto cr = clipLedRect();
+            g.setColour (juce::Colour (0xff0a0b0d)); g.fillRoundedRectangle (cr.expanded (1.5f), 3.f);
+            g.setColour (clipLatch ? juce::Colour (0xffff3830) : juce::Colour (0xff4a1313));
+            g.fillRoundedRectangle (cr, 2.5f);
+            const auto mr = meterRect();
+            g.setColour (juce::Colour (0xff090a0c)); g.fillRoundedRectangle (mr, 4.f);
+            g.setColour (juce::Colours::black);      g.drawRoundedRectangle (mr, 4.f, 1.4f);
+            const int segs = 16;
+            const float pad = 4.f, bw = (mr.getWidth() - pad * 3.f) * 0.5f, sh = (mr.getHeight() - pad * 2.f) / (float) segs;
+            const float pks[2] = { meterL, meterR };
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float db = juce::Decibels::gainToDecibels (pks[ch], -60.f);
+                const float norm = juce::jlimit (0.f, 1.f, (db + 48.f) / 48.f);
+                const float cx = mr.getX() + pad + (float) ch * (bw + pad);
+                for (int s = 0; s < segs; ++s)
+                {
+                    const float frac = (float) (s + 1) / (float) segs;
+                    const bool lit = norm >= frac - 0.03f;
+                    const juce::Colour sc = s >= 13 ? juce::Colour (0xffef4444) : (s >= 10 ? juce::Colour (0xfffacc15) : juce::Colour (0xff22c55e));
+                    const float sy = mr.getBottom() - pad - (float) (s + 1) * sh;
+                    g.setColour (lit ? sc : sc.darker (2.8f).withAlpha (0.45f));
+                    g.fillRoundedRectangle (cx, sy + 1.f, bw, sh - 2.2f, 1.f);
+                }
+            }
+            g.setColour (inkDim); g.setFont (font (10.f, true));
+            g.drawText ("L   R", juce::Rectangle<float> (mr.getX() - 4.f, mr.getBottom() + 4.f, mr.getWidth() + 8.f, 14.f), juce::Justification::centred);
+        }
+
+        // 5) PANEL INFERIOR ANODIZADO (4 bloques FX con LED ON/OFF independiente)
+        const auto lo = lowerPlate();
+        drawMattePlate (g, lo, u);
+
+        const char* fxTitles[4] = { "MODULATION", "FILTERS", "BLUR", "AUTO PAN" };
+        const juce::Colour fxCols[4] = { juce::Colour (0xffa855f7), juce::Colour (0xff38bdf8), juce::Colour (0xffe5e7eb), juce::Colour (0xfff59e0b) };
+        const char* fxOnId[4] = { "mdOn", "flOn", "blOn", "pnOn" };
+        for (int k = 0; k < 4; ++k)
+        {
+            const auto sr = fxSecRect (k);
+            if (k > 0) { g.setColour (divCol); g.drawVerticalLine ((int) sr.getX(), lo.getY() + 12.f, lo.getBottom() - 12.f); }
+            const bool fOn = uval (u, fxOnId[k]) > 0.5f;
+            const auto lr = fxLedRect (k);
+            drawSquareLed (g, lr, fxCols[k], fOn);
+            g.setColour (ink.withAlpha (fOn ? 1.f : 0.45f)); g.setFont (font (12.f, true));
+            g.drawText (fxTitles[k], juce::Rectangle<float> (lr.getRight() + 9.f, lr.getY() - 2.f, sr.getWidth() - 40.f, 19.f), juce::Justification::centredLeft);
+        }
+
+        // Botones LINK (en FILTERS) y SYNC (en AUTO PAN)
+        drawHwButton (g, linkBtnRect(),    "LINK", uval (u, "flk") > 0.5f, false, juce::Colour (0xfff59e0b), 10.5f);
+        drawHwButton (g, panSyncBtnRect(), "SYNC", uval (u, "ps")  > 0.5f, false, juce::Colour (0xfff59e0b), 10.5f);
+
+        // Etiquetas y valores de las 7 perillas FX inferiores
+        auto drawFxLbl = [&] (juce::Slider* sl, const char* name, const juce::String& valStr)
+        {
+            const auto kb = sl->getBounds().toFloat();
+            g.setColour (ink); g.setFont (font (10.5f, true));
+            g.drawText (name, juce::Rectangle<float> (kb.getCentreX() - 44.f, kb.getBottom() + 4.f, 88.f, 14.f), juce::Justification::centred);
+            g.setColour (inkDim); g.setFont (font (10.5f, true));
+            g.drawText (valStr, juce::Rectangle<float> (kb.getCentreX() - 44.f, kb.getBottom() + 18.f, 88.f, 14.f), juce::Justification::centred);
+        };
+        const bool pSync = uval (u, "ps") > 0.5f;
+        const juce::String panRateStr = pSync
+            ? juce::String (ac::divs()[(size_t) juce::jlimit (0, 16, juce::roundToInt (panRateK->getValue()))].name)
+            : (juce::String (panRateK->getValue(), 2) + " Hz");
+
+        drawFxLbl (modDepK.get(),  "DEPTH",    modDepK->getValue() < 0.5 ? "OFF" : juce::String (juce::roundToInt (modDepK->getValue())) + " %");
+        drawFxLbl (modRateK.get(), "RATE",     juce::String (modRateK->getValue(), 2) + " Hz");
+        drawFxLbl (hpK.get(),      "HI PASS",  hpK->getValue() <= 20.5 ? "OFF" : hzS (hpK->getValue()) + " Hz");
+        drawFxLbl (lpK.get(),      "LO PASS",  lpK->getValue() >= 19900 ? "OFF" : hzS (lpK->getValue()) + " Hz");
+        drawFxLbl (blurK.get(),    "DISTANCE", blurK->getValue() < 0.5 ? "OFF" : juce::String (juce::roundToInt (blurK->getValue())) + " %");
+        drawFxLbl (panAmtK.get(),  "AMOUNT",   panAmtK->getValue() < 0.5 ? "OFF" : juce::String (juce::roundToInt (panAmtK->getValue())) + " %");
+        drawFxLbl (panRateK.get(), "RATE",     panRateStr);
+
+        // 6) BARRA INFERIOR GLOBAL (DUCKING TOTAL · PARALLEL|SERIAL · SYNC DAW · BPM)
+        const auto bb = botBar();
+        g.setColour (juce::Colour (0xff0c0d10)); g.fillRoundedRectangle (bb, 6.f);
+        g.setColour (juce::Colours::white.withAlpha (0.08f)); g.drawRoundedRectangle (bb, 6.f, 1.f);
+
+        g.setColour (juce::Colour (0xffe2e6ee)); g.setFont (font (12.f, true));
+        g.drawText ("DUCKING (TOTAL)", juce::Rectangle<float> (bb.getX() + 14.f, bb.getY(), 132.f, bb.getHeight()), juce::Justification::centredLeft);
+        drawSquareLed (g, duckLedRect(), juce::Colour (0xfff59e0b), val ("dkOn") > 0.5f);
+        g.setColour (juce::Colour (0xfff2f4f8)); g.setFont (font (12.5f, true));
+        g.drawText (juce::String (juce::roundToInt (dkS.getValue())) + " %",
+                    juce::Rectangle<float> ((float) dkS.getRight() + 8.f, bb.getY(), 54.f, bb.getHeight()), juce::Justification::centredLeft);
+
+        // Switch PARALLEL | SERIAL
+        const bool ser = val ("ser") > 0.5f;
+        const auto rs0 = routeSegRect (0), rs1 = routeSegRect (1);
+        const juce::Rectangle<float> rStrip (rs0.getX(), rs0.getY(), rs1.getRight() - rs0.getX(), rs0.getHeight());
+        g.setColour (juce::Colour (0xff14161a)); g.fillRoundedRectangle (rStrip, 4.f);
+        g.setColour (juce::Colours::white.withAlpha (0.14f)); g.drawRoundedRectangle (rStrip, 4.f, 1.f);
+        for (int k = 0; k < 2; ++k)
+        {
+            const auto seg = routeSegRect (k);
+            const bool active = (k == 0 && ! ser) || (k == 1 && ser);
+            if (active) { g.setColour (juce::Colour (0xfff59e0b).withAlpha (0.24f)); g.fillRoundedRectangle (seg.reduced (1.5f), 3.f); }
+            g.setColour (active ? juce::Colour (0xffffd67a) : juce::Colour (0xff8a909d));
+            g.setFont (font (10.f, true));
+            g.drawText (k == 0 ? "PARALLEL" : "SERIAL", seg, juce::Justification::centred);
+        }
+
+        // Botón SYNC DAW + lectura BPM
+        const bool syncDaw = val ("tbase") > 0.5f;
+        drawHwButton (g, syncDawRect(), "SYNC DAW", syncDaw, false, juce::Colour (0xff2aa8f5), 11.f);
+        g.setColour (juce::Colours::white.withAlpha (0.20f));
+        g.drawVerticalLine ((int) syncDawRect().getRight() + 12, bb.getY() + 10.f, bb.getBottom() - 10.f);
+        const double shownBpm = syncDaw ? proc.hostBpm.load() : (double) val ("bpm");
+        g.setColour (juce::Colours::white); g.setFont (font (13.5f, true));
+        g.drawText (juce::String (shownBpm, 1) + " BPM",
+                    juce::Rectangle<float> (syncDawRect().getRight() + 20.f, bb.getY(), 86.f, bb.getHeight()), juce::Justification::centredLeft);
     }
 
-    std::unique_ptr<PowerButton> pw[3]; std::unique_ptr<BA> pwA[3];
-    juce::Slider *fbK[3] {}, *mxK[3] {}, *anK[3] {}, *hpK[3] {}, *lpK[3] {}, *dkK[3] {}, *mdK[3] {}, *mrK[3] {}, *pdK[3] {}, *prK[3] {};
-    juce::Button *loB[3] {}, *ilB[3] {}, *irB[3] {}, *syncB = nullptr;
-    juce::OwnedArray<juce::TextButton> arrows, modeB, routeB;
-    juce::Slider *wetK = nullptr, *outK = nullptr;
-    std::unique_ptr<PowerButton> dkPw; std::unique_ptr<BA> dkA;
+    // ---------------- Interacción con ratón (clics en pestañas, LEDs, botones, pantalla DUAL L/R, clip LED)
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const auto pos = e.position;
+        if (! rackBox().contains (pos)) { if (onClose) onClose(); return; }
+
+        // Pestañas superiores (clic en LED = ON/OFF directo · clic en pestaña = seleccionar)
+        for (int k = 0; k < 3; ++k)
+        {
+            if (tabLedRect (k).expanded (5.f).contains (pos))
+            {
+                uset (k, "on", uOn (k) ? 0.f : 1.f);
+                repaint(); return;
+            }
+            if (tabRect (k).contains (pos))
+            {
+                if (activeTab != k)
+                {
+                    activeTab = k;
+                    begin ("tab"); setVal ("tab", (float) k); end ("tab");
+                    rebindUnit();
+                }
+                return;
+            }
+        }
+
+        const int u = activeTab;
+
+        // TAP
+        if (tapBtnRect().contains (pos)) { tapNow(); return; }
+
+        // HOST / BPM / MS
+        for (int k = 0; k < 3; ++k)
+            if (tbBtnRect (k).contains (pos)) { uset (u, "tb", (float) k); rebindDelayKnob(); repaint(); return; }
+
+        // Pantalla LED: en DUAL L/R clic izquierda/derecha elige el lado que edita DELAY y flechas
+        if (ledScreenRect().contains (pos) && uMode (u) == 2)
+        {
+            editSide = (pos.x < ledScreenRect().getCentreX()) ? 0 : 1;
+            rebindDelayKnob(); repaint(); return;
+        }
+
+        // Flechas ▲ / ▼
+        if (stepBtnRect (0).contains (pos)) { stepDelay (+1, e.mods.isShiftDown()); return; }
+        if (stepBtnRect (1).contains (pos)) { stepDelay (-1, e.mods.isShiftDown()); return; }
+
+        // MODE 2x3: STEREO(0), DUAL L/R(1), ØL(2), PING PONG(3), LoFi(4), ØR(5)
+        if (modeBtnRect (0).contains (pos)) { uset (u, "mode", 0.f); editSide = 0; rebindDelayKnob(); repaint(); return; }
+        if (modeBtnRect (1).contains (pos)) { uset (u, "mode", 2.f); rebindDelayKnob(); repaint(); return; }
+        if (modeBtnRect (2).contains (pos)) { uset (u, "iL", uval (u, "iL") > 0.5f ? 0.f : 1.f); repaint(); return; }
+        if (modeBtnRect (3).contains (pos)) { uset (u, "mode", 1.f); editSide = 0; rebindDelayKnob(); repaint(); return; }
+        if (modeBtnRect (4).contains (pos)) { uset (u, "lo", uval (u, "lo") > 0.5f ? 0.f : 1.f); repaint(); return; }
+        if (modeBtnRect (5).contains (pos)) { uset (u, "iR", uval (u, "iR") > 0.5f ? 0.f : 1.f); repaint(); return; }
+
+        // ANALOG OFF | 1 | 2 | 3 | 4
+        for (int k = 0; k < 5; ++k)
+            if (analogSegRect (k).contains (pos)) { uset (u, "an", (float) k); repaint(); return; }
+
+        // LED Clip (limpia el clip al hacer clic)
+        if (clipLedRect().expanded (6.f).contains (pos) || meterRect().contains (pos)) { clipLatch = false; repaint(); return; }
+
+        // LEDs ON/OFF de los 4 bloques FX
+        static const char* fxOnId[4] = { "mdOn", "flOn", "blOn", "pnOn" };
+        for (int k = 0; k < 4; ++k)
+            if (fxLedRect (k).expanded (6.f).contains (pos)) { uset (u, fxOnId[k], uval (u, fxOnId[k]) > 0.5f ? 0.f : 1.f); repaint(); return; }
+
+        // FILTERS LINK y AUTO PAN SYNC
+        if (linkBtnRect().contains (pos))    { uset (u, "flk", uval (u, "flk") > 0.5f ? 0.f : 1.f); repaint(); return; }
+        if (panSyncBtnRect().contains (pos)) { uset (u, "ps",  uval (u, "ps")  > 0.5f ? 0.f : 1.f); rebindPanRateKnob(); repaint(); return; }
+
+        // Barra inferior: DUCKING LED, PARALLEL/SERIAL, SYNC DAW
+        if (duckLedRect().expanded (6.f).contains (pos)) { begin ("dkOn"); setVal ("dkOn", val ("dkOn") > 0.5f ? 0.f : 1.f); end ("dkOn"); repaint(); return; }
+        if (routeSegRect (0).contains (pos)) { begin ("ser"); setVal ("ser", 0.f); end ("ser"); repaint(); return; }
+        if (routeSegRect (1).contains (pos)) { begin ("ser"); setVal ("ser", 1.f); end ("ser"); repaint(); return; }
+        if (syncDawRect().contains (pos))    { begin ("tbase"); setVal ("tbase", val ("tbase") > 0.5f ? 0.f : 1.f); end ("tbase"); repaint(); return; }
+    }
+
+    void tickAdv() override
+    {
+        // Sincroniza si algún parámetro se movió desde automatización o tarjeta
+        const int u = activeTab;
+        const bool pSync = uval (u, "ps") > 0.5f;
+        if (pSync != boundPanSync) rebindPanRateKnob();
+        const int curTb = uTb (u);
+        const int wantSide = (uMode (u) == 2) ? editSide : 0;
+        if (curTb != boundTb || wantSide != boundSide || u != boundTab) rebindDelayKnob();
+
+        // Medidor L/R vivo
+        const float pL = proc.acdPkL[inst].exchange (0.f);
+        const float pR = proc.acdPkR[inst].exchange (0.f);
+        meterL = std::max (pL, meterL * 0.84f);
+        meterR = std::max (pR, meterR * 0.84f);
+        if (pL >= 0.99f || pR >= 0.99f) clipLatch = true;
+        if (tapFlash > 0.f) tapFlash = std::max (0.f, tapFlash - 0.12f);
+        repaint (meterRect().expanded (10.f, 24.f).toNearestInt());
+        if (tapFlash > 0.f) repaint (tapBtnRect().expanded (4.f).toNearestInt());
+    }
+
+    std::unique_ptr<juce::Slider> delayK, fbK, mixK, outK;
+    std::unique_ptr<juce::Slider> modDepK, modRateK, hpK, lpK, blurK, panAmtK, panRateK;
+    std::unique_ptr<SA> delayA, fbA, mixA, outA;
+    std::unique_ptr<SA> modDepA, modRateA, hpA, lpA, blurA, panAmtA, panRateA;
     juce::Slider dkS; std::unique_ptr<SA> dkSA;
+
+    int activeTab = 0, editSide = 0;
+    int boundTab = -1, boundTb = -1, boundSide = -1;
+    bool boundPanSync = true, linking = false, clipLatch = false;
+    float lastHp = 180.f, lastLp = 6400.f, meterL = 0.f, meterR = 0.f, tapFlash = 0.f;
+    std::vector<double> taps;
 };
 
 // ================================================================ ECHOLOGY · 3 DELAY (línea de tiempo + tres motores)
