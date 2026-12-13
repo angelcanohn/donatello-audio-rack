@@ -27,28 +27,47 @@ for b in "$OUT"/*.vst3 "$OUT"/*.component "$OUT"/*.app; do
   codesign --verify --strict --verbose=2 "$b"
 done
 
-# 3) instalador: VST3 y AU a las carpetas de plugins del sistema
-ROOT="$RUNNER_TEMP/pkgroot"; rm -rf "$ROOT"; mkdir -p "$ROOT/vst3" "$ROOT/au"
-cp -R "$OUT"/*.vst3 "$ROOT/vst3/"; cp -R "$OUT"/*.component "$ROOT/au/"
-pkgbuild --root "$ROOT/vst3" --install-location "/Library/Audio/Plug-Ins/VST3" --identifier com.donatello.audiorack.vst3 --version "$VERSION" "$RUNNER_TEMP/vst3.pkg"
-pkgbuild --root "$ROOT/au" --install-location "/Library/Audio/Plug-Ins/Components" --identifier com.donatello.audiorack.au --version "$VERSION" "$RUNNER_TEMP/au.pkg"
-cat > "$RUNNER_TEMP/dist.xml" <<XML
+# 3) un instalador por producto: cada uno lleva su VST3 y su AU
+#    (el rack y AC Delay son dos productos distintos, no se mezclan en el mismo .pkg)
+hacer_pkg () {
+  local PROD="$1" IDBASE="$2"
+  local VST="$OUT/$PROD.vst3" AU="$OUT/$PROD.component"
+  if [ ! -e "$VST" ] && [ ! -e "$AU" ]; then echo "No esta $PROD en $OUT: se omite."; return 0; fi
+  local ROOT="$RUNNER_TEMP/pkgroot-$IDBASE"; rm -rf "$ROOT"; mkdir -p "$ROOT/vst3" "$ROOT/au"
+  local LINEAS="" CHOICES="" REFS=""
+  if [ -e "$VST" ]; then
+    cp -R "$VST" "$ROOT/vst3/"
+    pkgbuild --root "$ROOT/vst3" --install-location "/Library/Audio/Plug-Ins/VST3" --identifier "$IDBASE.vst3" --version "$VERSION" "$RUNNER_TEMP/$IDBASE-vst3.pkg"
+    LINEAS="$LINEAS<line choice=\"vst3\"/>"
+    CHOICES="$CHOICES<choice id=\"vst3\" title=\"VST3\"><pkg-ref id=\"$IDBASE.vst3\"/></choice>"
+    REFS="$REFS<pkg-ref id=\"$IDBASE.vst3\">$IDBASE-vst3.pkg</pkg-ref>"
+  fi
+  if [ -e "$AU" ]; then
+    cp -R "$AU" "$ROOT/au/"
+    pkgbuild --root "$ROOT/au" --install-location "/Library/Audio/Plug-Ins/Components" --identifier "$IDBASE.au" --version "$VERSION" "$RUNNER_TEMP/$IDBASE-au.pkg"
+    LINEAS="$LINEAS<line choice=\"au\"/>"
+    CHOICES="$CHOICES<choice id=\"au\" title=\"Audio Unit (AU)\"><pkg-ref id=\"$IDBASE.au\"/></choice>"
+    REFS="$REFS<pkg-ref id=\"$IDBASE.au\">$IDBASE-au.pkg</pkg-ref>"
+  fi
+  cat > "$RUNNER_TEMP/dist-$IDBASE.xml" <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-  <title>Donatello Audio Rack</title>
+  <title>$PROD</title>
   <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
-  <choices-outline><line choice="vst3"/><line choice="au"/></choices-outline>
-  <choice id="vst3" title="VST3"><pkg-ref id="com.donatello.audiorack.vst3"/></choice>
-  <choice id="au" title="Audio Unit (AU)"><pkg-ref id="com.donatello.audiorack.au"/></choice>
-  <pkg-ref id="com.donatello.audiorack.vst3">vst3.pkg</pkg-ref>
-  <pkg-ref id="com.donatello.audiorack.au">au.pkg</pkg-ref>
+  <choices-outline>$LINEAS</choices-outline>
+  $CHOICES
+  $REFS
 </installer-gui-script>
 XML
-mkdir -p installer
-productbuild --distribution "$RUNNER_TEMP/dist.xml" --package-path "$RUNNER_TEMP" --sign "$INST_ID" "installer/Donatello Audio Rack.pkg"
+  mkdir -p installer
+  local PKG="installer/$PROD $VERSION.pkg"
+  productbuild --distribution "$RUNNER_TEMP/dist-$IDBASE.xml" --package-path "$RUNNER_TEMP" --sign "$INST_ID" "$PKG"
+  # 4) notarizar con Apple y grapar el ticket
+  xcrun notarytool submit "$PKG" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
+  xcrun stapler staple "$PKG"
+  spctl --assess --type install --verbose "$PKG"
+  echo "Instalador firmado y notarizado: $PKG"
+}
 
-# 4) notarizar con Apple y grapar el ticket
-xcrun notarytool submit "installer/Donatello Audio Rack.pkg" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
-xcrun stapler staple "installer/Donatello Audio Rack.pkg"
-spctl --assess --type install --verbose "installer/Donatello Audio Rack.pkg"
-echo "Instalador firmado y notarizado: installer/Donatello Audio Rack.pkg"
+hacer_pkg "Donatello Audio Rack" "com.donatello.audiorack"
+hacer_pkg "AC Delay"             "com.donatello.acdelay"

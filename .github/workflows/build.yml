@@ -11,8 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Pruebas del motor de audio
+      - name: Pruebas del motor del rack
         run: g++ -std=c++17 -O2 -o dsp_tests tests/dsp_tests.cpp && ./dsp_tests
+      - name: Pruebas del motor de AC Delay
+        run: g++ -std=c++17 -O2 -ISource/dsp -IACDelay/Source/dsp -o ac_tests ACDelay/tests/ac_tests.cpp && ./ac_tests
 
   build:
     needs: tests
@@ -33,13 +35,15 @@ jobs:
       - name: Configurar (Windows)
         if: matrix.name == 'windows'
         run: cmake -B build -A x64
-      - name: Compilar
+      - name: Compilar el rack
         run: cmake --build build --config Release --target DonatelloAudioRack_All --parallel 4
+      - name: Compilar AC Delay
+        run: cmake --build build --config Release --target ACDelay_All --parallel 4
       - name: Reunir plugins
         shell: bash
         run: |
           mkdir -p out
-          find build -path "*Release*" \( -name "*.vst3" -o -name "*.component" -o -name "*.app" -o -name "Donatello Audio Rack.exe" \) -maxdepth 6 -prune -exec cp -R {} out/ \;
+          find build -path "*Release*" \( -name "*.vst3" -o -name "*.component" -o -name "*.app" -o -name "Donatello Audio Rack.exe" -o -name "AC Delay.exe" \) -maxdepth 6 -prune -exec cp -R {} out/ \;
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
@@ -52,6 +56,8 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
           & $iscc "/DAppVer=0.1.${{ github.run_number }}" installer\windows.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $iscc "/DAppVer=0.1.${{ github.run_number }}" installer\acdelay.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-ChildItem installer\Output
       - name: Subir instalador de Windows
@@ -67,7 +73,7 @@ jobs:
           mkdir -p /tmp/dist && cp installer/Output/*.exe /tmp/dist/
           cd /tmp/dist && git init -q && git checkout -q -b dist
           git config user.name "github-actions" && git config user.email "actions@github.com"
-          git add -A && git commit -qm "Donatello Audio Rack Setup.exe (build ${{ github.run_number }})"
+          git add -A && git commit -qm "Instaladores de Windows (build ${{ github.run_number }})"
           git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" dist
       - name: Firmar, empaquetar y notarizar (Mac, solo si están los certificados de Apple)
         if: matrix.name == 'mac'
