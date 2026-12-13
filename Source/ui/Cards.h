@@ -103,7 +103,7 @@ public:
             addAndMakeVisible (outF); outF.getProperties().set ("big", true); outF.setColour (juce::Slider::trackColourId, col); outF.setSliderStyle (juce::Slider::LinearHorizontal); outF.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
             outAtt = std::make_unique<SA> (proc.apvts, pid (s.type, s.inst, "out"), outF); { auto* qo = proc.param (s.type, s.inst, "out"); outF.setDoubleClickReturnValue (true, qo->convertFrom0to1 (qo->getDefaultValue())); } outF.onValueChange = [this] { repaint (outArea()); };
         }
-        if (I.type == Type::Triple || I.type == Type::Echo || I.type == Type::Dual || I.type == Type::Silk)
+        if (I.type == Type::Triple || I.type == Type::Echo || I.type == Type::Delay || I.type == Type::Dual || I.type == Type::Silk)
         { advB = std::make_unique<AdvButton> (col); addAndMakeVisible (*advB); advB->onClick = [this] { if (auto* h = findParentComponentOfClass<OverlayHost>()) h->openAdvanced (slot.type, slot.inst); }; }
         setWantsKeyboardFocus (false);
     }
@@ -152,7 +152,7 @@ public:
             case Type::Silk:     return { { w - 58, 158, 52, 52 } };
             case Type::Quad:     return { { 10, 332, 132, 100 }, { w - 182, 26, 64, 64 } };
             case Type::Triple:   return { { 12, 50, 42, 42 } };
-            case Type::Echo:     return { { w - 64, 44, 54, 54 } };
+            case Type::Echo: case Type::Delay: return { { w - 64, 44, 54, 54 } };
             case Type::Sweet:    return { { w - 66, 222, 56, 56 } };
             case Type::Output:   return { { w - 62, 334, 48, 48 } };
             case Type::HardTune: return { { w - 76, 46, 50, 50 } };
@@ -176,7 +176,7 @@ public:
             case Type::Silk:     return sk == 1 ? V { "maneki" } : sk == 2 ? V { "bolt2" } : V { "skulls" };
             case Type::Quad:     return sk == 1 ? V { "graycat", "maneki" } : sk == 2 ? V { "skullhp", "skullcrown" } : V { "helmet", "skulls" };
             case Type::Triple:   return sk == 1 ? V { "bunny" } : sk == 2 ? V { "star" } : V { "skulls" };
-            case Type::Echo:     return sk == 1 ? V { "panda" } : sk == 2 ? V { "crown" } : V { "helmet" };
+            case Type::Echo: case Type::Delay: return sk == 1 ? V { "panda" } : sk == 2 ? V { "crown" } : V { "helmet" };
             case Type::Sweet:    return sk == 1 ? V { "redpanda" } : sk == 2 ? V { "tiger" } : V { "panther" };
             case Type::Output:   return sk == 1 ? V { "cat" } : sk == 2 ? V { "bolt" } : V { "skulls" };
             case Type::HardTune: return sk == 1 ? V { "bunny" } : sk == 2 ? V { "skullhp" } : V { "helmet" };
@@ -746,6 +746,104 @@ private:
             auto* b = proc.param (slot.type, slot.inst, "bpm"); b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv)); sync.setToggleState (false, juce::sendNotification); }
     }
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt; juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt; std::vector<double> taps; double shown = 0; juce::Slider* cutK[2] {};
+};
+
+
+// ---------------------------------------------------------------- DELAY (H-Delay, 3 unidades)
+class DelayCard : public ModuleCard
+{
+public:
+    // Las tres unidades a la vista: MIX, division y en que modo esta cada una. El resto, en el avanzado.
+    DelayCard (DonatelloRackProcessor& p, Slot s, int pos) : ModuleCard (p, s, pos)
+    {
+        static const char* mixId[3] = { "a_mx", "b_mx", "c_mx" };
+        static const char* divId[3] = { "a_dL", "b_dL", "c_dL" };
+        for (int u = 0; u < 3; ++u)
+        {
+            knob (knobs, atts, mixId[u], unitCol (u), pctFmt);
+            auto* c = combos.add (new juce::ComboBox()); addAndMakeVisible (c);
+            c->addItemList (echoTimes (10), 1);
+            cAtt.add (new CA (proc.apvts, pid (s.type, s.inst, divId[u]), *c));
+        }
+        tap.setButtonText ("TAP TEMPO"); addAndMakeVisible (tap);
+        tap.setColour (juce::TextButton::textColourOffId, col);
+        tap.setColour (juce::TextButton::buttonColourId, col.withAlpha (0.08f));
+        tap.getProperties().set ("col", (juce::int64) col.getARGB());
+        tap.onClick = [this] { tapNow(); };
+        sync.setButtonText ("SYNC"); sync.setClickingTogglesState (true); addAndMakeVisible (sync);
+        syncAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "tbase"), sync);
+        sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.25f));
+        sync.setColour (juce::TextButton::textColourOnId, col);
+        sync.onStateChange = [this] { repaint(); };
+        knobs[0]->setTooltip (juce::String::fromUTF8 ("Unit A: how much of this delay you hear"));
+        knobs[1]->setTooltip (juce::String::fromUTF8 ("Unit B: how much of this delay you hear"));
+        knobs[2]->setTooltip (juce::String::fromUTF8 ("Unit C: how much of this delay you hear"));
+        tap.setTooltip (juce::String::fromUTF8 ("TAP: tap the beat. It snaps to the nearest BPM, not to the nearest millisecond"));
+    }
+    void layout() override
+    {
+        const int w = (getWidth() - 20) / 3;
+        for (int i = 0; i < 3; ++i)
+        {
+            knobs[i]->setBounds (10 + i * w + w / 2 - 54, 120, 108, 108);
+            combos[i]->setBounds (10 + i * w + 8, 272, w - 16, 30);
+        }
+        tap.setBounds (24, 404, 130, 38);
+        sync.setBounds (getWidth() - 72, 410, 56, 26);
+    }
+    double bpm() const
+    {
+        return sync.getToggleState() ? proc.hostBpm.load()
+             : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue());
+    }
+    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (170, 398, 150, 50); } }
+    void paint (juce::Graphics& g) override
+    {
+        ModuleCard::paint (g);
+        const int w = (getWidth() - 20) / 3;
+        static const char* nm[3] = { "A", "B", "C" };
+        static const char* onId[3]  = { "a_on", "b_on", "c_on" };
+        static const char* mdId[3]  = { "a_mode", "b_mode", "c_mode" };
+        static const char* modeNm[3] = { "MONO", "PING PONG", "DUAL" };
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool uOn = proc.param (slot.type, slot.inst, onId[i])->getValue() > 0.5f;
+            const int md = juce::jlimit (0, 2, (int) std::lround (proc.param (slot.type, slot.inst, mdId[i])->convertFrom0to1 (proc.param (slot.type, slot.inst, mdId[i])->getValue())));
+            const juce::Rectangle<int> r (10 + i * w, 238, w, 22);
+            g.setColour (uOn ? unitCol (i) : ui::dim().withAlpha (0.45f));
+            g.setFont (font (15, true)); g.drawText (nm[i], r, juce::Justification::centred);
+            g.setColour (uOn ? ui::text().withAlpha (0.65f) : ui::dim().withAlpha (0.35f));
+            g.setFont (font (10.5f)); g.drawText (modeNm[md], r.translated (0, 17), juce::Justification::centred);
+        }
+        g.setColour (juce::Colours::white.withAlpha (0.1f));
+        g.drawHorizontalLine (330, 24, (float) getWidth() - 24);
+        g.drawHorizontalLine (394, 24, (float) getWidth() - 24);
+        g.drawVerticalLine (168, 406, 440);
+        g.setColour (ui::text()); g.setFont (font (26, true));
+        g.drawText (juce::String (shown, 1), 182, 404, 90, 38, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (13, true));
+        g.drawText (sync.getToggleState() ? "HOST" : "BPM", 262, 410, 60, 30, juce::Justification::centredLeft);
+        g.setColour (ui::dim().withAlpha (0.8f)); g.setFont (font (10.5f));
+        g.drawText (juce::String::fromUTF8 ("snaps to the nearest BPM"), 24, 440, 260, 14, juce::Justification::centredLeft);
+    }
+private:
+    static juce::Colour unitCol (int u)
+    { static const juce::uint32 c[3] = { 0xff49c3d6, 0xffc06ce6, 0xffffb21e }; return juce::Colour (c[u]); }
+    void tapNow()
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        if (! taps.empty() && now - taps.back() > 2200) taps.clear();
+        taps.push_back (now); if (taps.size() > 6) taps.erase (taps.begin());
+        if (taps.size() < 2) return;
+        double sum = 0; for (size_t i = 1; i < taps.size(); ++i) sum += taps[i] - taps[i - 1];
+        const double bpmv = ac::tapToBpm (sum / (double) (taps.size() - 1) * 0.001);
+        auto* b = proc.param (slot.type, slot.inst, "bpm");
+        b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv));
+        sync.setToggleState (false, juce::sendNotification);
+    }
+    juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt;
+    juce::TextButton tap, sync; std::unique_ptr<BA> syncAtt;
+    std::vector<double> taps; double shown = 0;
 };
 
 
@@ -1711,6 +1809,7 @@ inline std::unique_ptr<ModuleCard> makeCard (DonatelloRackProcessor& p, Slot s, 
         case Type::Silk: return std::make_unique<SilkCard> (p, s, pos);
         case Type::Triple: return std::make_unique<TripleCard> (p, s, pos);
         case Type::Echo: return std::make_unique<EchoCard> (p, s, pos);
+        case Type::Delay: return std::make_unique<DelayCard> (p, s, pos);
         case Type::Preamp: return std::make_unique<PreampCard> (p, s, pos);
         case Type::PitchFix: return std::make_unique<PitchCard> (p, s, pos);
         case Type::Exciter: return std::make_unique<ExciterCard> (p, s, pos);

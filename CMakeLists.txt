@@ -31,7 +31,35 @@ target_compile_definitions(DonatelloAudioRack PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE
 target_link_libraries(DonatelloAudioRack PRIVATE DonatelloAssets juce::juce_audio_utils juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
-# pruebas del motor (sin JUCE)
+# ---------------------------------------------------------------------------
+# AC DELAY — segundo plugin. Comparte el DSP del rack (Source/dsp) y se compila
+# en el mismo CI, pero es un producto aparte, con su propio bundle y su codigo.
+juce_add_plugin(ACDelay
+    COMPANY_NAME "Donatello"
+    COMPANY_WEBSITE "https://www.angelcano.com"
+    BUNDLE_ID "com.donatello.acdelay"
+    PLUGIN_MANUFACTURER_CODE Dntl
+    PLUGIN_CODE ACdy
+    FORMATS VST3 AU Standalone
+    PRODUCT_NAME "AC Delay"
+    IS_SYNTH FALSE
+    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_OUTPUT FALSE
+    COPY_PLUGIN_AFTER_BUILD FALSE
+    VST3_CATEGORIES Fx Delay Reverb
+    AU_MAIN_TYPE kAudioUnitType_Effect)
+
+target_sources(ACDelay PRIVATE ACDelay/Source/PluginProcessor.cpp ACDelay/Source/PluginEditor.cpp)
+target_include_directories(ACDelay PRIVATE ACDelay/Source Source/dsp)
+target_compile_definitions(ACDelay PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0)
+target_link_libraries(ACDelay PRIVATE juce::juce_audio_utils juce::juce_dsp
+    PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+
+# pruebas de los motores (sin JUCE)
 enable_testing()
 add_executable(dsp_tests tests/dsp_tests.cpp)
 add_test(NAME dsp_tests COMMAND dsp_tests)
+
+add_executable(ac_tests ACDelay/tests/ac_tests.cpp)
+target_include_directories(ac_tests PRIVATE Source/dsp ACDelay/Source/dsp)
+add_test(NAME ac_tests COMMAND ac_tests)

@@ -6,6 +6,7 @@
 #include "dsp/DualComp.h"
 #include "dsp/Silk.h"
 #include "dsp/Echology.h"
+#include "dsp/AcDelay3.h"
 #include "dsp/TripleSpace.h"
 #include "dsp/AnalogDoubler.h"
 #include "dsp/InputOutput.h"
@@ -116,7 +117,8 @@ public:
     std::atomic<float> outGR { 0 }, clipL { 0 }, clipR { 0 };   // clipL/R: nivel en el clipper (antes del GAIN de OUTPUT)   // OUTPUT: reducción del clipper (dB, pico; la interfaz la consume)
     std::atomic<float> duckGR[rack::kInstances] {};   // TRIPLE SPACE: reducción actual de la reverb por DUCK (dB)
 private:
-    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances];
+    dn::SweetTrick sweet[rack::kInstances]; dn::DualComp dual[rack::kInstances]; dn::Silk silk[rack::kInstances]; dn::Echology echo[rack::kInstances]; dn::QuadBlend quad[rack::kInstances]; dn::Limiter lim[rack::kInstances]; dn::AnalogDoubler dbl[rack::kInstances]; dn::AcDelay3 acd[rack::kInstances];
+    std::atomic<float> acdTime[rack::kInstances][3][2] {};   // tiempo vivo de cada lado, para dibujar la linea de tiempo
     // want: forma de la IR pedida por el audio (DECAY + avanzados); gen sube con cada cambio y el hilo de la IR la genera
     struct Triple { dn::TripleSpaceWetEQ wet; dn::TripleSpaceDucker duck; dn::SpaceVerb verb; juce::SmoothedValue<float> gain;
                     std::atomic<bool> used { false }; };

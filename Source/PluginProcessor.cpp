@@ -117,7 +117,7 @@ void DonatelloRackProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     for (int i = 0; i < kInstances; ++i)
     {
         pre[i].prepare (sr); hx[i].prepare (sr); air[i].prepare (sr); smo[i].prepare (sr); glass[i].prepare (sr); smack[i].prepare (sr); nr[i].prepare (sr); pf[i].prepare (sr);
-        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr);
+        sweet[i].prepare (sr); dual[i].prepare (sr); quad[i].prepare (sr); lim[i].prepare (sr); dbl[i].prepare (sr); ht[i].prepare (sr); silk[i].prepare (sr); echo[i].prepare (sr); acd[i].prepare (sr, samplesPerBlock);
         triple[i].wet.prepare (sr, (int) (sr * 0.26)); triple[i].duck.prepare (sr); triple[i].verb.prepare (sr, samplesPerBlock); triple[i].gain.reset (sr, 0.03); triple[i].gain.setCurrentAndTargetValue (0);
     }
     tsBuf.setSize (2, samplesPerBlock); dryBuf.setSize (2, samplesPerBlock); duckBuf.setSize (2, samplesPerBlock);
@@ -246,6 +246,42 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
             echo[i].setGlobal (v (s.type, i, 41) > 0.5f, v (s.type, i, 43) > 0.5f, v (s.type, i, 44), v (s.type, i, 45) / 100.f);
             echo[i].setOn (on()); echo[i].setCuts (v (s.type, i, 9), v (s.type, i, 10)); for (int e = 0; e < 3; ++e) { echo[i].setAmount (e, v (s.type, i, 35 + e) > 0.5f ? v (s.type, i, 1 + e) : 0.f); echo[i].setTime (e, (float) echoSeconds (i, e, b)); }
             echo[i].process (L, R, n); break;
+        }
+        case Type::Delay:
+        {
+            /* DELAY: tres unidades del motor de AC Delay. Indices por unidad: 0 on · 1 mode · 2 iL · 3 iR
+               · 4 dL · 5 dR · 6 fb · 7 an · 8 lo · 9 hp · 10 lp · 11 md · 12 mr · 13 pd · 14 pr · 15 dk · 16 mx */
+            const bool hostBase = v (s.type, i, 51 + 4) > 0.5f;                 /* tbase: 0 BPM propio · 1 HOST */
+            const double b = hostBase ? bpm : (double) v (s.type, i, 51 + 5);
+            for (int u = 0; u < 3; ++u)
+            {
+                const int o = u * 17;
+                ac::UnitParams P;
+                P.on       = v (s.type, i, o + 0) > 0.5f;
+                P.mode     = (ac::Mode) juce::roundToInt (v (s.type, i, o + 1));
+                P.invL     = v (s.type, i, o + 2) > 0.5f;
+                P.invR     = v (s.type, i, o + 3) > 0.5f;
+                P.timeL    = (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 4)), b);
+                P.timeR    = P.mode == ac::Mode::Dual ? (float) ac::divSeconds (juce::roundToInt (v (s.type, i, o + 5)), b) : P.timeL;
+                P.feedback = v (s.type, i, o + 6);
+                P.analog   = juce::roundToInt (v (s.type, i, o + 7));
+                P.lofi     = v (s.type, i, o + 8) > 0.5f;
+                P.hpf      = v (s.type, i, o + 9);
+                P.lpf      = v (s.type, i, o + 10);
+                P.modDepth = v (s.type, i, o + 11);
+                P.modRate  = v (s.type, i, o + 12);
+                P.panDepth = v (s.type, i, o + 13);
+                P.panRate  = v (s.type, i, o + 14);
+                P.panWave  = ac::PanWave::Sine;
+                P.duck     = v (s.type, i, o + 15);
+                P.send     = 0.f;                                               /* en el rack el reverb es SPACE */
+                P.mix      = v (s.type, i, o + 16);
+                acd[i].setUnit (u, P);
+                acdTime[i][u][0] = P.timeL; acdTime[i][u][1] = P.timeR;
+            }
+            acd[i].setGlobal (v (s.type, i, 51) > 0.5f, v (s.type, i, 52) > 0.5f, v (s.type, i, 53), v (s.type, i, 54), on());
+            acd[i].process (L, R, n);
+            break;
         }
         case Type::Quad:
             quad[i].setOn (on()); quad[i].setLevels (v (s.type, i, 1), v (s.type, i, 2), v (s.type, i, 3), v (s.type, i, 4), v (s.type, i, 5)); quad[i].setDrive (v (s.type, i, 6)); quad[i].process (L, R, n);

@@ -4,7 +4,7 @@
 
 namespace rack {
 
-enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Glass, Smack, Count };
+enum class Type { Input = 0, Preamp, PitchFix, Sweet, Dual, Silk, Triple, Echo, Exciter, NoiseRed, Output, Quad, Limiter, HardTune, Doubler, SweetAir, Smooth, Glass, Smack, Delay, Count };
 constexpr int kTypes = (int) Type::Count;
 constexpr int kInstances = 4;          // copias máximas por tipo (parámetros reservados para la automatización del DAW)
 constexpr int kMaxChain = 40;
@@ -121,16 +121,47 @@ inline const std::vector<TypeInfo>& catalog()
         { Type::Smack, "smk", "SMACK", "DRUMS", 0xfff97316, 300, true, false, { { "on", "On", 0, 1, 1, 1, 1, true }, { "snare", "Drum", 0, 2, 1, 0 },   // 0 bombo · 1 redoblante · 2 toms (id «snare» por compatibilidad)
             { "punch", "Punch", 0, 100, 0.1f, 40 }, { "body", "Body", 0, 100, 0.1f, 30 }, { "crack", "Crack", 0, 100, 0.1f, 30 }, { "sustain", "Sustain", -100, 100, 0.1f, 0 },
             { "smash", "Smash", 0, 100, 0.1f, 25 }, { "tune", "Tune", -12, 12, 0.1f, 0 }, { "mix", "Mix", 0, 100, 0.1f, 100 }, { "out", "Out Gain", -18, 18, 0.01f, -6 } } },
+        // DELAY: tres unidades estilo H-Delay (tiempos L/R, ping pong, analogo, lofi, filtros, modulacion,
+        // auto pan y ducking en cada una). Mismo motor que el plugin AC Delay. 59 parametros.
+        { Type::Delay, "dl", "DELAY", "H-DELAY", 0xffff8a1f, 360, true, false, {
+            { "a_on", "A On", 0, 1, 1, 1, 1, true }, { "a_mode", "A Mode", 0, 2, 1, 0, 1, false, 11 },
+            { "a_iL", "A Phase L", 0, 1, 1, 0, 1, true }, { "a_iR", "A Phase R", 0, 1, 1, 0, 1, true },
+            { "a_dL", "A Division L", 0, 16, 1, 6, 1, false, 10 }, { "a_dR", "A Division R", 0, 16, 1, 6, 1, false, 10 },
+            { "a_fb", "A Feedback", 0, 200, 0.1f, 20, 0.4f }, { "a_an", "A Analog", 0, 4, 1, 0, 1, false, 12 },
+            { "a_lo", "A LoFi", 0, 1, 1, 0, 1, true }, { "a_hp", "A Hi Pass", 20, 20000, 1, 20, 0.25f }, { "a_lp", "A Lo Pass", 20, 20000, 1, 20000, 0.25f },
+            { "a_md", "A Mod Depth", 0, 100, 0.1f, 0 }, { "a_mr", "A Mod Rate", 0.05f, 12, 0.01f, 0.8f, 0.3f },
+            { "a_pd", "A Pan Depth", 0, 100, 0.1f, 0 }, { "a_pr", "A Pan Rate", 0.05f, 12, 0.01f, 0.5f, 0.3f },
+            { "a_dk", "A Ducking", 0, 100, 0.1f, 0 }, { "a_mx", "A Mix", 0, 100, 0.1f, 30 },
+            { "b_on", "B On", 0, 1, 1, 1, 1, true }, { "b_mode", "B Mode", 0, 2, 1, 1, 1, false, 11 },
+            { "b_iL", "B Phase L", 0, 1, 1, 0, 1, true }, { "b_iR", "B Phase R", 0, 1, 1, 0, 1, true },
+            { "b_dL", "B Division L", 0, 16, 1, 8, 1, false, 10 }, { "b_dR", "B Division R", 0, 16, 1, 8, 1, false, 10 },
+            { "b_fb", "B Feedback", 0, 200, 0.1f, 38, 0.4f }, { "b_an", "B Analog", 0, 4, 1, 0, 1, false, 12 },
+            { "b_lo", "B LoFi", 0, 1, 1, 0, 1, true }, { "b_hp", "B Hi Pass", 20, 20000, 1, 20, 0.25f }, { "b_lp", "B Lo Pass", 20, 20000, 1, 20000, 0.25f },
+            { "b_md", "B Mod Depth", 0, 100, 0.1f, 0 }, { "b_mr", "B Mod Rate", 0.05f, 12, 0.01f, 0.8f, 0.3f },
+            { "b_pd", "B Pan Depth", 0, 100, 0.1f, 0 }, { "b_pr", "B Pan Rate", 0.05f, 12, 0.01f, 0.5f, 0.3f },
+            { "b_dk", "B Ducking", 0, 100, 0.1f, 0 }, { "b_mx", "B Mix", 0, 100, 0.1f, 25 },
+            { "c_on", "C On", 0, 1, 1, 0, 1, true }, { "c_mode", "C Mode", 0, 2, 1, 2, 1, false, 11 },
+            { "c_iL", "C Phase L", 0, 1, 1, 0, 1, true }, { "c_iR", "C Phase R", 0, 1, 1, 0, 1, true },
+            { "c_dL", "C Division L", 0, 16, 1, 11, 1, false, 10 }, { "c_dR", "C Division R", 0, 16, 1, 13, 1, false, 10 },
+            { "c_fb", "C Feedback", 0, 200, 0.1f, 45, 0.4f }, { "c_an", "C Analog", 0, 4, 1, 0, 1, false, 12 },
+            { "c_lo", "C LoFi", 0, 1, 1, 0, 1, true }, { "c_hp", "C Hi Pass", 20, 20000, 1, 20, 0.25f }, { "c_lp", "C Lo Pass", 20, 20000, 1, 20000, 0.25f },
+            { "c_md", "C Mod Depth", 0, 100, 0.1f, 0 }, { "c_mr", "C Mod Rate", 0.05f, 12, 0.01f, 0.8f, 0.3f },
+            { "c_pd", "C Pan Depth", 0, 100, 0.1f, 0 }, { "c_pr", "C Pan Rate", 0.05f, 12, 0.01f, 0.5f, 0.3f },
+            { "c_dk", "C Ducking", 0, 100, 0.1f, 0 }, { "c_mx", "C Mix", 0, 100, 0.1f, 20 },
+            { "ser", "Serial", 0, 1, 1, 0, 1, true }, { "dkOn", "Total Ducking On", 0, 1, 1, 0, 1, true }, { "dk", "Total Ducking", 0, 100, 0.1f, 25 },
+            { "wet", "Delay Mix", 0, 100, 0.1f, 100 }, { "tbase", "Time Base", 0, 1, 1, 1, 1, false, -1 }, { "bpm", "Tap BPM", 40, 240, 0.1f, 120 },
+            { "tab", "Open Unit", 0, 2, 1, 0 },
+            { "out", "Out Gain", -18, 18, 0.01f, 0 } } },
     };
     return C;
 }
 inline const TypeInfo& info (Type t) { return catalog()[(size_t) t]; }
 // orden en el menú «Añadir módulo»
-inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Glass, Type::Quad, Type::Smack, Type::Silk, Type::Smooth, Type::Triple, Type::Echo, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
+inline const std::vector<Type>& pickerOrder() { static const std::vector<Type> o { Type::PitchFix, Type::HardTune, Type::Sweet, Type::Dual, Type::Glass, Type::Quad, Type::Smack, Type::Silk, Type::Smooth, Type::Triple, Type::Delay, Type::SweetAir, Type::NoiseRed, Type::Limiter, Type::Doubler }; return o; }
 
 inline const juce::StringArray& echoTimes (int engine)
 {
-    static const juce::StringArray T[10] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
+    static const juce::StringArray T[13] = { { "60 ms", "80 ms", "100 ms", "120 ms", "150 ms", "1/32", "1/16T", "1/16" },
                                            { "1/16", "1/8T", "1/8", "1/8D", "150 ms", "200 ms", "250 ms", "300 ms", "375 ms" },
                                            { "1/8D", "1/4T", "1/4", "1/4D", "1/2", "375 ms", "500 ms", "750 ms", "1 s" },
                                            { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" },
@@ -139,7 +170,10 @@ inline const juce::StringArray& echoTimes (int engine)
                                            { "Bell", "Low Shelf", "High Shelf", "Notch" },
                                            { "Soft", "Hard", "Limit" },
                                            { "4:1", "8:1", "12:1", "20:1", "ALL" },
-                                           { "Clean", "Analog", "Tape" } };
+                                           { "Clean", "Analog", "Tape" },
+                                           { "1/64T", "1/64", "1/32T", "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D", "1 Bar", "2 Bar" },
+                                           { "MONO", "PING PONG", "DUAL" },
+                                           { "OFF", "1", "2", "3", "4" } };
     return T[engine];
 }
 
