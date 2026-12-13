@@ -782,16 +782,29 @@ public:
         tap.getProperties().set ("col", (juce::int64) 0xfff5b528);
         tap.onClick = [this] { tapNow(); };
 
-        sync.setButtonText ("SYNC"); sync.setClickingTogglesState (true); addAndMakeVisible (sync);
-        syncAtt = std::make_unique<BA> (proc.apvts, pid (s.type, s.inst, "tbase"), sync);
+        sync.setButtonText ("HOST"); sync.setClickingTogglesState (false); addAndMakeVisible (sync);
         sync.setColour (juce::TextButton::buttonOnColourId, col.withAlpha (0.30f));
         sync.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-        sync.onStateChange = [this] { repaint(); };
+        sync.onClick = [this]
+        {
+            const bool toBpm = isHostMode();
+            static const char* tbIds[3] = { "a_tb", "b_tb", "c_tb" };
+            for (const char* id : tbIds)
+                if (auto* q = proc.param (slot.type, slot.inst, id))
+                {
+                    q->beginChangeGesture();
+                    q->setValueNotifyingHost (q->convertTo0to1 (toBpm ? 1.f : 0.f));
+                    q->endChangeGesture();
+                }
+            refreshSyncBtn();
+        };
+        refreshSyncBtn();
 
         knobs[0]->setTooltip ("SLAPBACK (Blue): dry/wet level");
         knobs[1]->setTooltip ("STEREO (Purple): dry/wet level");
         knobs[2]->setTooltip ("LONG (Gold): dry/wet level");
-        tap.setTooltip ("TAP: tap the beat. Snaps to the nearest musical BPM");
+        tap.setTooltip ("TAP: tap the beat (HOST snaps note division, BPM sets manual tempo)");
+        sync.setTooltip ("Switch between DAW tempo (HOST) and manual tempo (BPM)");
     }
     void layout() override
     {
@@ -799,20 +812,45 @@ public:
         for (int i = 0; i < 3; ++i)
         {
             const int x0 = 10 + i * w;
-            uPw[i]->setBounds (x0 + w / 2 - 11, 96, 22, 22);
-            knobs[i]->setBounds (x0 + w / 2 - 50, 122, 100, 100);
+            uPw[i]->setBounds (x0 + w / 2 - 10, 107, 20, 20);
+            knobs[i]->setBounds (x0 + w / 2 - 47, 130, 94, 94);
             combos[i]->setBounds (x0 + 6, 266, w - 12, 28);
         }
         openB.setBounds (20, 314, getWidth() - 40, 34);
         tap.setBounds (20, 396, 126, 36);
-        sync.setBounds (getWidth() - 72, 401, 52, 26);
+        sync.setBounds (getWidth() - 78, 401, 58, 26);
+    }
+    int activeTabIdx() const
+    {
+        if (auto* q = proc.param (slot.type, slot.inst, "tab"))
+            return juce::jlimit (0, 2, juce::roundToInt (q->convertFrom0to1 (q->getValue())));
+        return 0;
+    }
+    bool isHostMode() const
+    {
+        static const char* tbIds[3] = { "a_tb", "b_tb", "c_tb" };
+        if (auto* q = proc.param (slot.type, slot.inst, tbIds[activeTabIdx()]))
+            return juce::roundToInt (q->convertFrom0to1 (q->getValue())) != 1;
+        return true;
+    }
+    void refreshSyncBtn()
+    {
+        const bool host = isHostMode();
+        sync.setToggleState (host, juce::dontSendNotification);
+        sync.setButtonText (host ? "HOST" : "BPM");
+        repaint (150, 390, getWidth() - 160, 50);
     }
     double bpm() const
     {
-        return sync.getToggleState() ? proc.hostBpm.load()
+        return isHostMode() ? proc.hostBpm.load()
              : (double) proc.param (slot.type, slot.inst, "bpm")->convertFrom0to1 (proc.param (slot.type, slot.inst, "bpm")->getValue());
     }
-    void tick() override { if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (150, 390, 160, 50); } }
+    void tick() override
+    {
+        const bool host = isHostMode();
+        if (host != lastHost) { lastHost = host; refreshSyncBtn(); }
+        if (std::abs (bpm() - shown) > 0.05) { shown = bpm(); repaint (150, 390, 160, 50); }
+    }
     void paint (juce::Graphics& g) override
     {
         ModuleCard::paint (g);
@@ -820,17 +858,17 @@ public:
         static const char* nm[3]     = { "SLAPBACK", "STEREO", "LONG" };
         static const char* mdId[3]   = { "a_mode", "b_mode", "c_mode" };
         static const char* modeNm[3] = { "STEREO", "PING PONG", "DUAL L/R" };
-        // 3 barritas de color icónicas (azul · morado · oro)
+        // 3 barritas de color icónicas (azul · morado · oro) debajo de TRIPLE DELAY
         for (int i = 0; i < 3; ++i)
         {
             g.setColour (unitCol (i).withAlpha (uPw[i]->getToggleState() ? 0.92f : 0.25f));
-            g.fillRoundedRectangle ((float) (10 + i * w + 14), 88.f, (float) (w - 28), 3.f, 1.5f);
+            g.fillRoundedRectangle ((float) (10 + i * w + 14), 100.f, (float) (w - 28), 3.f, 1.5f);
         }
         for (int i = 0; i < 3; ++i)
         {
             const bool uOn = uPw[i]->getToggleState();
             const int md = juce::jlimit (0, 2, (int) std::lround (proc.param (slot.type, slot.inst, mdId[i])->convertFrom0to1 (proc.param (slot.type, slot.inst, mdId[i])->getValue())));
-            const juce::Rectangle<int> r (10 + i * w, 224, w, 20);
+            const juce::Rectangle<int> r (10 + i * w, 227, w, 19);
             g.setColour (uOn ? unitCol (i) : ui::dim().withAlpha (0.45f));
             g.setFont (font (12.5f, true)); g.drawText (nm[i], r, juce::Justification::centred);
             g.setColour (uOn ? ui::text().withAlpha (0.65f) : ui::dim().withAlpha (0.35f));
@@ -845,14 +883,14 @@ public:
         const int dkPct = juce::roundToInt (proc.param (slot.type, slot.inst, "dk")->convertFrom0to1 (proc.param (slot.type, slot.inst, "dk")->getValue()));
         const bool ser  = proc.param (slot.type, slot.inst, "ser")->getValue() > 0.5f;
         g.setColour (ui::dim()); g.setFont (font (10.5f, true));
-        g.drawText (juce::String (ser ? "SERIAL" : "PARALLEL") + "  ·  DUCK " + (dkOn ? juce::String (dkPct) + "%" : "OFF"),
+        g.drawText (juce::String (ser ? "SERIAL" : "PARALLEL") + juce::String::fromUTF8 ("  ·  DUCK ") + (dkOn ? juce::String (dkPct) + "%" : "OFF"),
                     20, 368, getWidth() - 40, 18, juce::Justification::centred);
         g.setColour (ui::text()); g.setFont (font (24, true));
         g.drawText (juce::String (shown, 1), 166, 396, 86, 36, juce::Justification::centredLeft);
-        g.setColour (ui::dim()); g.setFont (font (12, true));
-        g.drawText (sync.getToggleState() ? "HOST" : "BPM", 242, 401, 46, 26, juce::Justification::centredLeft);
+        g.setColour (ui::dim()); g.setFont (font (11.5f, true));
+        g.drawText ("BPM", 244, 401, 36, 26, juce::Justification::centredLeft);
         g.setColour (ui::dim().withAlpha (0.75f)); g.setFont (font (10.f));
-        g.drawText ("3x H-Delay Stereo · Blur · Auto Pan", 20, 436, getWidth() - 40, 14, juce::Justification::centred);
+        g.drawText (juce::String::fromUTF8 ("3x H-Delay Stereo · Blur · Auto Pan"), 20, 436, getWidth() - 40, 14, juce::Justification::centred);
     }
 private:
     static juce::Colour unitCol (int u)
@@ -860,19 +898,46 @@ private:
     void tapNow()
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
-        if (! taps.empty() && now - taps.back() > 2200) taps.clear();
+        if (! taps.empty() && now - taps.back() > 2600.0) taps.clear();
         taps.push_back (now); if (taps.size() > 6) taps.erase (taps.begin());
         if (taps.size() < 2) return;
-        double sum = 0; for (size_t i = 1; i < taps.size(); ++i) sum += taps[i] - taps[i - 1];
-        const double bpmv = ac::tapToBpm (sum / (double) (taps.size() - 1) * 0.001);
-        auto* b = proc.param (slot.type, slot.inst, "bpm");
-        b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv));
-        sync.setToggleState (false, juce::sendNotification);
+        const double dtSec = (taps.back() - taps[taps.size() - 2]) * 0.001;
+        if (isHostMode())
+        {
+            // HOST: cuantiza la división de la unidad activa al tempo del DAW (1 a 1 H-Delay)
+            const double curBpm = proc.hostBpm.load();
+            int bestDiv = 0; double bestErr = 1e9;
+            const auto& D = ac::divs();
+            for (int k = 0; k < (int) D.size(); ++k)
+            {
+                const double sec = ac::divSeconds (k, curBpm);
+                const double err = std::abs (std::log (std::max (1e-4, sec) / std::max (1e-4, dtSec)));
+                if (err < bestErr) { bestErr = err; bestDiv = k; }
+            }
+            static const char* divIds[3] = { "a_dL", "b_dL", "c_dL" };
+            if (auto* q = proc.param (slot.type, slot.inst, divIds[activeTabIdx()]))
+            {
+                q->beginChangeGesture();
+                q->setValueNotifyingHost (q->convertTo0to1 ((float) bestDiv));
+                q->endChangeGesture();
+            }
+        }
+        else
+        {
+            double sum = 0; for (size_t i = 1; i < taps.size(); ++i) sum += taps[i] - taps[i - 1];
+            const double bpmv = ac::tapToBpm (sum / (double) (taps.size() - 1) * 0.001);
+            if (auto* b = proc.param (slot.type, slot.inst, "bpm"))
+            {
+                b->beginChangeGesture();
+                b->setValueNotifyingHost (b->convertTo0to1 ((float) bpmv));
+                b->endChangeGesture();
+            }
+        }
     }
     std::unique_ptr<PowerButton> uPw[3]; std::unique_ptr<BA> uPwAtt[3];
     juce::OwnedArray<juce::ComboBox> combos; juce::OwnedArray<CA> cAtt;
-    juce::TextButton openB, tap, sync; std::unique_ptr<BA> syncAtt;
-    std::vector<double> taps; double shown = 0;
+    juce::TextButton openB, tap, sync;
+    std::vector<double> taps; double shown = 0; bool lastHost = true;
 };
 
 

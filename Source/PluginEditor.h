@@ -33,11 +33,11 @@ private:
     void refreshPresets();
     void presetMenu();
     void stepPreset (int d);
-    juce::Rectangle<int> flowArea() const { return { 16, getHeight() - 74, getWidth() - 32, 58 }; }
-    // navegador global (abajo): mapa de todo el rack con la ventana visible, como el «universo» de un DAW
-    juce::Rectangle<float> navMap() const { const auto f = flowArea().toFloat(); return { f.getX() + 56, f.getY() + 8, f.getWidth() - 56 - 100, f.getHeight() - 16 }; }
-    float navPinW() const { return juce::jmin (110.f, navMap().getWidth() * 0.14f); }
-    juce::Rectangle<float> navMid() const { const auto m = navMap(); return m.reduced (navPinW() + 6, 0); }   // INPUT y OUTPUT fijos en los extremos del mapa
+    // Franja inferior ultra-fina (~26 px) debajo del piso negro reflectante
+    juce::Rectangle<int> flowArea() const { return { 12, getHeight() - 32, getWidth() - 24, 26 }; }
+    juce::Rectangle<float> navMap() const { const auto f = flowArea().toFloat(); return { f.getX() + 34.f, f.getY() + 1.f, f.getWidth() - 34.f - 62.f, f.getHeight() - 2.f }; }
+    float navPinW() const { return juce::jmin (116.f, navMap().getWidth() * 0.14f); }
+    juce::Rectangle<float> navMid() const { const auto m = navMap(); return m.reduced (navPinW() + 4.f, 0.f); }
     std::array<juce::Rectangle<float>, 3> navButtons() const;   // inicio · final · añadir
     float navScale() const;
     juce::Rectangle<float> navFrame() const;
@@ -46,8 +46,8 @@ private:
     void mouseDown (const juce::MouseEvent&) override; void mouseDrag (const juce::MouseEvent&) override; void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool inWheel = false;   // protección contra reentrada de la rueda
-    float navGrab = 0; int lastVX = -1;
-    int animTarget = -1, hoverNav = -1, downView = 0, dragMode = 0; bool dragged = false;
+    int lastVX = -1;
+    int animTarget = -1, downView = 0, dragMode = 0; bool dragged = false;
 
     DonatelloRackProcessor& proc; ui::Look look;
     juce::Viewport view; std::unique_ptr<RackContent> content; std::unique_ptr<ModulePicker> picker; std::unique_ptr<juce::Component> eqWin;
@@ -71,22 +71,69 @@ private:
 class DonatelloRackEditor : public juce::AudioProcessorEditor
 {
 public:
-    static constexpr int kBaseH = 708;
+    static constexpr int kBaseH = 626;
     explicit DonatelloRackEditor (DonatelloRackProcessor& p) : AudioProcessorEditor (p), proc (p), root (p)
     {
         addAndMakeVisible (root);
         root.onWantWidth = [this] (int w)
         {
-            if (w > 0) { if (savedW == 0) savedW = getWidth(); const int want = juce::roundToInt ((float) w * scale); if (getWidth() < want) applySize (want, getHeight()); }
-            else if (savedW > 0) { applySize (savedW, getHeight()); savedW = 0; if (root.fitOn) fit (true); }
+            if (w > 0)
+            {
+                if (savedW == 0) savedW = getWidth();
+                if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
+                setResizeLimits (640, 320, 4000, 1600);
+                const int want = juce::roundToInt ((float) w * scale);
+                if (getWidth() < want) applySize (want, getHeight());
+            }
+            else if (savedW > 0)
+            {
+                if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
+                applySize (savedW, getHeight());
+                savedW = 0;
+                updateAspectLock();
+                if (root.fitOn) fit (true);
+            }
         };
         root.onScale = [this] (float s) { proc.apvts.state.setProperty ("uiScale", s, nullptr); if (root.fitOn && ideal > 0) fit (true); else applySize (juce::roundToInt (getWidth() / scale * s), juce::roundToInt (kBaseH * s)); };
         root.fitOn = (bool) proc.apvts.state.getProperty ("uiFit", true);
-        root.onFitToggle = [this] { root.fitOn = ! root.fitOn; proc.apvts.state.setProperty ("uiFit", root.fitOn, nullptr); if (root.fitOn) fit (true); };
-        root.onIdealWidth = [this] (int w) { if (w == ideal) return; ideal = w; juce::Component::SafePointer<DonatelloRackEditor> sp (this); juce::MessageManager::callAsync ([sp] { if (sp != nullptr && sp->root.fitOn) sp->fit (false); }); };
-        setResizable (true, true); setResizeLimits (480, 300, 4000, 1600);
+        root.onFitToggle = [this] { root.fitOn = ! root.fitOn; proc.apvts.state.setProperty ("uiFit", root.fitOn, nullptr); updateAspectLock(); if (root.fitOn) fit (true); };
+        root.onIdealWidth = [this] (int w)
+        {
+            const bool changed = (w != ideal);
+            ideal = w;
+            if (savedW > 0 || ! root.fitOn) { updateAspectLock(); return; }
+            const int curDesignW = juce::roundToInt ((float) getWidth() / juce::jmax (0.4f, scale));
+            if (! changed && std::abs (curDesignW - ideal) <= 4) { updateAspectLock(); return; }
+            // Desbloquea la proporción antes de ajustar el tamaño para evitar el salto grande→pequeño al quitar un módulo
+            if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
+            juce::Component::SafePointer<DonatelloRackEditor> sp (this);
+            juce::MessageManager::callAsync ([sp] { if (sp != nullptr && sp->root.fitOn) sp->fit (false); });
+        };
+        setResizable (true, true); setResizeLimits (540, 317, 4000, 1600);
         const float s = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72); scale = s;
-        setSize (juce::roundToInt (1500 * s), juce::roundToInt (kBaseH * s));
+        setSize (juce::roundToInt (1080 * s), juce::roundToInt (kBaseH * s));
+    }
+    void updateAspectLock()
+    {
+        auto* c = getConstrainer();
+        if (c == nullptr || savedW > 0 || ideal <= 0) return;
+        juce::Rectangle<int> scr;
+        if (auto* d = isShowing() ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) scr = d->userArea;
+        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 80;
+        const int maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 100;
+        const int minH = juce::roundToInt ((float) kBaseH * 0.5f);
+        // Si la cadena entera cabe al menos al 50% en el monitor, bloquea zoom proporcional; si supera el monitor, permite scroll sin sacar OUTPUT de la pantalla
+        if (root.fitOn && (float) ideal * 0.5f <= (float) maxW)
+        {
+            const int minW = juce::roundToInt ((float) ideal * 0.5f);
+            c->setFixedAspectRatio ((double) ideal / (double) kBaseH);
+            setResizeLimits (juce::jmax (540, minW), minH, juce::jmin (4000, maxW), juce::jmin (1600, maxH));
+        }
+        else
+        {
+            c->setFixedAspectRatio (0.0);
+            setResizeLimits (juce::jmax (540, juce::roundToInt (1080.f * 0.5f)), minH, juce::jmin (4000, maxW), juce::jmin (1600, maxH));
+        }
     }
     // Ajuste automático: la ventana se ensancha para mostrar todos los módulos al tamaño elegido; si no cabe en la pantalla,
     // toda la interfaz se achica (hasta 50 %) para que quepa. Nunca más grande que la pantalla.
@@ -95,14 +142,22 @@ public:
         if (savedW > 0 || ideal <= 0) return;   // con el EQ / ventana avanzada abiertos no se toca
         juce::Rectangle<int> scr;
         if (auto* d = isShowing() ? juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()) : juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()) scr = d->userArea;
-        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 40, maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 90;
+        const int maxW = scr.isEmpty() ? 3000 : scr.getWidth() - 80, maxH = scr.isEmpty() ? 1400 : scr.getHeight() - 100;
         const float pref = (float) (double) proc.apvts.state.getProperty ("uiScale", 0.72);
         float s = std::min ({ pref, (float) maxW / (float) ideal, (float) maxH / (float) kBaseH });
         s = juce::jlimit (0.5f, 2.5f, s);
         const int w = std::min (maxW, juce::roundToInt ((float) ideal * s)), h = juce::roundToInt (kBaseH * s);
         if (force || std::abs (w - getWidth()) > 2 || std::abs (h - getHeight()) > 2) applySize (w, h);
+        else updateAspectLock();
     }
-    void applySize (int w, int h) { applying = true; setSize (w, h); applying = false; }
+    void applySize (int w, int h)
+    {
+        applying = true;
+        if (auto* c = getConstrainer()) c->setFixedAspectRatio (0.0);
+        setSize (w, h);
+        applying = false;
+        updateAspectLock();
+    }
     void handleCommandMessage (int c) override { root.handleCommandMessage (c); }
     void resized() override
     {

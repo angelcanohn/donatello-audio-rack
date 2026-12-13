@@ -286,9 +286,12 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                 P.panOn    = v (s.type, i, o + 21) > 0.5f;
                 P.panDepth = v (s.type, i, o + 22);
                 const bool panSync = v (s.type, i, o + 24) > 0.5f;
+                P.panSync = panSync && (tb != 1);
                 if (panSync)
                 {
-                    const double psec = ac::divSeconds (juce::roundToInt (v (s.type, i, o + 25)), (tb == 1) ? tapBpm : bpm);
+                    const int pdiv = juce::jlimit (0, 16, juce::roundToInt (v (s.type, i, o + 25)));
+                    P.panBeats = ac::divs()[(size_t) pdiv].beats;
+                    const double psec = ac::divSeconds (pdiv, (tb == 1) ? tapBpm : bpm);
                     P.panRate = psec > 0.01 ? (float) (1.0 / psec) : 12.f;
                 }
                 else
@@ -301,7 +304,7 @@ void DonatelloRackProcessor::processSlot (const Slot& s, float* L, float* R, int
                 acdTime[i][u][0] = P.timeL; acdTime[i][u][1] = P.timeR;
             }
             acd[i].setGlobal (v (s.type, i, 85) > 0.5f, v (s.type, i, 86) > 0.5f, v (s.type, i, 87), v (s.type, i, 88), on());
-            acd[i].process (L, R, n);
+            acd[i].process (L, R, n, curPlaying, curPpq);
             const float outG = on() ? juce::Decibels::decibelsToGain (v (s.type, i, 92)) : 1.f;
             const float pkL = acd[i].lastPeakL() * outG, pkR = acd[i].lastPeakR() * outG;
             if (pkL > acdPkL[i].load()) acdPkL[i] = pkL;
@@ -327,13 +330,24 @@ void DonatelloRackProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     juce::ScopedNoDenormals nd;
     const int total = buffer.getNumSamples(); if (total == 0) return;
     for (int c = getTotalNumInputChannels(); c < getTotalNumOutputChannels(); ++c) buffer.copyFrom (c, 0, buffer, 0, 0, total);
-    if (auto* ph = getPlayHead()) if (auto pos = ph->getPosition()) if (auto b = pos->getBpm()) hostBpm = *b;
+    bool playing = false;
+    double ppqBase = 0.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            if (auto b = pos->getBpm()) hostBpm = *b;
+            playing = pos->getIsPlaying();
+            if (auto q = pos->getPpqPosition()) ppqBase = *q;
+            else playing = false;
+        }
     const double bpm = hostBpm.load();
     if (tsBuf.getNumSamples() < total) { tsBuf.setSize (2, total, false, false, true); dryBuf.setSize (2, total, false, false, true); duckBuf.setSize (2, total, false, false, true); }
 
     for (int off = 0; off < total; off += blockSize)
     {
         const int n = std::min (blockSize, total - off);
+        curPlaying = playing;
+        curPpq = ppqBase + ((double) off / juce::jmax (8000.0, sr)) * (bpm / 60.0);
         float* L = buffer.getWritePointer (0) + off; float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer (1) + off : nullptr;
 
         // INPUT (siempre primero)

@@ -132,5 +132,6 @@ private:
     float xf = 1; int xfDir = 0; float xfStep = 0.002f;
     juce::CriticalSection publishLock;
     juce::MemoryBlock abOther; double sr = 48000; int blockSize = 512;
+    bool curPlaying = false; double curPpq = 0.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DonatelloRackProcessor)
 };

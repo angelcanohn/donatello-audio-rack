@@ -106,6 +106,8 @@ struct UnitParams
     float blur     = 0.f;                    // 0..100 % (DISTANCE / difusión de ecos)
     bool  panOn    = true;                   // bypass del bloque AUTO PAN
     float panDepth = 0.f,  panRate = 0.5f;   // % y Hz
+    bool  panSync  = false;                  // sincronizado a la grilla del DAW
+    double panBeats = 1.0;                   // duración del ciclo en negras cuando panSync == true
     PanWave panWave = PanWave::Sine;
     float duck     = 0.f;                    // 0..100 %
     float send     = 0.f;                    // envío al reverb, 0..100 %
@@ -171,7 +173,8 @@ public:
     const UnitParams& params() const { return P; }
 
     // in: estéreo seco (inR puede ser nullptr en pistas mono) · outL/outR: se SUMA el húmedo ya mezclado
-    void process (const float* inL, const float* inR, float* outL, float* outR, float* sendOut, int n)
+    void process (const float* inL, const float* inR, float* outL, float* outR, float* sendOut, int n,
+                  bool playing = false, double ppqStart = 0.0)
     {
         const float mixT = P.on ? (clampf (P.mix, 0.f, 100.f) * 0.01f) : 0.f;
         if (! P.on && mixS < 1e-5f)
@@ -200,6 +203,11 @@ public:
         const float modMax = (float) (kModMaxMs * 0.001 * fs);
         const bool  needDuck = (duckD > 0.f) || (duckG < 0.9999f);
         const bool  needGlide = (std::fabs (tarD[0] - curD[0]) > 0.001f) || (std::fabs (tarD[1] - curD[1]) > 0.001f);
+        if (panD > 0.f && P.panSync && playing && P.panBeats > 0.0)
+        {
+            const double cyc = std::fmod (ppqStart / P.panBeats, 1.0);
+            panPh = (float) ((cyc < 0.0 ? cyc + 1.0 : cyc) * 2.0 * kPi);
+        }
 
         for (int i = 0; i < n; ++i)
         {
@@ -353,6 +361,7 @@ private:
     void applyFilters (bool force)
     {
         const auto& A = analogModes()[(size_t) std::min (4, std::max (0, P.analog))];
+        const bool prevHp = useHp, prevLp = useLp;
         const float effHp = P.fltOn ? P.hpf : 20.f;
         const float effLp = P.fltOn ? P.lpf : 20000.f;
         useHp = effHp > 20.5f;
@@ -360,8 +369,10 @@ private:
         lo = std::min (lo, A.lpf);
         if (P.lofi) lo = std::min (lo, 7000.0);
         useLp = lo < fs * 0.449 && lo < 19900.0;
+        if (useHp && ! prevHp) { hp[0].reset(); hp[1].reset(); }
+        if (useLp && ! prevLp) { lp[0].reset(); lp[1].reset(); }
         if (useHp || force) { const auto c = makeBiquad (BqType::HighPass, std::max (20.f, effHp), fs, 0.7071, 0); hp[0].c = hp[1].c = c; }
-        if (useLp || force) { const auto c = makeBiquad (BqType::LowPass, std::max (200.0, lo), fs, 0.7071, 0); lp[0].c = lp[1].c = c; }
+        if (useLp || force) { const auto c = makeBiquad (BqType::LowPass, std::max (40.0, lo), fs, 0.7071, 0); lp[0].c = lp[1].c = c; }
         if (A.hpf > 25.0 || force) { const auto c = makeBiquad (BqType::HighPass, A.hpf, fs, 0.7071, 0); tapeHp[0].c = tapeHp[1].c = c; }
     }
 

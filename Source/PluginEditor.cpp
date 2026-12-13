@@ -9,20 +9,24 @@ juce::AudioProcessorEditor* DonatelloRackProcessor::createEditor() { return new 
 class AddButton : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    std::function<void()> onClick; bool small = false, compact = false;
+    std::function<void()> onClick; bool small = false, compact = false, slim = false;
     void paint (juce::Graphics& g) override
     {
         if (compact)
-        {   // botón final compacto: círculo punteado con «+» (siempre visible, ocupa poco)
-            const auto c = getLocalBounds().toFloat().withSizeKeepingCentre (38, 38);
-            g.setColour (juce::Colours::white.withAlpha (hover ? 0.08f : 0.03f)); g.fillEllipse (c);
-            juce::Path p; p.addEllipse (c); juce::Path d; const float dl[] = { 4, 4 }; juce::PathStrokeType (1.3f).createDashedStroke (d, p, dl, 2);
-            g.setColour (juce::Colours::white.withAlpha (hover ? 0.7f : 0.4f)); g.fillPath (d);
-            g.setColour (juce::Colours::white.withAlpha (hover ? 0.95f : 0.7f)); g.fillRect (c.getCentreX() - 8, c.getCentreY() - 0.9f, 16.f, 1.8f); g.fillRect (c.getCentreX() - 0.9f, c.getCentreY() - 8, 1.8f, 16.f);
+        {   // botón final compacto: círculo punteado con «+» (16 px dentro del hueco de 18 px cuando hay módulos)
+            const float dSz = slim ? 16.f : 38.f;
+            const float arm = slim ? 3.5f : 8.f;
+            const auto c = getLocalBounds().toFloat().withSizeKeepingCentre (dSz, dSz);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.14f : 0.03f)); g.fillEllipse (c);
+            juce::Path p; p.addEllipse (c); juce::Path d; const float dl[] = { slim ? 2.f : 4.f, slim ? 2.f : 4.f }; juce::PathStrokeType (1.1f).createDashedStroke (d, p, dl, 2);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.80f : (slim ? 0.28f : 0.4f))); g.fillPath (d);
+            g.setColour (juce::Colours::white.withAlpha (hover ? 0.98f : (slim ? 0.58f : 0.7f)));
+            g.fillRect (c.getCentreX() - arm, c.getCentreY() - 0.75f, arm * 2.f, 1.5f);
+            g.fillRect (c.getCentreX() - 0.75f, c.getCentreY() - arm, 1.5f, arm * 2.f);
             return;
         }
-        auto r = getLocalBounds().toFloat().reduced (small ? 3.f : 6.f);
-        if (small) { if (! hover) return; r = r.withSizeKeepingCentre (26, 26); g.setColour (juce::Colour (0xff22262d)); g.fillEllipse (r); g.setColour (juce::Colours::white.withAlpha (0.6f)); g.drawEllipse (r, 1.2f); }
+        auto r = getLocalBounds().toFloat().reduced (small ? 1.f : 6.f);
+        if (small) { if (! hover) return; r = r.withSizeKeepingCentre (16, 16); g.setColour (juce::Colour (0xff22262d)); g.fillEllipse (r); g.setColour (juce::Colours::white.withAlpha (0.7f)); g.drawEllipse (r, 1.1f); }
         else
         {
             r = r.withSizeKeepingCentre (r.getWidth(), 120); g.setColour (juce::Colours::white.withAlpha (hover ? 0.07f : 0.03f)); g.fillRoundedRectangle (r, 14);
@@ -30,7 +34,7 @@ public:
             g.setColour (juce::Colours::white.withAlpha (hover ? 0.6f : 0.35f)); g.fillPath (d);
             g.setColour (ui::dim()); g.setFont (ui::font (12)); g.drawFittedText (juce::String::fromUTF8 ("Add\nmodule"), getLocalBounds().withTop ((int) r.getBottom() + 8).withHeight (34), juce::Justification::centredTop, 2);
         }
-        const auto c = r.getCentre(); const float s = small ? 6.f : 14.f; g.setColour (juce::Colours::white.withAlpha (hover || ! small ? 0.95f : 0.5f));
+        const auto c = r.getCentre(); const float s = small ? 4.f : 14.f; g.setColour (juce::Colours::white.withAlpha (hover || ! small ? 0.95f : 0.5f));
         g.fillRoundedRectangle (c.x - s, c.y - 1.2f, s * 2, 2.4f, 1.2f); g.fillRoundedRectangle (c.x - 1.2f, c.y - s, 2.4f, s * 2, 1.2f);
     }
     void mouseEnter (const juce::MouseEvent&) override { hover = true; repaint(); setMouseCursor (juce::MouseCursor::PointingHandCursor); }
@@ -63,15 +67,18 @@ public:
     }
     void layout()
     {
-        // INPUT y OUTPUT viven fijos en RackRoot (siempre a la vista); aquí solo se desplazan los módulos del medio
-        if (! add) return; int x = 8;
-        if (! gaps.empty()) { gaps[0]->setBounds (x, kTop + cardH / 2 - 40, 26, 80); x += 26; }
+        // INPUT y OUTPUT viven fijos en RackRoot; todos los huecos (inicio, medio y final) miden exactamente 18 px (consola compacta)
+        if (! add) return; int x = 0;
+        const bool hasMid = cards.size() > 2;
+        if (! gaps.empty()) { gaps[0]->setBounds (x, kTop + cardH / 2 - 40, 18, 80); x += 18; }
         for (size_t i = 1; i + 1 < cards.size(); ++i)
         {
             const int w = info (cards[i]->slot.type).width; cards[i]->setBounds (x, kTop, w, cardH); x += w;
-            if (i < gaps.size()) { gaps[i]->setBounds (x, kTop + cardH / 2 - 40, 26, 80); x += 26; }
+            if (i < gaps.size()) { gaps[i]->setBounds (x, kTop + cardH / 2 - 40, 18, 80); x += 18; }
         }
-        add->setBounds (x + 2, kTop + cardH / 2 - 30, 46, 60); x += 52;
+        add->slim = hasMid;
+        if (hasMid) { add->setBounds (x, kTop + cardH / 2 - 40, 18, 80); x += 18; }
+        else        { add->setBounds (x + 2, kTop + cardH / 2 - 30, 46, 60); x += 50; }
         if (ed.skin && ed.skDeco[ed.skin].isValid()) x += juce::roundToInt ((float) (cardH + kTop) * (float) ed.skDeco[ed.skin].getWidth() / (float) ed.skDeco[ed.skin].getHeight()) + 8;   // hueco final: la ilustración del skin se ve al llegar al final
         setSize (x, cardH + kTop);
     }
@@ -87,6 +94,8 @@ public:
     static constexpr int kTop = 16;   // franja libre sobre las tarjetas: la mano arrastra el rack desde ahí
     // navegación: posición de una tarjeta (−1 = INPUT) y selección
     juce::Rectangle<int> cardBounds (int pos) const { const size_t i = (size_t) (pos + 1); return i < cards.size() ? cards[i]->getBounds() : juce::Rectangle<int>(); }
+    ui::ModuleCard* cardAt (int pos) const { const size_t i = (size_t) (pos + 1); return i < cards.size() ? cards[i].get() : nullptr; }
+    int numCards() const { return (int) cards.size(); }
     juce::Rectangle<int> addBounds() const { return add ? add->getBounds() : juce::Rectangle<int>(); }
     void select (int pos) { ed.selected = pos; for (auto& k : cards) { k->selected = k->position == pos; k->repaint(); } }
     // ---- reordenar arrastrando
@@ -119,7 +128,7 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override { if (auto* v = findParentComponentOfClass<juce::Viewport>()) { const float sc = juce::Component::getApproximateScaleFactorForComponent (this); v->setViewPosition (panView - juce::roundToInt ((float) (e.getScreenX() - panX) / juce::jmax (0.1f, sc)), 0); } }
     void paintOverChildren (juce::Graphics& g) override
     {
-        if (marker < 0) return; const auto& c = cards[(size_t) marker]; const float x = marker == 0 ? 8.f : (float) c->getRight() + 13;
+        if (marker < 0) return; const auto& c = cards[(size_t) marker]; const float x = marker == 0 ? 9.f : (float) c->getRight() + 9.f;
         g.setColour (juce::Colours::white); g.fillRoundedRectangle (x - 2, (float) kTop + 10, 4, (float) cardH - 20, 2);
     }
 private:
@@ -487,7 +496,8 @@ static juce::Image fadeEdges (const juce::Image& src, float left, float right)
 RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
 {
     logo = juce::ImageCache::getFromMemory (BinaryData::logo_png, BinaryData::logo_pngSize);
-    statue = juce::ImageCache::getFromMemory (BinaryData::header_jpg, BinaryData::header_jpgSize).createCopy(); statue.desaturate();
+    statue = juce::ImageCache::getFromMemory (BinaryData::header_jpg, BinaryData::header_jpgSize).createCopy();
+    statue = fadeEdges (statue, 0.14f, 0.14f);
     {
         auto img = [] (const char* name) { int sz = 0; const auto* d = BinaryData::getNamedResource (name, sz); return d ? juce::ImageCache::getFromMemory (d, sz) : juce::Image(); };
         const char* nm[4] = { "", "kawaii", "rock", "epic" };
@@ -500,8 +510,8 @@ RackRoot::RackRoot (DonatelloRackProcessor& p) : proc (p)
     }
     setLookAndFeel (&look);
     content = std::make_unique<RackContent> (proc, *this);
-    view.setViewedComponent (content.get(), false); view.setScrollBarsShown (false, true, false, true); view.setScrollBarThickness (8); addAndMakeVisible (view);
-    view.getHorizontalScrollBar().setColour (juce::ScrollBar::thumbColourId, juce::Colours::white.withAlpha (0.25f));
+    // Sin barra gris de scroll atravesando el piso reflectante: se navega con rueda/trackpad, arrastre y la franja inferior
+    view.setViewedComponent (content.get(), false); view.setScrollBarsShown (false, false, false, true); addAndMakeVisible (view);
     for (auto* b : { &prev, &next, &ab, &more }) { addAndMakeVisible (b); b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff17191e)); }
     addAndMakeVisible (presets); presets.setTextWhenNothingSelected ("Default");
     presets.onChange = [this] { const auto n = presets.getText(); if (n.isNotEmpty() && n != proc.currentPreset) { proc.loadPreset (n); toast ("Preset: " + n); } };
@@ -517,11 +527,30 @@ RackRoot::~RackRoot() { proc.apvts.state.removeListener (this); setLookAndFeel (
 
 void RackRoot::rebuild()
 {
-    const int x = view.getViewPositionX(); content->rebuild (view.getHeight() - 14); view.setViewPosition (x, 0);
-    const int kTop = RackContent::kTop, h = view.getHeight() - 14 - kTop;
-    content->pin ({ 8, view.getY() + kTop, info (Type::Input).width, h }, { getWidth() - info (Type::Output).width - 8, view.getY() + kTop, info (Type::Output).width, h });
+    const int x = view.getViewPositionX();
+    const int viewH = juce::jmax (200, getHeight() - 82 - 4);
+    content->rebuild (viewH - 14);
+    const int inW = info (Type::Input).width, outW = info (Type::Output).width;
+    const int availMidW = juce::jmax (120, getWidth() - (8 + inW) - (outW + 8));
+    const int contentW = content->getWidth();
+    const int kTop = RackContent::kTop, h = viewH - 14 - kTop;
+    if (contentW < availMidW)
+    {
+        // Todo cabe sin scroll: agrupa INPUT + módulos + OUTPUT centrados con huecos idénticos de 18 px
+        const int totalW = inW + contentW + outW;
+        const int x0 = juce::jmax (8, (getWidth() - totalW) / 2);
+        view.setBounds (x0 + inW, 82, contentW, viewH);
+        view.setViewPosition (0, 0);
+        content->pin ({ x0, view.getY() + kTop, inW, h }, { x0 + inW + contentW, view.getY() + kTop, outW, h });
+    }
+    else
+    {
+        view.setBounds (8 + inW, 82, availMidW, viewH);
+        view.setViewPosition (x, 0);
+        content->pin ({ 8, view.getY() + kTop, inW, h }, { getWidth() - outW - 8, view.getY() + kTop, outW, h });
+    }
     if (picker) picker->toFront (true); if (eqWin) eqWin->toFront (true);
-    if (onIdealWidth) onIdealWidth (8 + info (Type::Input).width + 4 + content->getWidth() + info (Type::Output).width + 12);
+    if (onIdealWidth) onIdealWidth (juce::jmax (1080, 8 + inW + contentW + outW + 8));
     repaint();
 }
 
@@ -611,13 +640,12 @@ void RackRoot::timerCallback()
 {
     content->tick();
     if (toastUntil && juce::Time::getMillisecondCounter() > toastUntil) { toastUntil = 0; repaint(); }
-    static int k = 0; if (++k % 6 == 0 || view.getViewPositionX() != lastVX) { lastVX = view.getViewPositionX(); repaint (flowArea()); }
-    // desplazamiento suave al saltar a un módulo
+    if (view.getViewPositionX() != lastVX) { lastVX = view.getViewPositionX(); repaint(); }
     if (animTarget >= 0)
     {
         const int x = view.getViewPositionX(), d = animTarget - x;
         if (std::abs (d) <= 2) { view.setViewPosition (animTarget, 0); animTarget = -1; } else view.setViewPosition (x + (int) std::round (d * 0.35), 0);
-        repaint (flowArea());
+        repaint();
     }
 }
 
@@ -625,66 +653,40 @@ void RackRoot::timerCallback()
 void RackRoot::goTo (int pos)
 {
     const auto n = (int) proc.getChain().size();
-    if (pos < n && content->isPinned (pos)) { content->select (pos); repaint(); return; }   // INPUT / OUTPUT siempre están a la vista
+    if (pos < n && content->isPinned (pos)) { content->select (pos); repaint(); return; }
     const auto r = pos >= n ? content->addBounds() : content->cardBounds (pos);
     if (r.isEmpty()) return;
     animTarget = juce::jlimit (0, juce::jmax (0, content->getWidth() - view.getViewWidth()), r.getCentreX() - view.getViewWidth() / 2);
     if (pos < n) { content->select (pos); repaint(); }
 }
-std::array<juce::Rectangle<float>, 3> RackRoot::navButtons() const
-{
-    const auto f = flowArea().toFloat(); const float s = 36, cy = f.getCentreY();
-    return { juce::Rectangle<float> (s, s).withCentre ({ f.getX() + 30, cy }), juce::Rectangle<float> (s, s).withCentre ({ f.getRight() - 72, cy }), juce::Rectangle<float> (s, s).withCentre ({ f.getRight() - 30, cy }) };
-}
-float RackRoot::navScale() const { return navMid().getWidth() / (float) juce::jmax (1, content->getWidth()); }
-juce::Rectangle<float> RackRoot::navFrame() const
-{
-    const auto m = navMid(); const float sc = navScale();
-    return { m.getX() + (float) view.getViewPositionX() * sc, m.getY() - 4, juce::jmax (12.f, (float) view.getViewWidth() * sc), m.getHeight() + 8 };
-}
+std::array<juce::Rectangle<float>, 3> RackRoot::navButtons() const { return {}; }
+float RackRoot::navScale() const { return 1.f; }
+juce::Rectangle<float> RackRoot::navFrame() const { return {}; }
 void RackRoot::mouseMove (const juce::MouseEvent& e)
 {
     if (logoArea().contains (e.position)) { setMouseCursor (juce::MouseCursor::PointingHandCursor); return; }
-    int h = -1; auto nb = navButtons(); for (int i = 0; i < 3; ++i) if (nb[(size_t) i].contains (e.position)) h = i;
-    if (h != hoverNav) { hoverNav = h; repaint (flowArea()); }
     const bool onStrip = e.position.y > 80 && e.position.y < (float) view.getY() + 2;
-    setMouseCursor (h >= 0 ? juce::MouseCursor::PointingHandCursor : navMap().expanded (0, 8).contains (e.position) ? juce::MouseCursor::DraggingHandCursor : onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (onStrip ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
-void RackRoot::mouseExit (const juce::MouseEvent&) { hoverNav = -1; repaint (flowArea()); }
+void RackRoot::mouseExit (const juce::MouseEvent&) {}
 void RackRoot::mouseDown (const juce::MouseEvent& e)
 {
     downView = view.getViewPositionX(); dragged = false; animTarget = -1; dragMode = 0;
-    if (navMap().expanded (0, 8).contains (e.position) && ! navMid().expanded (0, 8).contains (e.position))   // extremos: INPUT / OUTPUT fijos
-    { goTo (e.position.x < navMid().getX() ? -1 : (int) proc.getChain().size() - 1); return; }
-    if (navMap().expanded (0, 8).contains (e.position))
-    {
-        // clic en el mapa: si es dentro del marco se arrastra el marco; si es fuera, el marco salta ahí (centrado)
-        const auto fr = navFrame(); dragMode = 1;
-        if (fr.contains (e.position)) navGrab = e.position.x - fr.getX();
-        else { navGrab = fr.getWidth() / 2; view.setViewPosition (juce::roundToInt ((e.position.x - navGrab - navMid().getX()) / navScale()), 0); repaint (flowArea()); }
-    }
-    else if (e.position.y > 80 && e.position.y < (float) view.getY() + 2) dragMode = 2;
+    if (e.position.y > 80 && e.position.y < (float) view.getY() + 2) dragMode = 2;
 }
 void RackRoot::mouseDrag (const juce::MouseEvent& e)
 {
     if (std::abs (e.getDistanceFromDragStartX()) > 4) dragged = true;
-    if (dragMode == 1) { view.setViewPosition (juce::roundToInt ((e.position.x - navGrab - navMid().getX()) / navScale()), 0); repaint (flowArea()); }
-    else if (dragMode == 2) view.setViewPosition (downView - e.getDistanceFromDragStartX(), 0);
+    if (dragMode == 2) view.setViewPosition (downView - e.getDistanceFromDragStartX(), 0);
 }
 void RackRoot::mouseUp (const juce::MouseEvent& e)
 {
-    if (dragged || dragMode == 1) return;
+    if (dragged) return;
     if (logoArea().contains (e.position)) { logoMenu(); return; }
-    auto nb = navButtons();
-    if (nb[0].contains (e.position)) { goTo (-1); return; }
-    if (nb[1].contains (e.position)) { goTo ((int) proc.getChain().size()); return; }
-    if (nb[2].contains (e.position)) { openPicker ((int) proc.getChain().size()); return; }
 }
 void RackRoot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
-    if (flowArea().contains (e.getPosition())) { view.setViewPosition (view.getViewPositionX() - juce::roundToInt ((w.deltaX + w.deltaY) * 600), 0); repaint (flowArea()); return; }
-    // la rueda sobre los módulos desplaza el rack aquí mismo. Antes se reenviaba al Viewport, y cuando no había nada que desplazar
-    // (todo cabe en la ventana) el Viewport la devolvía al rack → bucle infinito → el DAW se cerraba. Ya no se reenvía.
+    // la rueda sobre los módulos desplaza el rack aquí mismo (sin reenviar al Viewport para evitar bucle infinito)
     if (inWheel) return;
     const juce::ScopedValueSetter<bool> guard (inWheel, true);
     if (view.getBounds().contains (e.getPosition()) && view.getViewedComponent() != nullptr && view.getViewedComponent()->getWidth() > view.getViewWidth())
@@ -693,11 +695,13 @@ void RackRoot::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 
 void RackRoot::resized()
 {
-    auto top = getLocalBounds().removeFromTop (84).reduced (24, 20);
-    more.setBounds (top.removeFromRight (44)); top.removeFromRight (16); ab.setBounds (top.removeFromRight (84)); top.removeFromRight (16);
-    next.setBounds (top.removeFromRight (40)); prev.setBounds (top.removeFromRight (40)); top.removeFromRight (12); presets.setBounds (top.removeFromRight (juce::jlimit (150, 280, getWidth() - 780)));
+    auto top = getLocalBounds().removeFromTop (80).reduced (20, 18);
+    more.setBounds (top.removeFromRight (40)); top.removeFromRight (10);
+    ab.setBounds (top.removeFromRight (76)); top.removeFromRight (10);
+    next.setBounds (top.removeFromRight (34)); prev.setBounds (top.removeFromRight (34)); top.removeFromRight (10);
+    presets.setBounds (top.removeFromRight (juce::jlimit (150, 260, getWidth() - 780)));
     const int inW = info (Type::Input).width, outW = info (Type::Output).width;
-    view.setBounds (8 + inW + 4, 82, juce::jmax (120, getWidth() - (8 + inW + 4) - (outW + 12)), getHeight() - 82 - 86);
+    view.setBounds (8 + inW, 82, juce::jmax (120, getWidth() - (8 + inW) - (outW + 8)), getHeight() - 82 - 4);
     if (picker) picker->setBounds (getLocalBounds());
     if (eqWin) eqWin->setBounds (getLocalBounds());
     rebuild();
@@ -708,26 +712,50 @@ void RackRoot::paintHeader (juce::Graphics& g)
     auto hdr = juce::Rectangle<float> (12, 10, (float) getWidth() - 24, 70);
     if (skin == 0)
     {
-    // cabecera: logo, nombre y la estatua en tonos grises fundida con el fondo
-        auto hdr = juce::Rectangle<float> (12, 10, (float) getWidth() - 24, 70);
-        { juce::ColourGradient hg (juce::Colour (0xff23252a), 0, hdr.getY(), juce::Colour (0xff17181c), 0, hdr.getBottom(), false); g.setGradientFill (hg); g.fillRoundedRectangle (hdr, 14); }
+        // Cabecera integrada de borde a borde en negro obsidiana con banner panorámico morado/azul (Opción A)
+        const juce::Rectangle<float> bar (0.f, 0.f, (float) getWidth(), 78.f);
+        { juce::ColourGradient hg (juce::Colour (0xff12141a), 0.f, 0.f, juce::Colour (0xff0a0b0f), 0.f, bar.getBottom(), false); g.setGradientFill (hg); g.fillRect (bar); }
+        const float dw = ui::font (30, true).getStringWidthFloat ("DONATELLO") + 2.2f * 8;
+        const bool showSub = presets.getX() > (int) (96.f + dw + 190.f);
+        const float titleRight = showSub ? (96.f + dw + 185.f) : (96.f + dw + 14.f);
         if (statue.isValid())
         {
-            // la estatua se dibuja en franjas verticales con opacidad variable: se funde con el fondo por ambos lados
-            g.saveState(); juce::Path clip; clip.addRoundedRectangle (hdr, 14); g.reduceClipRegion (clip);
-            const float iw = juce::jmin (620.f, hdr.getWidth() * 0.42f), ix = hdr.getX() + hdr.getWidth() * 0.30f, ih = iw * (float) statue.getHeight() / (float) statue.getWidth(), iy = hdr.getCentreY() - ih * 0.55f;
-            const int slices = 64; const float sw = iw / slices, srcW = (float) statue.getWidth() / slices;
-            for (int k = 0; k < slices; ++k)
+            g.saveState();
+            g.reduceClipRegion (bar.toNearestInt());
+            // Banner panorámico centrado en el rostro (u = 0.60, ojos+cejas en v = 0.37)
+            const float ih = bar.getHeight() * 4.30f;
+            const float iw = ih * (float) statue.getWidth() / (float) juce::jmax (1, statue.getHeight());
+            const float cx = (titleRight + (float) presets.getX()) * 0.5f;
+            const float ix = cx - iw * 0.60f;
+            const float iy = bar.getCentreY() - ih * 0.37f;
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (statue, juce::Rectangle<float> (ix, iy, iw, ih));
+
+            // Velos oscuros suaves detrás del título (izquierda) y controles (derecha) para 100% legibilidad
             {
-                const float t = (k + 0.5f) / slices, a = std::pow (std::sin (juce::MathConstants<float>::pi * t), 1.3f) * 0.62f;
-                g.setOpacity (a); g.drawImage (statue, juce::roundToInt (ix + k * sw), juce::roundToInt (iy), juce::roundToInt (sw + 1), juce::roundToInt (ih), juce::roundToInt (k * srcW), 0, juce::roundToInt (srcW + 1), statue.getHeight());
+                const auto scrim = juce::Colour (0xff0a0b0f);
+                juce::ColourGradient lg (scrim.withAlpha (0.88f), 0.f, 0.f, scrim.withAlpha (0.0f), juce::jmax (380.f, titleRight + 110.f), 0.f, false);
+                lg.addColour (0.58, scrim.withAlpha (0.40f));
+                g.setGradientFill (lg); g.fillRect (bar);
+
+                const float rightSpan = juce::jmax (340.f, (float) getWidth() - (float) presets.getX() + 120.f);
+                juce::ColourGradient rg (scrim.withAlpha (0.85f), (float) getWidth(), 0.f, scrim.withAlpha (0.0f), (float) getWidth() - rightSpan, 0.f, false);
+                rg.addColour (0.58, scrim.withAlpha (0.38f));
+                g.setGradientFill (rg); g.fillRect (bar);
+
+                // Viñeta vertical sutil para profundidad empotrada
+                juce::ColourGradient vg (juce::Colours::black.withAlpha (0.26f), 0.f, 0.f, juce::Colours::black.withAlpha (0.42f), 0.f, bar.getBottom(), false);
+                vg.addColour (0.50, juce::Colours::transparentBlack);
+                g.setGradientFill (vg); g.fillRect (bar);
             }
-            g.restoreState(); g.setOpacity (1.0f);
+            g.restoreState();
         }
-        g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawRoundedRectangle (hdr, 14, 1);
-        g.setOpacity (1.0f); if (logo.isValid()) g.drawImage (logo, { 34, 24, 50, 43 }, juce::RectanglePlacement::centred);
-        ui::spacedText (g, "DONATELLO", { 100, 26, 0, 42 }, 30, 2.2f, ui::text(), true);
-        { const float dw = ui::font (30, true).getStringWidthFloat ("DONATELLO") + 2.2f * 8; ui::spacedText (g, "/   AUDIO RACK", { 100 + dw + 18, 28, 0, 40 }, 21, 2.4f, ui::dim()); }
+        // Filo especular fino en el borde superior de la ventana y divisor inferior sutil
+        g.setColour (juce::Colours::white.withAlpha (0.14f)); g.drawHorizontalLine (0, 0.f, (float) getWidth());
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.drawHorizontalLine ((int) bar.getBottom() - 1, 0.f, (float) getWidth());
+        g.setOpacity (1.0f); if (logo.isValid()) g.drawImage (logo, { 26, 18, 50, 43 }, juce::RectanglePlacement::centred);
+        ui::spacedText (g, "DONATELLO", { 92, 20, 0, 42 }, 30, 2.2f, ui::text(), true);
+        if (showSub) ui::spacedText (g, "/   AUDIO RACK", { 92 + dw + 18, 22, 0, 40 }, 21, 2.4f, ui::dim());
     }
     else
     {
@@ -748,7 +776,7 @@ void RackRoot::paintHeader (juce::Graphics& g)
 
 void RackRoot::paint (juce::Graphics& g)
 {
-    const juce::Colour bgTop[4] = { juce::Colour (0xff1b1d21), juce::Colour (0xff1c1b25), juce::Colour (0xff141416), juce::Colour (0xff1c1813) }, bgBot[4] = { juce::Colour (0xff0e0f11), juce::Colour (0xff16151c), juce::Colour (0xff0b0b0c), juce::Colour (0xff100c08) };
+    const juce::Colour bgTop[4] = { juce::Colour (0xff090a0d), juce::Colour (0xff1c1b25), juce::Colour (0xff141416), juce::Colour (0xff1c1813) }, bgBot[4] = { juce::Colour (0xff040507), juce::Colour (0xff16151c), juce::Colour (0xff0b0b0c), juce::Colour (0xff100c08) };
     juce::ColourGradient bgG (bgTop[skin], 0, 0, bgBot[skin], 0, (float) getHeight(), false); g.setGradientFill (bgG); g.fillAll();
     // ilustración del skin a la derecha del rack (queda detrás de los módulos)
     if (skin && skDeco[skin].isValid())
@@ -758,54 +786,56 @@ void RackRoot::paint (juce::Graphics& g)
         g.setOpacity (1.f);
     }
     paintHeader (g);
-    // flujo de señal: navegación rápida (clic = ir al módulo · arrastrar o rueda = desplazar si no caben)
-    const auto fa = flowArea().toFloat(); g.setColour (skin == 1 ? juce::Colour (0xff4b3e63) : skin == 2 ? juce::Colour (0xff2c2a2f) : skin == 3 ? juce::Colour (0xff2b2624) : juce::Colour (0xff1a1c20)); g.fillRoundedRectangle (fa, 14);
-    if (skin && skFlow[skin].isValid())
+
+    // Oclusión bajo el voladizo de la cabecera (solo en skin clásico de borde a borde; en otros skins la cabecera es flotante redondeada)
+    if (skin == 0)
     {
-        const auto& im = skFlow[skin]; const float iw = fa.getHeight() * (float) im.getWidth() / (float) im.getHeight(), x0 = fa.getRight() - iw;
-        g.saveState(); juce::Path cl; cl.addRoundedRectangle (fa, 14); g.reduceClipRegion (cl);
-        g.drawImage (im, { x0, fa.getY(), iw, fa.getHeight() });
-        g.restoreState(); g.setOpacity (1.f);
+        g.setGradientFill (juce::ColourGradient (juce::Colours::black.withAlpha (0.58f), 0.f, 78.f,
+                                                 juce::Colours::transparentBlack, 0.f, 98.f, false));
+        g.fillRect (0.f, 78.f, (float) getWidth(), 20.f);
     }
-    g.setColour (skin ? accent().withAlpha (0.35f) : juce::Colours::white.withAlpha (0.06f)); g.drawRoundedRectangle (fa, 14, 1);
-    // ---- navegador: mapa de todos los módulos (ancho real a escala) y el marco de lo que se ve ahora
+
+    // ---- SOMBRAS REALES 360° SIN RECORTES DETRÁS DE CADA TARJETA (FUNCIONA LIMPIO EN TODOS LOS SKINS)
     {
-        const auto m = navMid(); const float sc = navScale();
-        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (navMap().expanded (4, 2), 8);
-        auto ch = proc.getChain(); std::vector<Slot> all { { Type::Input, 0 } }; all.insert (all.end(), ch.begin(), ch.end());
-        for (size_t i = 0; i < all.size(); ++i)
+        const int n = content->numCards();
+        const int vx = view.getViewPositionX();
+
+        for (int i = 0; i < n; ++i)
         {
-            const int pos = (int) i - 1; const auto cb = content->cardBounds (pos); if (cb.isEmpty()) continue;
-            const auto& T = info (all[i].type); const auto c = juce::Colour (T.colour); bool on = true;
-            if (all[i].type != Type::Input) if (auto* pp = proc.param (all[i].type, all[i].inst, "on")) on = pp->getValue() > 0.5f;
-            const bool pinned = content->isPinned (pos); const auto nm = navMap();
-            const juce::Rectangle<float> r = pinned ? (pos < 0 ? nm.withWidth (navPinW()) : nm.withLeft (nm.getRight() - navPinW())).reduced (1, 0)
-                                                    : juce::Rectangle<float> (m.getX() + (float) cb.getX() * sc + 1, m.getY(), juce::jmax (3.f, (float) cb.getWidth() * sc - 2), m.getHeight());
-            g.setColour (c.withAlpha (on ? 0.30f : 0.10f)); g.fillRoundedRectangle (r, 4);
-            g.setColour (c.withAlpha (pos == selected ? 1.f : on ? 0.65f : 0.3f)); g.drawRoundedRectangle (r, 4, pos == selected ? 1.8f : 1.f);
-            g.fillRect (r.getX() + 3, r.getY() + 3, r.getWidth() - 6, 2.5f);
-            if (r.getWidth() > 26)
-            { g.setColour (on ? ui::text() : ui::dim()); g.setFont (ui::font (juce::jlimit (8.f, 11.5f, r.getWidth() / 9.f), true)); g.drawFittedText (T.name, r.reduced (3, 4).withTrimmedTop (3).toNearestInt(), juce::Justification::centred, 2, 0.7f); }
+            const int pos = i - 1;
+            const auto cb = content->cardBounds (pos);
+            if (cb.isEmpty()) continue;
+            const bool pinned = content->isPinned (pos);
+            const float rx = (float) (pinned ? cb.getX() : (view.getX() + cb.getX() - vx));
+            const float ry = (float) (pinned ? cb.getY() : (view.getY() + cb.getY()));
+            const float rw = (float) cb.getWidth();
+            const float rh = (float) cb.getHeight();
+            const auto cardR = juce::Rectangle<float> (rx, ry, rw, rh).reduced (3.f);
+
+            juce::Graphics::ScopedSaveState ss (g);
+            if (! pinned) g.reduceClipRegion (view.getX() - 8, 78, view.getWidth() + 16, getHeight() - 78);
+            ui::cardShadow (g, cardR, 14.f);
         }
-        if (const auto ab = content->addBounds(); ! ab.isEmpty())
-        { const juce::Rectangle<float> r (m.getX() + (float) ab.getX() * sc + 1, m.getY() + 4, juce::jmax (3.f, (float) ab.getWidth() * sc - 2), m.getHeight() - 8);
-          g.setColour (juce::Colours::white.withAlpha (0.18f)); g.drawRoundedRectangle (r, 4, 1); }
-        // marco de la vista (arrástralo; clic fuera = saltar ahí)
-        const auto fr = navFrame(); const auto acc = skin ? accent() : juce::Colours::white;
-        g.setColour (acc.withAlpha (0.08f)); g.fillRoundedRectangle (fr, 6);
-        juce::Path fp; fp.addRoundedRectangle (fr, 6); ui::glowStroke (g, fp, acc.withAlpha (0.95f), 1.8f, 8);
-        // botones: inicio · final · añadir
-        auto nb = navButtons();
-        for (int i = 0; i < 3; ++i)
+
+        // Borde inferior discreto del chasis
+        g.setColour (juce::Colours::white.withAlpha (0.04f));
+        g.drawHorizontalLine (getHeight() - 1, 0.f, (float) getWidth());
+
+        // Si el rack excede el monitor (modo scroll), indicador ultra-sutil al borde inferior
+        if (content->getWidth() > view.getViewWidth() + 2)
         {
-            const auto r = nb[(size_t) i]; const bool h = hoverNav == i; const auto c = r.getCentre();
-            if (i == 2) { juce::Path pp; pp.addEllipse (r); ui::glowStroke (g, pp, juce::Colour (0xff8b5cf6).withAlpha (h ? 1.f : 0.75f), 1.6f, h ? 12 : 6); g.setColour (juce::Colour (0xff8b5cf6).withAlpha (h ? 0.32f : 0.16f)); g.fillEllipse (r); }
-            else { g.setColour (juce::Colour (h ? 0xff34373e : 0xff23262c)); g.fillRoundedRectangle (r, 9); g.setColour (juce::Colours::white.withAlpha (h ? 0.35f : 0.14f)); g.drawRoundedRectangle (r, 9, 1); }
-            g.setColour (h ? juce::Colours::white : ui::text().withAlpha (0.9f));
-            if (i == 2) { g.drawLine (c.x - 8, c.y, c.x + 8, c.y, 2.2f); g.drawLine (c.x, c.y - 8, c.x, c.y + 8, 2.2f); }
-            else { const float d = i == 0 ? -1.f : 1.f; juce::Path ar; ar.startNewSubPath (c.x - 4 * d, c.y - 6); ar.lineTo (c.x + 3 * d, c.y); ar.lineTo (c.x - 4 * d, c.y + 6); g.strokePath (ar, juce::PathStrokeType (2.f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded)); g.drawLine (c.x + 6 * d, c.y - 7, c.x + 6 * d, c.y + 7, 2.f); }
+            const float trackX = (float) view.getX() + 12.f;
+            const float trackW = juce::jmax (40.f, (float) view.getWidth() - 24.f);
+            const float ratio  = (float) view.getViewWidth() / (float) juce::jmax (1, content->getWidth());
+            const float thumbW = juce::jmax (24.f, trackW * ratio);
+            const float thumbX = trackX + (float) vx / (float) juce::jmax (1, content->getWidth()) * trackW;
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.fillRoundedRectangle (trackX, (float) getHeight() - 6.f, trackW, 2.5f, 1.25f);
+            g.setColour (juce::Colours::white.withAlpha (0.28f));
+            g.fillRoundedRectangle (thumbX, (float) getHeight() - 6.f, thumbW, 2.5f, 1.25f);
         }
     }
+
     if (toastUntil)
     {
         const auto tr = juce::Rectangle<float> ((float) getWidth() / 2 - 170, 96, 340, 34); g.setColour (juce::Colour (0xff22252b)); g.fillRoundedRectangle (tr, 10);

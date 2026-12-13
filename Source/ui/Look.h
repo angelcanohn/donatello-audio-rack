@@ -69,7 +69,7 @@ inline void skinTitle (juce::Graphics& g, const juce::String& s, juce::Rectangle
 // de cada medidor: era ~3/4 del trabajo de la interfaz). Mismo resultado píxel a píxel.
 inline void cardShadow (juce::Graphics& g, juce::Rectangle<float> r, float rad)
 {
-    constexpr int radius = 22; const juce::Point<float> frac (r.getX() - std::floor (r.getX()), r.getY() - std::floor (r.getY()));
+    constexpr int radius = 16; const juce::Point<float> frac (r.getX() - std::floor (r.getX()), r.getY() - std::floor (r.getY()));
     struct Entry { juce::Image img; juce::Point<int> pos; };
     static std::map<juce::String, Entry> cache;
     const auto key = juce::String (r.getWidth(), 2) + "x" + juce::String (r.getHeight(), 2) + "@" + juce::String (frac.x, 3) + "," + juce::String (frac.y, 3) + "/" + juce::String (rad, 1);
@@ -77,20 +77,25 @@ inline void cardShadow (juce::Graphics& g, juce::Rectangle<float> r, float rad)
     if (it == cache.end())
     {
         if (cache.size() > 64) cache.clear();
-        juce::Path sh; sh.addRoundedRectangle (juce::Rectangle<float> (frac.x, frac.y + 6, r.getWidth(), r.getHeight()), rad);
+        juce::Path sh; sh.addRoundedRectangle (juce::Rectangle<float> (frac.x, frac.y + 5, r.getWidth(), r.getHeight()), rad);
         const auto area = sh.getBounds().getSmallestIntegerContainer().expanded (radius + 1);
         juce::Image pathImage { juce::Image::SingleChannel, area.getWidth(), area.getHeight(), true };
         { juce::Graphics g2 (pathImage); g2.setColour (juce::Colours::white); g2.fillPath (sh, juce::AffineTransform::translation ((float) -area.getX(), (float) -area.getY())); }
         juce::Image blurred; juce::ImageEffects::applySingleChannelBoxBlurEffect (radius, pathImage, blurred);
         it = cache.emplace (key, Entry { blurred, area.getPosition() }).first;
     }
-    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    // Sombra amplia difusa (sin recorte) + sombra de contacto ajustada al borde redondeado
+    g.setColour (juce::Colours::black.withAlpha (0.62f));
     g.drawImageAt (it->second.img, (int) std::floor (r.getX()) + it->second.pos.x, (int) std::floor (r.getY()) + it->second.pos.y, true);
+    g.setColour (juce::Colours::black.withAlpha (0.42f));
+    g.drawRoundedRectangle (r.expanded (1.f).translated (0.f, 1.5f), rad + 1.f, 2.5f);
 }
 inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool hot = false, int skin = 0)
 {
     const float rad = 14;
-    cardShadow (g, r, rad);
+    // La sombra difusa completa se dibuja en RackRoot::paint (detrás de cada tarjeta, sin recortes de componente)
+    g.setColour (juce::Colours::black.withAlpha (0.34f));
+    g.drawRoundedRectangle (r.expanded (0.8f).translated (0.f, 1.f), rad + 0.8f, 1.8f);
     if (skin == 1)
     {
         juce::ColourGradient cu (juce::Colour (0xff9a4a32), r.getX(), r.getY(), juce::Colour (0xff4b1d12), r.getRight(), r.getBottom(), false);
@@ -105,29 +110,84 @@ inline void drawCard (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour 
         return;
     }
     const int sk = uiSkin();
-    const juce::Colour top[4] = { juce::Colour (0xff2a2d33), juce::Colour (0xff463c6a), juce::Colour (0xff272229), juce::Colour (0xff2e241a) },
-                       bot[4] = { juce::Colour (0xff17191d), juce::Colour (0xff27223f), juce::Colour (0xff121013), juce::Colour (0xff15100b) },
+    const juce::Colour top[4] = { juce::Colour (0xff1c1e24), juce::Colour (0xff463c6a), juce::Colour (0xff272229), juce::Colour (0xff2e241a) },
+                       bot[4] = { juce::Colour (0xff0c0d11), juce::Colour (0xff27223f), juce::Colour (0xff121013), juce::Colour (0xff15100b) },
                        edge[4] = { juce::Colours::white, juce::Colour (0xfff29ad0), juce::Colour (0xffc65cf2), juce::Colour (0xffd2a05a) };
     juce::ColourGradient gr (top[sk], r.getCentreX(), r.getY(), bot[sk], r.getCentreX(), r.getBottom(), false);
+    gr.addColour (0.38, sk == 0 ? juce::Colour (0xff121419) : bot[sk].interpolatedWith (top[sk], 0.4f));
     g.setGradientFill (gr); g.fillRoundedRectangle (r, rad);
     if (sk) if (auto tex = skinArt (juce::String ("tex_") + skinName (sk) + "_jpg"); tex.isValid())
     { juce::FillType ft (tex, juce::AffineTransform::translation (r.getX(), r.getY())); ft.setOpacity (sk == 1 ? 0.22f : 0.30f); g.setFillType (ft); g.fillRoundedRectangle (r, rad); }
-    // reflejo superior y tinte muy sutil del color del módulo
-    juce::ColourGradient tint (c.withAlpha (on ? 0.07f : 0.0f), r.getCentreX(), r.getY(), c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.5f, false);
-    g.setGradientFill (tint); g.fillRoundedRectangle (r, rad);
-    g.setColour (juce::Colours::white.withAlpha (0.07f)); g.drawHorizontalLine ((int) r.getY() + 1, r.getX() + rad, r.getRight() - rad);
-    g.setColour (hot ? c.withAlpha (0.8f) : edge[sk].withAlpha (sk ? 0.45f : 0.10f)); g.drawRoundedRectangle (r.reduced (0.5f), rad, hot ? 1.8f : (sk ? 1.4f : 1.f));
-    if (hot) { juce::Path p; p.addRoundedRectangle (r, rad); for (int i = 1; i <= 3; ++i) { g.setColour (c.withAlpha (0.07f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); } }
+
+    // Iluminación de cristal retroiluminado (1 a 1 con el mockup Photoshop: halo vivo arriba + power + base luminosa)
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        juce::Path clip; clip.addRoundedRectangle (r, rad); g.reduceClipRegion (clip);
+        const auto hiCol = on ? c.interpolatedWith (juce::Colours::white, 0.62f) : juce::Colours::white;
+        if (on)
+        {
+            // Halo radial intenso en la zona superior
+            juce::ColourGradient bloom (c.withAlpha (sk ? 0.22f : 0.42f), r.getCentreX(), r.getY() - 10.f,
+                                        c.withAlpha (0.0f), r.getCentreX(), r.getY() + r.getHeight() * 0.38f, true);
+            bloom.addColour (0.42, c.withAlpha (sk ? 0.08f : 0.16f));
+            g.setGradientFill (bloom); g.fillRect (r.withHeight (r.getHeight() * 0.42f));
+
+            // Foco intenso alrededor del botón de encendido arriba a la izquierda
+            juce::ColourGradient pGlow (c.withAlpha (0.40f), r.getX() + 26.f, r.getY() + 24.f,
+                                        c.withAlpha (0.0f), r.getX() + 126.f, r.getY() + 124.f, true);
+            pGlow.addColour (0.40, c.withAlpha (0.14f));
+            g.setGradientFill (pGlow); g.fillRect (r.withHeight (140.f));
+        }
+
+        // Filo especular superior brillante (vidrio biselado iluminado)
+        juce::ColourGradient topSpec (hiCol.withAlpha (0.0f), r.getX() + 6.f, r.getY() + 1.f,
+                                      hiCol.withAlpha (0.0f), r.getRight() - 6.f, r.getY() + 1.f, false);
+        topSpec.addColour (0.15, hiCol.withAlpha (on ? 0.64f : 0.12f));
+        topSpec.addColour (0.50, hiCol.withAlpha (on ? 0.86f : 0.16f));
+        topSpec.addColour (0.85, hiCol.withAlpha (on ? 0.64f : 0.12f));
+        g.setGradientFill (topSpec);
+        g.fillRect (r.getX() + rad * 0.35f, r.getY() + 0.4f, r.getWidth() - rad * 0.7f, 1.7f);
+    }
+
+    // Borde degradado luminoso arriba, grafito limpio y discreto abajo (Opción B)
+    if (hot)
+    {
+        g.setColour (c.withAlpha (0.90f));
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.8f);
+        juce::Path p; p.addRoundedRectangle (r, rad);
+        for (int i = 1; i <= 3; ++i) { g.setColour (c.withAlpha (0.08f)); g.strokePath (p, juce::PathStrokeType (2.f + 3.f * (float) i)); }
+    }
+    else
+    {
+        juce::ColourGradient bGrad ((on && ! sk ? c.interpolatedWith (juce::Colours::white, 0.45f).withAlpha (0.72f) : edge[sk].withAlpha (sk ? 0.45f : 0.14f)),
+                                    r.getCentreX(), r.getY(),
+                                    edge[sk].withAlpha (sk ? 0.22f : 0.11f),
+                                    r.getCentreX(), r.getBottom(), false);
+        bGrad.addColour (0.34, edge[sk].withAlpha (sk ? 0.25f : 0.14f));
+        bGrad.addColour (0.82, edge[sk].withAlpha (sk ? 0.20f : 0.11f));
+        g.setGradientFill (bGrad);
+        g.drawRoundedRectangle (r.reduced (0.5f), rad, sk ? 1.4f : 1.15f);
+    }
     if (! on) { g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r, rad); }
 }
 
-// icono de encendido
+// icono de encendido con halo LED + núcleo blanco brillante
 inline void drawPower (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on)
 {
     const auto col = on ? c : dim().withAlpha (0.6f); const float s = std::min (r.getWidth(), r.getHeight()) * 0.42f; const auto ctr = r.getCentre();
     juce::Path p; p.addCentredArc (ctr.x, ctr.y, s, s, 0, juce::MathConstants<float>::pi * 0.22f, juce::MathConstants<float>::pi * 1.78f, true);
     p.startNewSubPath (ctr.x, ctr.y - s * 1.15f); p.lineTo (ctr.x, ctr.y - s * 0.1f);
-    if (on) glowStroke (g, p, col, 2.4f, 6); else { g.setColour (col); g.strokePath (p, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)); }
+    if (on)
+    {
+        glowStroke (g, p, col, 2.5f, 11);
+        g.setColour (col.interpolatedWith (juce::Colours::white, 0.72f));
+        g.strokePath (p, juce::PathStrokeType (1.45f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    else
+    {
+        g.setColour (col);
+        g.strokePath (p, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
 }
 
 class Look : public juce::LookAndFeel_V4

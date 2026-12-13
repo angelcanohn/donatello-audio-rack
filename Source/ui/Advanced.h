@@ -430,7 +430,6 @@ public:
             return s;
         };
 
-        delayK.reset (mkK (1, juce::Colours::white));
         fbK.reset    (mkK (1, juce::Colours::white));
         mixK.reset   (mkK (1, juce::Colours::white));
         outK.reset   (mkK (2, juce::Colour (0xff191a1d)));
@@ -448,7 +447,17 @@ public:
         outA = std::make_unique<SA> (proc.apvts, pid (T, inst, "out"), *outK);
         if (auto* q = proc.param (T, inst, "out")) outK->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
 
-        // Filter LINK: al arrastrar HP o LP con LINK encendido, el otro se mueve manteniendo la relación de octavas
+        // Filter LINK: ancla la posición normalizada al iniciar el arrastre para girar en espejo 1:1 sin desfase
+        auto anchorFilters = [this]
+        {
+            linkAnchorHp = hpK->valueToProportionOfLength (hpK->getValue());
+            linkAnchorLp = lpK->valueToProportionOfLength (lpK->getValue());
+            linkDragActive = true;
+        };
+        hpK->onDragStart   = anchorFilters;
+        lpK->onDragStart   = anchorFilters;
+        hpK->onDragEnd     = [this] { linkDragActive = false; };
+        lpK->onDragEnd     = [this] { linkDragActive = false; };
         hpK->onValueChange = [this] { onFilterMoved (true);  repaint(); };
         lpK->onValueChange = [this] { onFilterMoved (false); repaint(); };
 
@@ -620,25 +629,12 @@ private:
         bindK (blurA,    *blurK,    "bl");
         bindK (panAmtA,  *panAmtK,  "pd");
 
-        lastHp = (float) hpK->getValue();
-        lastLp = (float) lpK->getValue();
+        linkDragActive = false;
+        lastHpNorm = hpK->valueToProportionOfLength (hpK->getValue());
+        lastLpNorm = lpK->valueToProportionOfLength (lpK->getValue());
         if (uMode (u) != 2) editSide = 0;
-        rebindDelayKnob();
         rebindPanRateKnob();
         repaint();
-    }
-
-    void rebindDelayKnob()
-    {
-        const int u = activeTab;
-        const bool isMs = (uTb (u) == 2);
-        const bool rightSide = (uMode (u) == 2) && (editSide == 1);
-        const char* suf = isMs ? (rightSide ? "msR" : "msL") : (rightSide ? "dR" : "dL");
-        delayA.reset();
-        const auto id = pid (T, inst, uid (u, suf).toRawUTF8());
-        delayA = std::make_unique<SA> (proc.apvts, id, *delayK);
-        if (auto* q = proc.apvts.getParameter (id)) delayK->setDoubleClickReturnValue (true, q->convertFrom0to1 (q->getDefaultValue()));
-        boundTb = uTb (u); boundSide = rightSide ? 1 : 0; boundTab = u;
     }
 
     void rebindPanRateKnob()
@@ -655,26 +651,94 @@ private:
     void onFilterMoved (bool movedHp)
     {
         if (linking) return;
-        const float curHp = (float) hpK->getValue(), curLp = (float) lpK->getValue();
-        if (uval (activeTab, "flk") > 0.5f)
+        const double curHpNorm = hpK->valueToProportionOfLength (hpK->getValue());
+        const double curLpNorm = lpK->valueToProportionOfLength (lpK->getValue());
+        const bool userDriven = linkDragActive
+            || (movedHp ? hpK->isMouseOverOrDragging() : lpK->isMouseOverOrDragging());
+        if (uval (activeTab, "flk") > 0.5f && userDriven)
         {
             linking = true;
-            if (movedHp && lastHp > 1.f && std::abs (curHp - lastHp) > 0.01f)
+            if (movedHp)
             {
-                const float ratio = curHp / lastHp;
-                const float nextLp = juce::jlimit (20.f, 20000.f, lastLp * ratio);
+                const double baseHp = linkDragActive ? linkAnchorHp : lastHpNorm;
+                const double baseLp = linkDragActive ? linkAnchorLp : lastLpNorm;
+                const double delta  = curHpNorm - baseHp;
+                const double targetNorm = juce::jlimit (0.0, 1.0, baseLp - delta);
+                const double minLp = std::min (20000.0, hpK->getValue() * 1.15);
+                const double nextLp = juce::jlimit (minLp, 20000.0, lpK->proportionOfLengthToValue (targetNorm));
                 lpK->setValue (nextLp, juce::sendNotificationSync);
             }
-            else if (! movedHp && lastLp > 1.f && std::abs (curLp - lastLp) > 0.01f)
+            else
             {
-                const float ratio = curLp / lastLp;
-                const float nextHp = juce::jlimit (20.f, 20000.f, lastHp * ratio);
+                const double baseHp = linkDragActive ? linkAnchorHp : lastHpNorm;
+                const double baseLp = linkDragActive ? linkAnchorLp : lastLpNorm;
+                const double delta  = curLpNorm - baseLp;
+                const double targetNorm = juce::jlimit (0.0, 1.0, baseHp - delta);
+                const double maxHp = std::max (20.0, lpK->getValue() / 1.15);
+                const double nextHp = juce::jlimit (20.0, maxHp, hpK->proportionOfLengthToValue (targetNorm));
                 hpK->setValue (nextHp, juce::sendNotificationSync);
             }
             linking = false;
         }
-        lastHp = (float) hpK->getValue();
-        lastLp = (float) lpK->getValue();
+        lastHpNorm = hpK->valueToProportionOfLength (hpK->getValue());
+        lastLpNorm = lpK->valueToProportionOfLength (lpK->getValue());
+    }
+
+    void closeInlineEdit()
+    {
+        if (msEdit) { removeChildComponent (msEdit.get()); msEdit.reset(); repaint (ledScreenRect().toNearestInt()); }
+    }
+
+    void openScreenPickerOrEdit (int side)
+    {
+        const int u = activeTab;
+        const int tb = uTb (u);
+        const bool rightSide = (uMode (u) == 2) && (side == 1);
+        if (tb == 2)
+        {
+            // Edición directa de ms dentro de la pantalla LED
+            closeInlineEdit();
+            msEdit = std::make_unique<juce::TextEditor>();
+            const auto sc = ledScreenRect();
+            const auto r = (uMode (u) == 2)
+                ? (rightSide ? sc.withLeft (sc.getCentreX()).reduced (6.f, 22.f) : sc.withWidth (sc.getWidth() * 0.5f).reduced (6.f, 22.f))
+                : sc.reduced (14.f, 22.f);
+            msEdit->setBounds (r.toNearestInt());
+            msEdit->setJustification (juce::Justification::centred);
+            msEdit->setFont (juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 20.f, juce::Font::bold)));
+            msEdit->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff120404));
+            msEdit->setColour (juce::TextEditor::textColourId, juce::Colour (0xffff453a));
+            msEdit->setColour (juce::TextEditor::outlineColourId, juce::Colour (0xffff453a).withAlpha (0.8f));
+            msEdit->setColour (juce::TextEditor::focusedOutlineColourId, juce::Colour (0xffffb82e));
+            msEdit->setInputRestrictions (6, "0123456789.");
+            msEdit->setText (juce::String (juce::roundToInt (uval (u, rightSide ? "msR" : "msL"))), false);
+            msEdit->selectAll();
+            auto commit = [this, u, rightSide]
+            {
+                if (! msEdit) return;
+                const float v = juce::jlimit (1.f, 3500.f, msEdit->getText().getFloatValue());
+                if (msEdit->getText().trim().isNotEmpty()) uset (u, rightSide ? "msR" : "msL", v);
+                closeInlineEdit();
+            };
+            msEdit->onReturnKey = commit;
+            msEdit->onFocusLost = commit;
+            msEdit->onEscapeKey = [this] { closeInlineEdit(); };
+            addAndMakeVisible (*msEdit);
+            msEdit->grabKeyboardFocus();
+            return;
+        }
+        // Menú rápido de las 17 divisiones musicales en HOST / BPM
+        juce::PopupMenu menu;
+        const int cur = juce::jlimit (0, 16, juce::roundToInt (uval (u, rightSide ? "dR" : "dL")));
+        const auto& D = ac::divs();
+        for (int k = 0; k < (int) D.size(); ++k)
+            menu.addItem (k + 1, D[(size_t) k].name, true, k == cur);
+        const auto target = localAreaToGlobal (ledScreenRect().toNearestInt());
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (target),
+            [this, u, rightSide] (int res)
+            {
+                if (res > 0) { uset (u, rightSide ? "dR" : "dL", (float) (res - 1)); repaint(); }
+            });
     }
 
     void tapNow()
@@ -870,15 +934,15 @@ private:
         // Coloca el botón X de AdvWin justo al borde derecho del encabezado
         if (auto* cl = findChildWithID ("close")) cl->setBounds ((int) hd.getRight() - 32, (int) hd.getCentreY() - 13, 26, 26);
 
-        // 4 Perillas principales en el panel superior
+        // 3 Perillas principales más grandes en el panel superior (FEEDBACK · DRY/WET · OUT)
         const auto u = upperPlate();
-        const float kx0 = u.getX() + u.getWidth() * 0.598f;
+        const float kx0 = u.getX() + u.getWidth() * 0.600f;
         const float kx1 = meterRect().getX() - 14.f;
-        const float cell = (kx1 - kx0) / 4.f;
-        const int big = juce::jlimit (56, 86, (int) juce::jmin (cell * 0.88f, u.getHeight() * 0.44f));
-        const int ky = (int) (u.getY() + u.getHeight() * 0.30f);
-        juce::Slider* topK[4] = { delayK.get(), fbK.get(), mixK.get(), outK.get() };
-        for (int k = 0; k < 4; ++k)
+        const float cell = (kx1 - kx0) / 3.f;
+        const int big = juce::jlimit (62, 94, (int) juce::jmin (cell * 0.86f, u.getHeight() * 0.47f));
+        const int ky = (int) (u.getY() + u.getHeight() * 0.28f);
+        juce::Slider* topK[3] = { fbK.get(), mixK.get(), outK.get() };
+        for (int k = 0; k < 3; ++k)
             topK[k]->setBounds ((int) (kx0 + cell * ((float) k + 0.5f)) - big / 2, ky, big, big);
 
         // Perillas FX en el panel inferior
@@ -1349,23 +1413,22 @@ private:
             g.drawText (anLbl[k], seg, juce::Justification::centred);
         }
 
-        // Etiquetas y valores de las 4 perillas principales (DELAY · FEEDBACK · DRY/WET · OUT)
+        // Etiquetas y valores de las 3 perillas principales (FEEDBACK · DRY/WET · OUT)
         {
-            juce::Slider* topK[4] = { delayK.get(), fbK.get(), mixK.get(), outK.get() };
-            const char* topN[4]   = { "DELAY", "FEEDBACK", "DRY / WET", "OUT" };
-            juce::String topV[4]  = {
-                msS (unitMs (u, (uMode (u) == 2) ? editSide : 0)),
+            juce::Slider* topK[3] = { fbK.get(), mixK.get(), outK.get() };
+            const char* topN[3]   = { "FEEDBACK", "DRY / WET", "OUT" };
+            juce::String topV[3]  = {
                 juce::String (juce::roundToInt (fbK->getValue())) + " %",
                 juce::String (juce::roundToInt (mixK->getValue())) + " %",
                 (outK->getValue() > 0.05 ? "+" : "") + juce::String (outK->getValue(), 1) + " dB"
             };
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 3; ++k)
             {
                 const auto kb = topK[k]->getBounds().toFloat();
-                g.setColour (ink); g.setFont (font (11.5f, true));
-                g.drawText (topN[k], juce::Rectangle<float> (kb.getCentreX() - 48.f, kb.getY() - 22.f, 96.f, 16.f), juce::Justification::centred);
-                g.setColour (inkDim); g.setFont (font (11.5f, true));
-                g.drawText (topV[k], juce::Rectangle<float> (kb.getCentreX() - 48.f, kb.getBottom() + 8.f, 96.f, 16.f), juce::Justification::centred);
+                g.setColour (ink); g.setFont (font (12.f, true));
+                g.drawText (topN[k], juce::Rectangle<float> (kb.getCentreX() - 52.f, kb.getY() - 22.f, 104.f, 16.f), juce::Justification::centred);
+                g.setColour (inkDim); g.setFont (font (12.f, true));
+                g.drawText (topV[k], juce::Rectangle<float> (kb.getCentreX() - 52.f, kb.getBottom() + 8.f, 104.f, 16.f), juce::Justification::centred);
             }
         }
 
@@ -1509,13 +1572,21 @@ private:
 
         // HOST / BPM / MS
         for (int k = 0; k < 3; ++k)
-            if (tbBtnRect (k).contains (pos)) { uset (u, "tb", (float) k); rebindDelayKnob(); repaint(); return; }
+            if (tbBtnRect (k).contains (pos)) { closeInlineEdit(); uset (u, "tb", (float) k); repaint(); return; }
 
-        // Pantalla LED: en DUAL L/R clic izquierda/derecha elige el lado que edita DELAY y flechas
-        if (ledScreenRect().contains (pos) && uMode (u) == 2)
+        // Pantalla LED: arrastrar arriba/abajo edita directamente división o ms; clic abre menú / texto
+        if (ledScreenRect().contains (pos))
         {
-            editSide = (pos.x < ledScreenRect().getCentreX()) ? 0 : 1;
-            rebindDelayKnob(); repaint(); return;
+            closeInlineEdit();
+            if (uMode (u) == 2) editSide = (pos.x < ledScreenRect().getCentreX()) ? 0 : 1;
+            const bool rightSide = (uMode (u) == 2) && (editSide == 1);
+            const bool isMs = (uTb (u) == 2);
+            scrDrag = true; scrDragMoved = false; scrStartY = pos.y;
+            scrParamKey = uid (u, isMs ? (rightSide ? "msR" : "msL") : (rightSide ? "dR" : "dL"));
+            scrStartVal = val (scrParamKey.toRawUTF8());
+            begin (scrParamKey.toRawUTF8());
+            repaint (ledScreenRect().toNearestInt());
+            return;
         }
 
         // Flechas ▲ / ▼
@@ -1523,10 +1594,11 @@ private:
         if (stepBtnRect (1).contains (pos)) { stepDelay (-1, e.mods.isShiftDown()); return; }
 
         // MODE 2x3: STEREO(0), DUAL L/R(1), ØL(2), PING PONG(3), LoFi(4), ØR(5)
-        if (modeBtnRect (0).contains (pos)) { uset (u, "mode", 0.f); editSide = 0; rebindDelayKnob(); repaint(); return; }
-        if (modeBtnRect (1).contains (pos)) { uset (u, "mode", 2.f); rebindDelayKnob(); repaint(); return; }
+        // PING PONG y DUAL L/R se activan y desactivan al volver a pulsarlos (al apagar vuelven a STEREO, como H-Delay)
+        if (modeBtnRect (0).contains (pos)) { closeInlineEdit(); uset (u, "mode", 0.f); editSide = 0; repaint(); return; }
+        if (modeBtnRect (1).contains (pos)) { closeInlineEdit(); const int nxt = (uMode (u) == 2) ? 0 : 2; uset (u, "mode", (float) nxt); if (nxt != 2) editSide = 0; repaint(); return; }
         if (modeBtnRect (2).contains (pos)) { uset (u, "iL", uval (u, "iL") > 0.5f ? 0.f : 1.f); repaint(); return; }
-        if (modeBtnRect (3).contains (pos)) { uset (u, "mode", 1.f); editSide = 0; rebindDelayKnob(); repaint(); return; }
+        if (modeBtnRect (3).contains (pos)) { closeInlineEdit(); const int nxt = (uMode (u) == 1) ? 0 : 1; uset (u, "mode", (float) nxt); editSide = 0; repaint(); return; }
         if (modeBtnRect (4).contains (pos)) { uset (u, "lo", uval (u, "lo") > 0.5f ? 0.f : 1.f); repaint(); return; }
         if (modeBtnRect (5).contains (pos)) { uset (u, "iR", uval (u, "iR") > 0.5f ? 0.f : 1.f); repaint(); return; }
 
@@ -1543,7 +1615,13 @@ private:
             if (fxLedRect (k).expanded (6.f).contains (pos)) { uset (u, fxOnId[k], uval (u, fxOnId[k]) > 0.5f ? 0.f : 1.f); repaint(); return; }
 
         // FILTERS LINK y AUTO PAN SYNC
-        if (linkBtnRect().contains (pos))    { uset (u, "flk", uval (u, "flk") > 0.5f ? 0.f : 1.f); repaint(); return; }
+        if (linkBtnRect().contains (pos))
+        {
+            uset (u, "flk", uval (u, "flk") > 0.5f ? 0.f : 1.f);
+            lastHpNorm = hpK->valueToProportionOfLength (hpK->getValue());
+            lastLpNorm = lpK->valueToProportionOfLength (lpK->getValue());
+            repaint(); return;
+        }
         if (panSyncBtnRect().contains (pos)) { uset (u, "ps",  uval (u, "ps")  > 0.5f ? 0.f : 1.f); rebindPanRateKnob(); repaint(); return; }
 
         // Barra inferior: DUCKING LED, PARALLEL/SERIAL
@@ -1552,9 +1630,66 @@ private:
         if (routeSegRect (1).contains (pos)) { begin ("ser"); setVal ("ser", 1.f); end ("ser"); repaint(); return; }
     }
 
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! scrDrag) return;
+        const float dy = scrStartY - e.position.y;
+        if (std::abs (dy) > 3.f) scrDragMoved = true;
+        if (! scrDragMoved) return;
+        const int u = activeTab;
+        if (uTb (u) == 2)
+        {
+            // Arrastre suave en ms (Shift = fino 1 ms; normal = escala musical)
+            const float next = e.mods.isShiftDown()
+                ? juce::jlimit (1.f, 3500.f, std::round (scrStartVal + dy * 0.5f))
+                : juce::jlimit (1.f, 3500.f, (float) std::round (scrStartVal * std::pow (2.0, (double) dy / 120.0)));
+            setVal (scrParamKey.toRawUTF8(), next);
+        }
+        else
+        {
+            const int step = juce::roundToInt (dy / 14.f);
+            const int next = juce::jlimit (0, 16, juce::roundToInt (scrStartVal) + step);
+            setVal (scrParamKey.toRawUTF8(), (float) next);
+        }
+        repaint();
+    }
+
     void mouseUp (const juce::MouseEvent&) override
     {
         if (tapDown) { tapDown = false; repaint (tapBtnRect().expanded (8.f).toNearestInt()); }
+        if (scrDrag)
+        {
+            end (scrParamKey.toRawUTF8());
+            scrDrag = false;
+            if (! scrDragMoved) openScreenPickerOrEdit (editSide);
+        }
+    }
+
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
+    {
+        if (ledScreenRect().contains (e.position) && std::abs (wheel.deltaY) > 0.001f)
+        {
+            if (uMode (activeTab) == 2) editSide = (e.position.x < ledScreenRect().getCentreX()) ? 0 : 1;
+            stepDelay (wheel.deltaY > 0.f ? +1 : -1, e.mods.isShiftDown());
+            return;
+        }
+        AdvWin::mouseWheelMove (e, wheel);
+    }
+
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const auto pos = e.position;
+        if (ledScreenRect().contains (pos)) { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); return; }
+        bool overBtn = tapBtnRect().contains (pos) || stepBtnRect (0).contains (pos) || stepBtnRect (1).contains (pos)
+                    || linkBtnRect().contains (pos) || panSyncBtnRect().contains (pos)
+                    || duckLedRect().expanded (6.f).contains (pos)
+                    || routeSegRect (0).contains (pos) || routeSegRect (1).contains (pos)
+                    || clipLedRect().expanded (6.f).contains (pos);
+        for (int k = 0; k < 3 && ! overBtn; ++k) overBtn = tabRect (k).contains (pos) || tbBtnRect (k).contains (pos);
+        for (int k = 0; k < 6 && ! overBtn; ++k) overBtn = modeBtnRect (k).contains (pos);
+        for (int k = 0; k < 5 && ! overBtn; ++k) overBtn = analogSegRect (k).contains (pos);
+        for (int k = 0; k < 4 && ! overBtn; ++k) overBtn = fxLedRect (k).expanded (6.f).contains (pos);
+        setMouseCursor (overBtn ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
     void tickAdv() override
@@ -1563,9 +1698,6 @@ private:
         const int u = activeTab;
         const bool pSync = uval (u, "ps") > 0.5f;
         if (pSync != boundPanSync) rebindPanRateKnob();
-        const int curTb = uTb (u);
-        const int wantSide = (uMode (u) == 2) ? editSide : 0;
-        if (curTb != boundTb || wantSide != boundSide || u != boundTab) rebindDelayKnob();
 
         // Medidor L/R vivo (solo repinta si el nivel cambió de verdad)
         const float pL = proc.acdPkL[inst].exchange (0.f);
@@ -1586,17 +1718,20 @@ private:
         }
     }
 
-    std::unique_ptr<juce::Slider> delayK, fbK, mixK, outK;
+    std::unique_ptr<juce::Slider> fbK, mixK, outK;
     std::unique_ptr<juce::Slider> modDepK, modRateK, hpK, lpK, blurK, panAmtK, panRateK;
-    std::unique_ptr<SA> delayA, fbA, mixA, outA;
+    std::unique_ptr<SA> fbA, mixA, outA;
     std::unique_ptr<SA> modDepA, modRateA, hpA, lpA, blurA, panAmtA, panRateA;
+    std::unique_ptr<juce::TextEditor> msEdit;
     juce::Slider dkS; std::unique_ptr<SA> dkSA;
     juce::Image bgCache[3]; juce::Rectangle<int> cacheBounds;
 
     int activeTab = 0, editSide = 0;
-    int boundTab = -1, boundTb = -1, boundSide = -1;
-    bool boundPanSync = true, linking = false, clipLatch = false, tapDown = false;
-    float lastHp = 20.f, lastLp = 20000.f, meterL = 0.f, meterR = 0.f, tapFlash = 0.f;
+    bool boundPanSync = true, linking = false, linkDragActive = false, clipLatch = false, tapDown = false;
+    bool scrDrag = false, scrDragMoved = false;
+    float scrStartY = 0.f, scrStartVal = 0.f; juce::String scrParamKey;
+    double linkAnchorHp = 0.0, linkAnchorLp = 1.0, lastHpNorm = 0.0, lastLpNorm = 1.0;
+    float meterL = 0.f, meterR = 0.f, tapFlash = 0.f;
     std::vector<double> taps;
 };
 

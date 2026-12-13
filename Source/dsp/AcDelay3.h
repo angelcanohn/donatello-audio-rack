@@ -44,7 +44,7 @@ public:
 
     // Suma los ecos a la señal. El directo no se toca: así el módulo no puede mover el volumen base.
     // Seguro también en pistas mono (R == nullptr).
-    void process (float* L, float* R, int n)
+    void process (float* L, float* R, int n, bool playing = false, double ppqStart = 0.0)
     {
         if (! on)
         {
@@ -65,7 +65,7 @@ public:
         const float* inR = R ? R : L;
         if (! serial)
         {
-            for (auto& u : unit) u.process (L, inR, wl.data(), wr.data(), nullptr, n);
+            for (auto& u : unit) u.process (L, inR, wl.data(), wr.data(), nullptr, n, playing, ppqStart);
         }
         else
         {
@@ -76,7 +76,7 @@ public:
             {
                 std::fill (al.begin(), al.begin() + n, 0.f);
                 std::fill (ar.begin(), ar.begin() + n, 0.f);
-                u.process (sl.data(), sr.data(), al.data(), ar.data(), nullptr, n);
+                u.process (sl.data(), sr.data(), al.data(), ar.data(), nullptr, n, playing, ppqStart);
                 for (int i = 0; i < n; ++i)
                 {
                     wl[(size_t) i] += al[(size_t) i]; wr[(size_t) i] += ar[(size_t) i];
